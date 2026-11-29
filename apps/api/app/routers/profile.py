@@ -1,0 +1,69 @@
+from fastapi import APIRouter, Depends
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.core.model_router import DEFAULT_TASK_CONFIGS
+from app.core.security import get_current_user
+from app.models.user import User, UserProfile
+from app.schemas.onboarding import OnboardingPayload, OnboardingResponse
+
+router = APIRouter(prefix="/api/v1/profile", tags=["profile"])
+
+
+@router.get("/onboarding", response_model=OnboardingResponse)
+async def get_onboarding(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    profile = (
+        await db.execute(select(UserProfile).where(UserProfile.user_id == current_user.id))
+    ).scalar_one_or_none()
+    if not profile:
+        return OnboardingResponse(
+            onboarding_completed=False,
+            interest_domains=[],
+            familiar_domains=[],
+            familiar_background_note="",
+            reading_preferences={},
+        )
+    return OnboardingResponse(
+        onboarding_completed=profile.onboarding_completed,
+        interest_domains=profile.interest_domains or [],
+        familiar_domains=profile.familiar_domains or [],
+        familiar_background_note=profile.familiar_background_note or "",
+        reading_preferences=profile.reading_preferences or {},
+    )
+
+
+@router.put("/onboarding", response_model=OnboardingResponse)
+async def save_onboarding(
+    payload: OnboardingPayload,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    profile = (
+        await db.execute(select(UserProfile).where(UserProfile.user_id == current_user.id))
+    ).scalar_one_or_none()
+    if not profile:
+        profile = UserProfile(
+            user_id=current_user.id,
+            model_preferences={"task_configs": DEFAULT_TASK_CONFIGS, "api_keys": {}, "endpoints": {}},
+        )
+        db.add(profile)
+
+    profile.interest_domains = [x.strip() for x in payload.interest_domains if x.strip()]
+    profile.familiar_domains = [x.strip() for x in payload.familiar_domains if x.strip()]
+    profile.familiar_background_note = payload.familiar_background_note.strip()
+    profile.reading_preferences = payload.reading_preferences
+    profile.onboarding_completed = True
+
+    await db.commit()
+    await db.refresh(profile)
+    return OnboardingResponse(
+        onboarding_completed=profile.onboarding_completed,
+        interest_domains=profile.interest_domains,
+        familiar_domains=profile.familiar_domains,
+        familiar_background_note=profile.familiar_background_note,
+        reading_preferences=profile.reading_preferences,
+    )
