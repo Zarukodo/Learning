@@ -129,6 +129,7 @@ def parse_pdf_bytes(pdf_bytes: bytes, fallback_title: str = "Untitled Paper") ->
 
         for page_num, page in enumerate(doc, start=1):
             page_width = float(page.rect.width or 612.0)
+            page_height = float(page.rect.height or 792.0)
             raw_blocks = [
                 b for b in page.get_text("blocks") if b[6] == 0 and b[4].strip()
             ]
@@ -184,6 +185,8 @@ def parse_pdf_bytes(pdf_bytes: bytes, fallback_title: str = "Untitled Paper") ->
                             "y0": round(y0, 2),
                             "x1": round(x1, 2),
                             "y1": round(y1, 2),
+                            "pw": round(page_width, 2),
+                            "ph": round(page_height, 2),
                         },
                         content_md=cleaned,
                         latex_raw=latex_raw,

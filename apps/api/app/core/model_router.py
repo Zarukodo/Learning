@@ -14,7 +14,111 @@ from app.core.config import settings
 from app.models.event import ModelUsageLog
 from app.models.paper import Paper
 from app.models.user import UserProfile
-from app.schemas.settings import ModelAdvisoryItem, TaskModelConfig
+from app.schemas.settings import ModelAdvisoryItem, ProviderProfileOut, TaskModelConfig
+
+
+DEFAULT_PROVIDERS: dict[str, dict[str, Any]] = {
+    "gemini": {
+        "id": "gemini",
+        "name": "Google Gemini (預設推薦)",
+        "protocol": "gemini",
+        "deployment": "cloud",
+        "base_url": "",
+        "default_model": settings.DEFAULT_MACRO_MODEL,
+        "extra_headers": {},
+        "is_custom": False,
+    },
+    "openai": {
+        "id": "openai",
+        "name": "OpenAI",
+        "protocol": "openai_compatible",
+        "deployment": "cloud",
+        "base_url": settings.OPENAI_BASE_URL,
+        "default_model": "gpt-4o-mini",
+        "extra_headers": {},
+        "is_custom": False,
+    },
+    "anthropic": {
+        "id": "anthropic",
+        "name": "Anthropic Claude",
+        "protocol": "anthropic",
+        "deployment": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "default_model": "claude-3-7-sonnet-latest",
+        "extra_headers": {},
+        "is_custom": False,
+    },
+    "openrouter": {
+        "id": "openrouter",
+        "name": "OpenRouter (全平台聚合)",
+        "protocol": "openai_compatible",
+        "deployment": "cloud",
+        "base_url": "https://openrouter.ai/api/v1",
+        "default_model": "google/gemini-2.5-flash",
+        "extra_headers": {},
+        "is_custom": False,
+    },
+    "deepseek": {
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "protocol": "openai_compatible",
+        "deployment": "cloud",
+        "base_url": "https://api.deepseek.com/v1",
+        "default_model": "deepseek-chat",
+        "extra_headers": {},
+        "is_custom": False,
+    },
+    "groq": {
+        "id": "groq",
+        "name": "Groq",
+        "protocol": "openai_compatible",
+        "deployment": "cloud",
+        "base_url": "https://api.groq.com/openai/v1",
+        "default_model": "llama-3.3-70b-versatile",
+        "extra_headers": {},
+        "is_custom": False,
+    },
+    "xai": {
+        "id": "xai",
+        "name": "xAI Grok",
+        "protocol": "openai_compatible",
+        "deployment": "cloud",
+        "base_url": "https://api.x.ai/v1",
+        "default_model": "grok-3-mini",
+        "extra_headers": {},
+        "is_custom": False,
+    },
+    "together": {
+        "id": "together",
+        "name": "Together AI",
+        "protocol": "openai_compatible",
+        "deployment": "cloud",
+        "base_url": "https://api.together.xyz/v1",
+        "default_model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+        "extra_headers": {},
+        "is_custom": False,
+    },
+    "qwen": {
+        "id": "qwen",
+        "name": "阿里通義千問 (DashScope)",
+        "protocol": "openai_compatible",
+        "deployment": "cloud",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "default_model": "qwen-plus",
+        "extra_headers": {},
+        "is_custom": False,
+    },
+    "ollama": {
+        "id": "ollama",
+        "name": "本地 Ollama",
+        "protocol": "ollama",
+        "deployment": "local",
+        "base_url": settings.OLLAMA_BASE_URL,
+        "default_model": "qwen2.5:14b",
+        "extra_headers": {},
+        "is_custom": False,
+    },
+}
 
 
 DEFAULT_TASK_CONFIGS: dict[str, dict] = {
@@ -77,35 +181,105 @@ class CompletionResult:
 
 def get_effective_model_prefs(profile: UserProfile | None) -> dict[str, Any]:
     raw = dict(profile.model_preferences) if profile and profile.model_preferences else {}
-    task_configs = dict(DEFAULT_TASK_CONFIGS)
+    task_configs = {k: dict(v) for k, v in DEFAULT_TASK_CONFIGS.items()}
     user_tasks = raw.get("task_configs", {})
     for k, v in user_tasks.items():
         if k in task_configs and isinstance(v, dict):
             task_configs[k] = {**task_configs[k], **v}
 
+    providers = {k: dict(v) for k, v in DEFAULT_PROVIDERS.items()}
+    legacy_keys = raw.get("api_keys", {})
+    legacy_endpoints = raw.get("endpoints", {})
+
+    if legacy_endpoints.get("openai_base_url"):
+        providers["openai"]["base_url"] = legacy_endpoints["openai_base_url"]
+    if legacy_endpoints.get("ollama_base_url"):
+        providers["ollama"]["base_url"] = legacy_endpoints["ollama_base_url"]
+
+    user_providers = raw.get("providers", {})
+    if isinstance(user_providers, dict):
+        for pid, pcfg in user_providers.items():
+            if not isinstance(pcfg, dict):
+                continue
+            if pid in providers:
+                merged = {**providers[pid], **pcfg}
+                if not pcfg.get("api_key") and providers[pid].get("api_key"):
+                    merged["api_key"] = providers[pid]["api_key"]
+                providers[pid] = merged
+            else:
+                providers[pid] = {
+                    "id": pid,
+                    "name": pcfg.get("name", pid),
+                    "protocol": pcfg.get("protocol", "openai_compatible"),
+                    "deployment": pcfg.get("deployment", "cloud"),
+                    "base_url": pcfg.get("base_url", ""),
+                    "default_model": pcfg.get("default_model", ""),
+                    "api_key": pcfg.get("api_key", ""),
+                    "extra_headers": pcfg.get("extra_headers", {}),
+                    "is_custom": True,
+                }
+
+    # Apply legacy keys if provider entry lacks its own key
+    for pid in ("gemini", "openai", "anthropic"):
+        if not providers[pid].get("api_key") and legacy_keys.get(pid):
+            providers[pid]["api_key"] = legacy_keys[pid]
+
     return {
         "task_configs": task_configs,
-        "api_keys": raw.get("api_keys", {}),
+        "providers": providers,
+        "api_keys": legacy_keys,
         "endpoints": {
-            "openai_base_url": raw.get("endpoints", {}).get(
-                "openai_base_url", settings.OPENAI_BASE_URL
-            ),
-            "ollama_base_url": raw.get("endpoints", {}).get(
-                "ollama_base_url", settings.OLLAMA_BASE_URL
-            ),
+            "openai_base_url": providers["openai"]["base_url"],
+            "ollama_base_url": providers["ollama"]["base_url"],
         },
     }
 
 
-def resolve_api_key(provider: str, prefs: dict[str, Any]) -> str:
-    user_keys = prefs.get("api_keys", {})
-    if provider == "gemini":
-        return user_keys.get("gemini") or settings.GEMINI_API_KEY
-    if provider == "openai":
-        return user_keys.get("openai") or settings.OPENAI_API_KEY
-    if provider == "anthropic":
-        return user_keys.get("anthropic") or settings.ANTHROPIC_API_KEY
-    return ""
+def resolve_provider_profile(provider_id: str, prefs: dict[str, Any]) -> dict[str, Any]:
+    providers = prefs.get("providers", {})
+    if provider_id in providers:
+        prof = dict(providers[provider_id])
+    else:
+        prof = {
+            "id": provider_id,
+            "name": provider_id,
+            "protocol": "openai_compatible",
+            "deployment": "cloud",
+            "base_url": prefs.get("endpoints", {}).get("openai_base_url", settings.OPENAI_BASE_URL),
+            "default_model": "",
+            "api_key": "",
+            "extra_headers": {},
+        }
+
+    # Server-level fallback env keys
+    if not prof.get("api_key"):
+        if provider_id == "gemini":
+            prof["api_key"] = settings.GEMINI_API_KEY
+        elif provider_id == "openai":
+            prof["api_key"] = settings.OPENAI_API_KEY
+        elif provider_id == "anthropic":
+            prof["api_key"] = settings.ANTHROPIC_API_KEY
+    return prof
+
+
+def build_provider_list_out(prefs: dict[str, Any]) -> list[ProviderProfileOut]:
+    items: list[ProviderProfileOut] = []
+    for pid, raw in prefs["providers"].items():
+        prof = resolve_provider_profile(pid, prefs)
+        items.append(
+            ProviderProfileOut(
+                id=pid,
+                name=prof.get("name", pid),
+                protocol=prof.get("protocol", "openai_compatible"),
+                deployment=prof.get("deployment", "cloud"),
+                base_url=prof.get("base_url", ""),
+                default_model=prof.get("default_model", ""),
+                has_api_key=bool(prof.get("api_key")),
+                extra_headers=prof.get("extra_headers", {}) or {},
+                is_custom=bool(prof.get("is_custom", False)),
+            )
+        )
+    return items
 
 
 class ModelAdvisoryService:
@@ -207,6 +381,39 @@ class ModelAdvisoryService:
         )
         total_calls, total_in, total_out = usage_res.one()
 
+        by_prov_res = await db.execute(
+            select(
+                ModelUsageLog.provider,
+                func.count(ModelUsageLog.id),
+                func.coalesce(func.sum(ModelUsageLog.input_tokens), 0),
+                func.coalesce(func.sum(ModelUsageLog.output_tokens), 0),
+            )
+            .where(ModelUsageLog.user_id == user_id)
+            .group_by(ModelUsageLog.provider)
+            .order_by(
+                (
+                    func.coalesce(func.sum(ModelUsageLog.input_tokens), 0)
+                    + func.coalesce(func.sum(ModelUsageLog.output_tokens), 0)
+                ).desc()
+            )
+        )
+        by_provider = []
+        for prov_id, calls, p_in, p_out in by_prov_res.all():
+            prof = resolve_provider_profile(prov_id, prefs)
+            in_val = int(p_in or 0)
+            out_val = int(p_out or 0)
+            by_provider.append(
+                {
+                    "provider_id": prov_id,
+                    "provider_name": prof.get("name", prov_id),
+                    "deployment": prof.get("deployment", "cloud"),
+                    "calls": int(calls or 0),
+                    "input_tokens": in_val,
+                    "output_tokens": out_val,
+                    "total_tokens": in_val + out_val,
+                }
+            )
+
         task_configs = prefs["task_configs"]
         advisories: list[ModelAdvisoryItem] = []
         for entry in cls.CATALOG:
@@ -216,7 +423,6 @@ class ModelAdvisoryService:
             badge = entry["recommendation_badge"]
             rationale = entry["rationale"]
 
-            # Dynamic threshold: recommend local embedding once user library grows >= 200
             if tt in ("embedding_domain", "embedding_structure") and paper_count >= 200:
                 rec_dep = "local"
                 badge = f"已達 {paper_count} 篇：建議評估切換本地 Embedding"
@@ -239,12 +445,13 @@ class ModelAdvisoryService:
             "total_calls": int(total_calls or 0),
             "total_input_tokens": int(total_in or 0),
             "total_output_tokens": int(total_out or 0),
+            "by_provider": by_provider,
         }
         return advisories, usage_summary
 
 
 class ModelRouter:
-    """Unified AI Router defaulting to Cloud APIs with per-task Cloud/Local switching."""
+    """Unified multi-platform AI Router supporting any OpenAI-compatible, Gemini, Anthropic, or Ollama endpoint."""
 
     async def _log_usage(
         self,
@@ -276,6 +483,15 @@ class ModelRouter:
             task_type, DEFAULT_TASK_CONFIGS.get(task_type, DEFAULT_TASK_CONFIGS["macro_overview"])
         )
 
+    @staticmethod
+    def _build_gemini_client(api_key: str, base_url: str = "") -> genai.Client:
+        if base_url.strip():
+            return genai.Client(
+                api_key=api_key,
+                http_options={"base_url": base_url.strip().rstrip("/")},
+            )
+        return genai.Client(api_key=api_key)
+
     async def complete(
         self,
         *,
@@ -288,17 +504,21 @@ class ModelRouter:
         user_id: str | None = None,
     ) -> CompletionResult:
         cfg = self._get_task_cfg(prefs, task_type)
-        provider = cfg["provider"]
+        provider_id = cfg["provider"]
         model = cfg["model"]
+        prof = resolve_provider_profile(provider_id, prefs)
+        protocol = prof.get("protocol", "openai_compatible")
+        api_key = prof.get("api_key", "")
+        base_url = prof.get("base_url", "")
+        extra_headers = dict(prof.get("extra_headers") or {})
         t0 = time.perf_counter()
 
-        if provider == "gemini":
-            api_key = resolve_api_key("gemini", prefs)
+        if protocol == "gemini":
             if not api_key:
                 raise ModelConfigError(
-                    "尚未設定 Gemini API Key，請前往「模型與雲端設定」填入您的金鑰，或在伺服器 .env 設定 GEMINI_API_KEY。"
+                    f"尚未設定 {prof.get('name', provider_id)} 的 API Key，請前往「AI 模型顧問」填入金鑰或切換其他已設定的雲端平台。"
                 )
-            client = genai.Client(api_key=api_key)
+            client = self._build_gemini_client(api_key, base_url)
             config_kwargs: dict[str, Any] = {}
             if system_prompt:
                 config_kwargs["system_instruction"] = system_prompt
@@ -316,60 +536,73 @@ class ModelRouter:
             in_tok = int(getattr(usage, "prompt_token_count", 0) or 0)
             out_tok = int(getattr(usage, "candidates_token_count", 0) or 0)
 
-        elif provider == "openai":
-            api_key = resolve_api_key("openai", prefs)
-            if not api_key:
-                raise ModelConfigError("尚未設定 OpenAI API Key。")
-            base_url = prefs["endpoints"]["openai_base_url"].rstrip("/")
+        elif protocol == "openai_compatible":
+            if not api_key and not base_url.startswith(("http://localhost", "http://127.0.0.1")):
+                raise ModelConfigError(
+                    f"尚未設定 {prof.get('name', provider_id)} 的 API Key，請前往「AI 模型顧問」填入。"
+                )
+            ep = (base_url or settings.OPENAI_BASE_URL).rstrip("/")
             messages = []
             if system_prompt:
                 messages.append({"role": "system", "content": system_prompt})
-            messages.append({"role": "user", "content": prompt})
+            if response_schema:
+                schema_hint = f"\n\nPlease reply ONLY with valid JSON matching this schema:\n{json.dumps(response_schema, ensure_ascii=False)}"
+                messages.append({"role": "user", "content": prompt + schema_hint})
+            else:
+                messages.append({"role": "user", "content": prompt})
+
+            headers = {"Content-Type": "application/json", **extra_headers}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+
             body: dict[str, Any] = {"model": model, "messages": messages}
             if response_schema:
                 body["response_format"] = {"type": "json_object"}
             async with httpx.AsyncClient(timeout=90.0) as http:
-                r = await http.post(
-                    f"{base_url}/chat/completions",
-                    headers={"Authorization": f"Bearer {api_key}"},
-                    json=body,
-                )
+                r = await http.post(f"{ep}/chat/completions", headers=headers, json=body)
+                if r.status_code == 400 and response_schema:
+                    # Fallback for OpenAI-compatible providers that disallow response_format=json_object
+                    body.pop("response_format", None)
+                    r = await http.post(f"{ep}/chat/completions", headers=headers, json=body)
                 r.raise_for_status()
                 data = r.json()
             text = data["choices"][0]["message"]["content"]
-            in_tok = int(data.get("usage", {}).get("prompt_tokens", 0))
-            out_tok = int(data.get("usage", {}).get("completion_tokens", 0))
+            in_tok = int(data.get("usage", {}).get("prompt_tokens", 0) or 0)
+            out_tok = int(data.get("usage", {}).get("completion_tokens", 0) or 0)
 
-        elif provider == "anthropic":
-            api_key = resolve_api_key("anthropic", prefs)
+        elif protocol == "anthropic":
             if not api_key:
-                raise ModelConfigError("尚未設定 Anthropic API Key。")
+                raise ModelConfigError(f"尚未設定 {prof.get('name', provider_id)} 的 API Key。")
+            ep = (base_url or "https://api.anthropic.com").rstrip("/")
+            if not ep.endswith("/v1"):
+                ep = f"{ep}/v1"
+            user_content = prompt
+            if response_schema:
+                user_content += f"\n\nReturn ONLY raw valid JSON matching schema:\n{json.dumps(response_schema, ensure_ascii=False)}"
             body = {
                 "model": model,
                 "max_tokens": 4096,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": [{"role": "user", "content": user_content}],
             }
             if system_prompt:
                 body["system"] = system_prompt
+            headers = {
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                **extra_headers,
+            }
             async with httpx.AsyncClient(timeout=90.0) as http:
-                r = await http.post(
-                    "https://api.anthropic.com/v1/messages",
-                    headers={
-                        "x-api-key": api_key,
-                        "anthropic-version": "2023-06-01",
-                    },
-                    json=body,
-                )
+                r = await http.post(f"{ep}/messages", headers=headers, json=body)
                 r.raise_for_status()
                 data = r.json()
             text = "".join(
                 blk.get("text", "") for blk in data.get("content", []) if blk.get("type") == "text"
             )
-            in_tok = int(data.get("usage", {}).get("input_tokens", 0))
-            out_tok = int(data.get("usage", {}).get("output_tokens", 0))
+            in_tok = int(data.get("usage", {}).get("input_tokens", 0) or 0)
+            out_tok = int(data.get("usage", {}).get("output_tokens", 0) or 0)
 
-        elif provider == "ollama":
-            base_url = prefs["endpoints"]["ollama_base_url"].rstrip("/")
+        elif protocol == "ollama":
+            ep = (base_url or settings.OLLAMA_BASE_URL).rstrip("/")
             messages = []
             if system_prompt:
                 messages.append({"role": "system", "content": system_prompt})
@@ -378,20 +611,22 @@ class ModelRouter:
             if response_schema:
                 body["format"] = "json"
             async with httpx.AsyncClient(timeout=120.0) as http:
-                r = await http.post(f"{base_url}/api/chat", json=body)
+                r = await http.post(f"{ep}/api/chat", headers=extra_headers, json=body)
                 r.raise_for_status()
                 data = r.json()
             text = data.get("message", {}).get("content", "")
             in_tok = int(data.get("prompt_eval_count", 0) or 0)
             out_tok = int(data.get("eval_count", 0) or 0)
         else:
-            raise ModelConfigError(f"Unsupported provider: {provider}")
+            raise ModelConfigError(f"Unsupported protocol: {protocol}")
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
-        await self._log_usage(db, user_id, task_type, provider, model, in_tok, out_tok, latency_ms)
+        await self._log_usage(
+            db, user_id, task_type, provider_id, model, in_tok, out_tok, latency_ms
+        )
         return CompletionResult(
             text=text,
-            provider=provider,
+            provider=provider_id,
             model=model,
             input_tokens=in_tok,
             output_tokens=out_tok,
@@ -409,18 +644,22 @@ class ModelRouter:
         user_id: str | None = None,
     ) -> AsyncGenerator[str, None]:
         cfg = self._get_task_cfg(prefs, task_type)
-        provider = cfg["provider"]
+        provider_id = cfg["provider"]
         model = cfg["model"]
+        prof = resolve_provider_profile(provider_id, prefs)
+        protocol = prof.get("protocol", "openai_compatible")
+        api_key = prof.get("api_key", "")
+        base_url = prof.get("base_url", "")
+        extra_headers = dict(prof.get("extra_headers") or {})
         t0 = time.perf_counter()
         collected: list[str] = []
 
-        if provider == "gemini":
-            api_key = resolve_api_key("gemini", prefs)
+        if protocol == "gemini":
             if not api_key:
                 raise ModelConfigError(
-                    "尚未設定 Gemini API Key，請前往「模型與雲端設定」填入您的金鑰，或在伺服器 .env 設定 GEMINI_API_KEY。"
+                    f"尚未設定 {prof.get('name', provider_id)} 的 API Key，請前往「AI 模型顧問」填入。"
                 )
-            client = genai.Client(api_key=api_key)
+            client = self._build_gemini_client(api_key, base_url)
             cfg_obj = (
                 types.GenerateContentConfig(system_instruction=system_prompt)
                 if system_prompt
@@ -437,20 +676,22 @@ class ModelRouter:
                     collected.append(piece)
                     yield piece
 
-        elif provider == "openai":
-            api_key = resolve_api_key("openai", prefs)
-            if not api_key:
-                raise ModelConfigError("尚未設定 OpenAI API Key。")
-            base_url = prefs["endpoints"]["openai_base_url"].rstrip("/")
+        elif protocol == "openai_compatible":
+            if not api_key and not base_url.startswith(("http://localhost", "http://127.0.0.1")):
+                raise ModelConfigError(f"尚未設定 {prof.get('name', provider_id)} 的 API Key。")
+            ep = (base_url or settings.OPENAI_BASE_URL).rstrip("/")
             messages = []
             if system_prompt:
                 messages.append({"role": "system", "content": system_prompt})
             messages.append({"role": "user", "content": prompt})
+            headers = {"Content-Type": "application/json", **extra_headers}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
             async with httpx.AsyncClient(timeout=120.0) as http:
                 async with http.stream(
                     "POST",
-                    f"{base_url}/chat/completions",
-                    headers={"Authorization": f"Bearer {api_key}"},
+                    f"{ep}/chat/completions",
+                    headers=headers,
                     json={"model": model, "messages": messages, "stream": True},
                 ) as resp:
                     resp.raise_for_status()
@@ -469,10 +710,12 @@ class ModelRouter:
                         except Exception:
                             continue
 
-        elif provider == "anthropic":
-            api_key = resolve_api_key("anthropic", prefs)
+        elif protocol == "anthropic":
             if not api_key:
-                raise ModelConfigError("尚未設定 Anthropic API Key。")
+                raise ModelConfigError(f"尚未設定 {prof.get('name', provider_id)} 的 API Key。")
+            ep = (base_url or "https://api.anthropic.com").rstrip("/")
+            if not ep.endswith("/v1"):
+                ep = f"{ep}/v1"
             body: dict[str, Any] = {
                 "model": model,
                 "max_tokens": 4096,
@@ -481,14 +724,16 @@ class ModelRouter:
             }
             if system_prompt:
                 body["system"] = system_prompt
+            headers = {
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                **extra_headers,
+            }
             async with httpx.AsyncClient(timeout=120.0) as http:
                 async with http.stream(
                     "POST",
-                    "https://api.anthropic.com/v1/messages",
-                    headers={
-                        "x-api-key": api_key,
-                        "anthropic-version": "2023-06-01",
-                    },
+                    f"{ep}/messages",
+                    headers=headers,
                     json=body,
                 ) as resp:
                     resp.raise_for_status()
@@ -505,8 +750,8 @@ class ModelRouter:
                         except Exception:
                             continue
 
-        elif provider == "ollama":
-            base_url = prefs["endpoints"]["ollama_base_url"].rstrip("/")
+        elif protocol == "ollama":
+            ep = (base_url or settings.OLLAMA_BASE_URL).rstrip("/")
             messages = []
             if system_prompt:
                 messages.append({"role": "system", "content": system_prompt})
@@ -514,7 +759,8 @@ class ModelRouter:
             async with httpx.AsyncClient(timeout=120.0) as http:
                 async with http.stream(
                     "POST",
-                    f"{base_url}/api/chat",
+                    f"{ep}/api/chat",
+                    headers=extra_headers,
                     json={"model": model, "messages": messages, "stream": True},
                 ) as resp:
                     resp.raise_for_status()
@@ -530,29 +776,33 @@ class ModelRouter:
                         except Exception:
                             continue
         else:
-            raise ModelConfigError(f"Unsupported provider: {provider}")
+            raise ModelConfigError(f"Unsupported protocol: {protocol}")
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
         approx_out = max(1, len("".join(collected)) // 3)
         approx_in = max(1, len(prompt) // 3)
         await self._log_usage(
-            db, user_id, task_type, provider, model, approx_in, approx_out, latency_ms
+            db, user_id, task_type, provider_id, model, approx_in, approx_out, latency_ms
         )
 
     async def test_connection(
         self,
         *,
         provider: str,
+        protocol: str,
         model: str,
         api_key: str | None,
         base_url: str | None,
+        extra_headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         t0 = time.perf_counter()
-        if provider == "gemini":
+        headers_extra = extra_headers or {}
+
+        if protocol == "gemini":
             key = api_key or settings.GEMINI_API_KEY
             if not key:
                 raise ModelConfigError("未提供 Gemini API Key")
-            client = genai.Client(api_key=key)
+            client = self._build_gemini_client(key, base_url or "")
             resp = await client.aio.models.generate_content(
                 model=model,
                 contents="Reply with OK only.",
@@ -562,15 +812,18 @@ class ModelRouter:
                 "latency_ms": int((time.perf_counter() - t0) * 1000),
                 "sample": (resp.text or "").strip()[:40],
             }
-        if provider == "openai":
-            key = api_key or settings.OPENAI_API_KEY
-            if not key:
-                raise ModelConfigError("未提供 OpenAI API Key")
+
+        if protocol == "openai_compatible":
             ep = (base_url or settings.OPENAI_BASE_URL).rstrip("/")
-            async with httpx.AsyncClient(timeout=20.0) as http:
+            if not api_key and not ep.startswith(("http://localhost", "http://127.0.0.1")):
+                raise ModelConfigError(f"未提供 {provider} API Key")
+            headers = {"Content-Type": "application/json", **headers_extra}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            async with httpx.AsyncClient(timeout=25.0) as http:
                 r = await http.post(
                     f"{ep}/chat/completions",
-                    headers={"Authorization": f"Bearer {key}"},
+                    headers=headers,
                     json={
                         "model": model,
                         "messages": [{"role": "user", "content": "Reply OK"}],
@@ -582,18 +835,23 @@ class ModelRouter:
             return {
                 "ok": True,
                 "latency_ms": int((time.perf_counter() - t0) * 1000),
-                "sample": data["choices"][0]["message"]["content"][:40],
+                "sample": str(data["choices"][0]["message"]["content"])[:40],
             }
-        if provider == "anthropic":
+
+        if protocol == "anthropic":
             key = api_key or settings.ANTHROPIC_API_KEY
             if not key:
                 raise ModelConfigError("未提供 Anthropic API Key")
-            async with httpx.AsyncClient(timeout=20.0) as http:
+            ep = (base_url or "https://api.anthropic.com").rstrip("/")
+            if not ep.endswith("/v1"):
+                ep = f"{ep}/v1"
+            async with httpx.AsyncClient(timeout=25.0) as http:
                 r = await http.post(
-                    "https://api.anthropic.com/v1/messages",
+                    f"{ep}/messages",
                     headers={
                         "x-api-key": key,
                         "anthropic-version": "2023-06-01",
+                        **headers_extra,
                     },
                     json={
                         "model": model,
@@ -603,10 +861,11 @@ class ModelRouter:
                 )
                 r.raise_for_status()
             return {"ok": True, "latency_ms": int((time.perf_counter() - t0) * 1000), "sample": "OK"}
-        if provider == "ollama":
+
+        if protocol == "ollama":
             ep = (base_url or settings.OLLAMA_BASE_URL).rstrip("/")
             async with httpx.AsyncClient(timeout=10.0) as http:
-                r = await http.get(f"{ep}/api/tags")
+                r = await http.get(f"{ep}/api/tags", headers=headers_extra)
                 r.raise_for_status()
                 tags = [m.get("name") for m in r.json().get("models", [])]
             return {
@@ -615,7 +874,8 @@ class ModelRouter:
                 "sample": f"Connected ({len(tags)} local models)",
                 "available_models": tags,
             }
-        raise ModelConfigError(f"未知供應商: {provider}")
+
+        raise ModelConfigError(f"未知協定類型: {protocol}")
 
 
 model_router = ModelRouter()

@@ -32,6 +32,8 @@ class PaperListItem(BaseModel):
     id: str
     source_type: str
     external_id: str | None = None
+    source_url: str | None = None
+    has_pdf: bool = False
     title: str
     authors: list[str]
     abstract: str
@@ -47,6 +49,7 @@ class PaperListItem(BaseModel):
 
 
 class PaperDetailResponse(PaperListItem):
+    reader_snapshot_html: str | None = None
     blocks: list[PaperBlockOut] = []
     artifacts: list[PaperArtifactOut] = []
 

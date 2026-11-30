@@ -9,6 +9,10 @@ import {
   Zap,
   Trash2,
   ArrowUpRight,
+  AlertTriangle,
+  Youtube,
+  Globe,
+  FileText,
 } from 'lucide-react'
 import { apiFetch } from '../../api/client'
 import { useAuthStore } from '../../stores/authStore'
@@ -17,6 +21,8 @@ export interface PaperListItem {
   id: string
   source_type: string
   external_id: string | null
+  source_url: string | null
+  has_pdf: boolean
   title: string
   authors: string[]
   abstract: string
@@ -47,6 +53,42 @@ const STAGE_META = {
     badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
   },
 } as const
+
+function SourceBadge({ sourceType }: { sourceType: string }) {
+  if (sourceType === 'youtube') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-300 border border-rose-500/30">
+        <Youtube className="h-3 w-3" /> YouTube
+      </span>
+    )
+  }
+  if (sourceType === 'bilibili') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded bg-pink-500/15 px-1.5 py-0.5 text-[10px] text-pink-300 border border-pink-500/30">
+        <Youtube className="h-3 w-3" /> Bilibili
+      </span>
+    )
+  }
+  if (sourceType === 'web_article') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] text-cyan-300 border border-cyan-500/30">
+        <Globe className="h-3 w-3" /> 網頁文章
+      </span>
+    )
+  }
+  const labelMap: Record<string, string> = {
+    arxiv: 'arXiv',
+    upload_md: 'Markdown',
+    upload_txt: 'TXT',
+    upload_docx: 'DOCX',
+    upload_epub: 'EPUB',
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+      <FileText className="h-3 w-3" /> {labelMap[sourceType] || 'PDF'}
+    </span>
+  )
+}
 
 export function LibraryPage() {
   const { user } = useAuthStore()
@@ -80,7 +122,7 @@ export function LibraryPage() {
     loadPapers()
   }, [stageFilter])
 
-  const uploadPdfFile = async (file: File) => {
+  const uploadDocumentFile = async (file: File) => {
     setImporting(true)
     setError('')
     try {
@@ -92,7 +134,7 @@ export function LibraryPage() {
       })
       navigate(`/papers/${created.id}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'PDF 匯入失敗')
+      setError(err instanceof Error ? err.message : '檔案匯入失敗')
     } finally {
       setImporting(false)
     }
@@ -100,17 +142,18 @@ export function LibraryPage() {
 
   const handleFileInput = (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0]
-    if (f) uploadPdfFile(f)
+    if (f) uploadDocumentFile(f)
   }
 
   const handleDrop = (e: DragEvent) => {
     e.preventDefault()
     setDragging(false)
     const f = e.dataTransfer.files?.[0]
-    if (f && f.name.toLowerCase().endsWith('.pdf')) {
-      uploadPdfFile(f)
+    const allowed = ['.pdf', '.md', '.markdown', '.txt', '.docx', '.epub']
+    if (f && allowed.some((ext) => f.name.toLowerCase().endsWith(ext))) {
+      uploadDocumentFile(f)
     } else if (f) {
-      setError('目前僅支援匯入 PDF 檔案')
+      setError('目前支援上傳 PDF、Markdown (.md)、TXT、Word (.docx) 與電子書 (.epub)')
     }
   }
 
@@ -120,14 +163,14 @@ export function LibraryPage() {
     setImporting(true)
     setError('')
     try {
-      const created = await apiFetch<PaperListItem>('/api/v1/papers/import-url', {
+      const created = await apiFetch<PaperListItem>('/api/v1/papers/import-url?background=true', {
         method: 'POST',
         body: JSON.stringify({ url_or_id: urlInput.trim() }),
       })
       setUrlInput('')
       navigate(`/papers/${created.id}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '網址匯入失敗')
+      setError(err instanceof Error ? err.message : '無法讀取此連結內容')
     } finally {
       setImporting(false)
     }
@@ -143,7 +186,7 @@ export function LibraryPage() {
       {/* Header & Onboarding Context Pill */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">個人學術文獻庫</h1>
+          <h1 className="text-2xl font-bold text-white tracking-tight">個人學術文獻與知識庫</h1>
           <p className="mt-1 text-sm text-slate-400">
             類比母語：
             <span className="text-violet-300 font-medium">
@@ -160,7 +203,7 @@ export function LibraryPage() {
           to="/settings/models"
           className="text-xs text-slate-400 hover:text-indigo-300 transition underline underline-offset-4"
         >
-          檢查雲端 API 金鑰與模型建議 →
+          管理全平台雲端 API 與模型建議 →
         </Link>
       </div>
 
@@ -180,17 +223,17 @@ export function LibraryPage() {
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
           <div className="lg:col-span-5 flex items-center gap-4">
-            <label className="cursor-pointer flex items-center gap-3 rounded-xl bg-indigo-600/20 border border-indigo-500/40 px-4 py-3 hover:bg-indigo-600/30 transition">
+            <label className="cursor-pointer flex items-center gap-3 rounded-xl bg-indigo-600/20 border border-indigo-500/40 px-4 py-3 hover:bg-indigo-600/30 transition w-full sm:w-auto">
               <FileUp className="h-5 w-5 text-indigo-300 shrink-0" />
               <div>
                 <div className="text-sm font-semibold text-white">
-                  {importing ? '正在解析版面...' : '上傳或拖曳論文 PDF'}
+                  {importing ? '正在擷取並解析...' : '上傳或拖曳文件／電子書'}
                 </div>
-                <div className="text-xs text-indigo-200/70">自動保留雙欄順序與公式結構</div>
+                <div className="text-xs text-indigo-200/70">支援 PDF、MD、TXT、DOCX、EPUB</div>
               </div>
               <input
                 type="file"
-                accept=".pdf"
+                accept=".pdf,.md,.markdown,.txt,.docx,.epub"
                 onChange={handleFileInput}
                 disabled={importing}
                 className="hidden"
@@ -198,31 +241,37 @@ export function LibraryPage() {
             </label>
           </div>
 
-          <form onSubmit={handleUrlImport} className="lg:col-span-7 flex gap-2">
-            <div className="relative flex-1">
-              <Link2 className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
-              <input
-                type="text"
-                value={urlInput}
-                onChange={(e) => setUrlInput(e.target.value)}
-                disabled={importing}
-                placeholder="貼上 arXiv ID / 連結（例如 1706.03762 或 https://arxiv.org/abs/...）"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950/70 pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={importing || !urlInput.trim()}
-              className="rounded-xl bg-slate-800 border border-slate-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-700 transition disabled:opacity-40"
-            >
-              匯入
-            </button>
-          </form>
+          <div className="lg:col-span-7 space-y-1.5">
+            <form onSubmit={handleUrlImport} className="flex gap-2">
+              <div className="relative flex-1">
+                <Link2 className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
+                <input
+                  type="text"
+                  value={urlInput}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  disabled={importing}
+                  placeholder="貼上任何連結：YouTube 影片、網頁文章、部落格、PDF 或 arXiv..."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950/70 pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={importing || !urlInput.trim()}
+                className="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-500 transition disabled:opacity-40 whitespace-nowrap"
+              >
+                {importing ? '讀取中...' : '讀取並匯入'}
+              </button>
+            </form>
+            <p className="text-[11px] text-slate-500 pl-1">
+              支援 YouTube／Bilibili（無字幕會自動啟用 AI 聽音轉錄）、網頁文章／部落格、PDF 網址與 arXiv；點擊「讀取並匯入」後會立刻跳轉至分析頁。
+            </p>
+          </div>
         </div>
 
         {error && (
-          <div className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-            {error}
+          <div className="mt-4 flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+            <span>{error}</span>
           </div>
         )}
       </div>
@@ -277,8 +326,8 @@ export function LibraryPage() {
       ) : papers.length === 0 ? (
         <div className="rounded-2xl border border-slate-800/80 bg-slate-900/30 py-16 text-center space-y-2">
           <Sparkles className="h-8 w-8 text-indigo-400/60 mx-auto" />
-          <div className="text-sm font-medium text-slate-200">星雲中還沒有文獻</div>
-          <p className="text-xs text-slate-400">拖曳一篇陌生領域的 PDF 上來，體驗 15 秒降維翻譯。</p>
+          <div className="text-sm font-medium text-slate-200">星雲中還沒有內容</div>
+          <p className="text-xs text-slate-400">拖曳 PDF 或貼上任何文章／YouTube 連結，體驗 15 秒降維翻譯。</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -292,12 +341,15 @@ export function LibraryPage() {
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-3">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${stage.badge}`}
-                    >
-                      <StageIcon className="h-3 w-3" />
-                      {stage.label}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${stage.badge}`}
+                      >
+                        <StageIcon className="h-3 w-3" />
+                        {stage.label}
+                      </span>
+                      <SourceBadge sourceType={paper.source_type} />
+                    </div>
                     <div className="flex items-center gap-2">
                       <span className="rounded-md bg-slate-800/90 px-2 py-0.5 text-[11px] text-slate-400">
                         {paper.primary_discipline}
@@ -305,7 +357,7 @@ export function LibraryPage() {
                       <button
                         onClick={() => handleDelete(paper.id)}
                         className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 transition"
-                        title="刪除論文"
+                        title="刪除內容"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -331,10 +383,12 @@ export function LibraryPage() {
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-500">
-                  <span>{paper.published_year || 'PDF'} · {paper.external_id || 'Local Upload'}</span>
+                  <span className="truncate max-w-[220px]">
+                    {paper.venue || paper.published_year || 'Local Upload'}
+                  </span>
                   <Link
                     to={`/papers/${paper.id}`}
-                    className="inline-flex items-center gap-1 font-medium text-indigo-400 hover:text-indigo-300"
+                    className="inline-flex items-center gap-1 font-medium text-indigo-400 hover:text-indigo-300 shrink-0"
                   >
                     進入閱讀艙 <ArrowUpRight className="h-3.5 w-3.5" />
                   </Link>

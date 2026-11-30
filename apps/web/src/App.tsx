@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { AuthPage } from './features/auth/AuthPage'
 import { LibraryPage } from './features/library/LibraryPage'
@@ -7,6 +7,31 @@ import { OnboardingPage } from './features/onboarding/OnboardingPage'
 import { ReaderPage } from './features/reader/ReaderPage'
 import { ModelSettingsPage } from './features/settings/ModelSettingsPage'
 import { useAuthStore } from './stores/authStore'
+
+function AuthCallbackPage() {
+  const [params] = useSearchParams()
+  const { setToken, fetchMe } = useAuthStore()
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    const token = params.get('token')
+    const onboarded = params.get('onboarding_completed') === 'true'
+    if (!token) {
+      navigate('/auth?error=missing_token', { replace: true })
+      return
+    }
+    setToken(token)
+    fetchMe().then(() => {
+      navigate(onboarded ? '/library' : '/onboarding', { replace: true })
+    })
+  }, [params, setToken, fetchMe, navigate])
+
+  return (
+    <div className="min-h-screen flex items-center justify-center text-sm text-slate-300">
+      正在完成 Google 帳號驗證...
+    </div>
+  )
+}
 
 function ProtectedApp() {
   const { token, user, loading, fetchMe } = useAuthStore()
@@ -45,6 +70,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
+        <Route path="/auth/callback" element={<AuthCallbackPage />} />
         <Route
           path="/auth"
           element={

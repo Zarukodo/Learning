@@ -1,9 +1,36 @@
-import { useEffect, useState } from 'react'
-import { CheckCircle2, Cloud, Cpu, HardDrive, Key, Loader2, ShieldAlert } from 'lucide-react'
+import { FormEvent, useEffect, useState } from 'react'
+import {
+  Check,
+  CheckCircle2,
+  Cloud,
+  Cpu,
+  HardDrive,
+  HelpCircle,
+  Key,
+  Loader2,
+  Plus,
+  ShieldAlert,
+  Trash2,
+  XCircle,
+} from 'lucide-react'
 import { apiFetch } from '../../api/client'
 
+type ProtocolType = 'gemini' | 'openai_compatible' | 'anthropic' | 'ollama'
+
+interface ProviderProfile {
+  id: string
+  name: string
+  protocol: ProtocolType
+  deployment: 'cloud' | 'local'
+  base_url: string
+  default_model: string
+  has_api_key: boolean
+  extra_headers: Record<string, string>
+  is_custom: boolean
+}
+
 interface TaskModelConfig {
-  provider: 'gemini' | 'openai' | 'anthropic' | 'ollama'
+  provider: string
   model: string
   deployment: 'cloud' | 'local'
 }
@@ -19,8 +46,19 @@ interface ModelAdvisoryItem {
   local_candidate: string | null
 }
 
+interface ProviderUsageItem {
+  provider_id: string
+  provider_name: string
+  deployment: 'cloud' | 'local'
+  calls: number
+  input_tokens: number
+  output_tokens: number
+  total_tokens: number
+}
+
 interface ModelSettingsResponse {
   task_configs: Record<string, TaskModelConfig>
+  providers: ProviderProfile[]
   api_keys_configured: Record<string, boolean>
   endpoints: {
     openai_base_url: string
@@ -32,20 +70,41 @@ interface ModelSettingsResponse {
     total_calls: number
     total_input_tokens: number
     total_output_tokens: number
+    by_provider: ProviderUsageItem[]
   }
+}
+
+function formatCompactTokens(n: number): string {
+  if (n < 1000) return n.toLocaleString()
+  return new Intl.NumberFormat('en-US', {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  }).format(n)
+}
+
+interface TestState {
+  status: 'idle' | 'testing' | 'ok' | 'error'
+  latencyMs?: number
+  message?: string
 }
 
 export function ModelSettingsPage() {
   const [data, setData] = useState<ModelSettingsResponse | null>(null)
+  const [providers, setProviders] = useState<ProviderProfile[]>([])
+  const [pendingKeys, setPendingKeys] = useState<Record<string, string>>({})
   const [taskConfigs, setTaskConfigs] = useState<Record<string, TaskModelConfig>>({})
-  const [geminiKey, setGeminiKey] = useState('')
-  const [openaiKey, setOpenaiKey] = useState('')
-  const [anthropicKey, setAnthropicKey] = useState('')
-  const [openaiUrl, setOpenaiUrl] = useState('https://api.openai.com/v1')
-  const [ollamaUrl, setOllamaUrl] = useState('http://localhost:11434')
+  const [deletedIds, setDeletedIds] = useState<string[]>([])
 
-  const [saving, setSaving] = useState(false)
-  const [testing, setTesting] = useState(false)
+  // Add custom cloud provider state
+  const [showAddCustom, setShowAddCustom] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [newProtocol, setNewProtocol] = useState<ProtocolType>('openai_compatible')
+  const [newBaseUrl, setNewBaseUrl] = useState('')
+  const [newDefaultModel, setNewDefaultModel] = useState('')
+  const [newApiKey, setNewApiKey] = useState('')
+
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [testStates, setTestStates] = useState<Record<string, TestState>>({})
   const [statusMsg, setStatusMsg] = useState('')
   const [error, setError] = useState('')
 
@@ -53,9 +112,10 @@ export function ModelSettingsPage() {
     try {
       const res = await apiFetch<ModelSettingsResponse>('/api/v1/settings/models')
       setData(res)
+      setProviders(res.providers)
       setTaskConfigs(res.task_configs)
-      setOpenaiUrl(res.endpoints.openai_base_url || 'https://api.openai.com/v1')
-      setOllamaUrl(res.endpoints.ollama_base_url || 'http://localhost:11434')
+      setDeletedIds([])
+      setPendingKeys({})
     } catch (err) {
       setError(err instanceof Error ? err.message : '無法讀取設定')
     }
@@ -65,64 +125,127 @@ export function ModelSettingsPage() {
     loadSettings()
   }, [])
 
+  const updateProviderField = (id: string, patch: Partial<ProviderProfile>) => {
+    setProviders((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)))
+  }
+
+  const handleAddCustomProvider = (e: FormEvent) => {
+    e.preventDefault()
+    if (!newName.trim() || !newBaseUrl.trim()) return
+    const slug =
+      'custom_' +
+      newName
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '') +
+      '_' +
+      Math.random().toString(36).slice(2, 6)
+
+    const added: ProviderProfile = {
+      id: slug,
+      name: newName.trim(),
+      protocol: newProtocol,
+      deployment: newProtocol === 'ollama' ? 'local' : 'cloud',
+      base_url: newBaseUrl.trim(),
+      default_model: newDefaultModel.trim() || 'gpt-4o-mini',
+      has_api_key: Boolean(newApiKey.trim()),
+      extra_headers: {},
+      is_custom: true,
+    }
+    setProviders((prev) => [...prev, added])
+    if (newApiKey.trim()) {
+      setPendingKeys((prev) => ({ ...prev, [slug]: newApiKey.trim() }))
+    }
+    setNewName('')
+    setNewBaseUrl('')
+    setNewDefaultModel('')
+    setNewApiKey('')
+    setShowAddCustom(false)
+    setStatusMsg(`已加入「${added.name}」，請點擊「儲存所有設定」生效。`)
+  }
+
+  const handleDeleteCustom = (id: string) => {
+    setProviders((prev) => prev.filter((p) => p.id !== id))
+    setDeletedIds((prev) => [...prev, id])
+  }
+
   const handleSave = async () => {
-    setSaving(true)
+    setSaveState('saving')
     setStatusMsg('')
     setError('')
     try {
+      const payloadProviders = providers.map((p) => ({
+        id: p.id,
+        name: p.name,
+        protocol: p.protocol,
+        deployment: p.deployment,
+        base_url: p.base_url,
+        default_model: p.default_model,
+        api_key: pendingKeys[p.id] || undefined,
+        extra_headers: p.extra_headers,
+        is_custom: p.is_custom,
+      }))
+
       const res = await apiFetch<ModelSettingsResponse>('/api/v1/settings/models', {
         method: 'PUT',
         body: JSON.stringify({
           task_configs: taskConfigs,
-          gemini_api_key: geminiKey || undefined,
-          openai_api_key: openaiKey || undefined,
-          anthropic_api_key: anthropicKey || undefined,
-          openai_base_url: openaiUrl,
-          ollama_base_url: ollamaUrl,
+          providers: payloadProviders,
+          delete_provider_ids: deletedIds,
         }),
       })
       setData(res)
-      setGeminiKey('')
-      setOpenaiKey('')
-      setAnthropicKey('')
-      setStatusMsg('模型路由與金鑰設定已儲存')
+      setProviders(res.providers)
+      setTaskConfigs(res.task_configs)
+      setPendingKeys({})
+      setDeletedIds([])
+      setSaveState('saved')
+      setStatusMsg('全平台 API 與任務路由設定已成功儲存並生效！')
+      setTimeout(() => {
+        setSaveState((curr) => (curr === 'saved' ? 'idle' : curr))
+      }, 3000)
     } catch (err) {
+      setSaveState('error')
       setError(err instanceof Error ? err.message : '儲存失敗')
-    } finally {
-      setSaving(false)
     }
   }
 
-  const handleTest = async (provider: 'gemini' | 'openai' | 'anthropic' | 'ollama', model: string) => {
-    setTesting(true)
+  const handleTest = async (p: ProviderProfile) => {
+    setTestStates((prev) => ({ ...prev, [p.id]: { status: 'testing' } }))
     setStatusMsg('')
     setError('')
     try {
-      const key =
-        provider === 'gemini'
-          ? geminiKey || undefined
-          : provider === 'openai'
-          ? openaiKey || undefined
-          : provider === 'anthropic'
-          ? anthropicKey || undefined
-          : undefined
       const res = await apiFetch<{ ok: boolean; latency_ms: number; sample: string }>(
         '/api/v1/settings/models/test',
         {
           method: 'POST',
           body: JSON.stringify({
-            provider,
-            model,
-            api_key: key,
-            base_url: provider === 'ollama' ? ollamaUrl : provider === 'openai' ? openaiUrl : undefined,
+            provider: p.id,
+            protocol: p.protocol,
+            model: p.default_model || 'gpt-4o-mini',
+            api_key: pendingKeys[p.id] || undefined,
+            base_url: p.base_url,
+            extra_headers: p.extra_headers,
           }),
         },
       )
-      setStatusMsg(`連線成功 (${provider}/${model})，延遲 ${res.latency_ms}ms · ${res.sample}`)
+      setTestStates((prev) => ({
+        ...prev,
+        [p.id]: {
+          status: 'ok',
+          latencyMs: res.latency_ms,
+          message: res.sample,
+        },
+      }))
+      setStatusMsg(`連線成功 (${p.name} / ${p.default_model})，延遲 ${res.latency_ms}ms · ${res.sample}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '連線測試失敗')
-    } finally {
-      setTesting(false)
+      const msg = err instanceof Error ? err.message : '連線測試失敗'
+      setTestStates((prev) => ({
+        ...prev,
+        [p.id]: { status: 'error', message: msg },
+      }))
+      setError(`${p.name} 測試失敗：${msg}`)
     }
   }
 
@@ -131,7 +254,13 @@ export function ModelSettingsPage() {
       const curr = prev[taskType] || { provider: 'gemini', model: 'gemini-3.8-flash', deployment: 'cloud' }
       const next = { ...curr, ...patch }
       if (patch.provider) {
-        next.deployment = patch.provider === 'ollama' ? 'local' : 'cloud'
+        const matched = providers.find((p) => p.id === patch.provider)
+        if (matched) {
+          next.deployment = matched.deployment
+          if (!patch.model && matched.default_model) {
+            next.model = matched.default_model
+          }
+        }
       }
       return { ...prev, [taskType]: next }
     })
@@ -141,120 +270,344 @@ export function ModelSettingsPage() {
     return <div className="p-12 text-center text-sm text-slate-400">載入 AI 模型顧問...</div>
   }
 
+  const totalTokens =
+    data.usage_summary.total_input_tokens + data.usage_summary.total_output_tokens
+  const byProvider = data.usage_summary.by_provider || []
+  const usageByProviderId = Object.fromEntries(
+    byProvider.map((u) => [u.provider_id, u]),
+  ) as Record<string, ProviderUsageItem>
+
+  const renderSaveButton = () => (
+    <button
+      onClick={handleSave}
+      disabled={saveState === 'saving'}
+      className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white transition-all duration-300 ${
+        saveState === 'saved'
+          ? 'bg-emerald-600 shadow-lg shadow-emerald-500/30 scale-[1.03]'
+          : saveState === 'error'
+          ? 'bg-rose-600 shadow-lg shadow-rose-500/25'
+          : 'bg-indigo-600 hover:bg-indigo-500 shadow-md shadow-indigo-500/20'
+      } disabled:opacity-50`}
+    >
+      {saveState === 'saving' ? (
+        <>
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          儲存中...
+        </>
+      ) : saveState === 'saved' ? (
+        <>
+          <Check className="h-3.5 w-3.5 animate-bounce" />
+          已儲存生效！
+        </>
+      ) : saveState === 'error' ? (
+        <>
+          <XCircle className="h-3.5 w-3.5" />
+          儲存失敗，請重試
+        </>
+      ) : (
+        '儲存所有設定'
+      )}
+    </button>
+  )
+
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white">AI 模型路由與「雲端 vs 本地」建議顧問</h1>
+          <h1 className="text-2xl font-bold text-white">全平台 AI 引擎路由與「雲端 vs 本地」顧問</h1>
           <p className="mt-1 text-sm text-slate-400">
-            全用途預設皆採用雲端 API；下方依據各階段任務性質與你的文獻庫規模，推薦最適合保留雲端或切換本地模型（Ollama）。
+            支援接軌任意雲端 API 平台（Gemini、OpenAI、Anthropic、OpenRouter、DeepSeek、Groq、xAI、Qwen 及任何自訂 OpenAI/Anthropic 相容端點）與本地 Ollama。
           </p>
         </div>
 
-        <div className="flex gap-3 text-xs">
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2">
+        <div className="flex flex-wrap gap-2.5 text-xs shrink-0">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2 whitespace-nowrap">
             <span className="text-slate-400">文獻數：</span>
-            <span className="font-semibold text-white">{data.usage_summary.paper_count} 篇</span>
+            <span className="font-semibold text-white tabular-nums">{data.usage_summary.paper_count} 篇</span>
           </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2">
-            <span className="text-slate-400">累計 Token：</span>
-            <span className="font-semibold text-indigo-300">
-              {(data.usage_summary.total_input_tokens + data.usage_summary.total_output_tokens).toLocaleString()}
-            </span>
+
+          {/* 依 API 平台分類之累計 Token 浮窗 */}
+          <div className="group relative">
+            <div className="cursor-help rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2 inline-flex items-center gap-1.5 hover:border-indigo-500/50 transition whitespace-nowrap">
+              <span className="text-slate-400">API 用量：</span>
+              <span className="font-semibold text-indigo-300 tabular-nums">
+                {formatCompactTokens(totalTokens)}
+              </span>
+              {byProvider.length > 0 && (
+                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                  {byProvider.length} 平台
+                </span>
+              )}
+              <HelpCircle className="h-3.5 w-3.5 text-slate-400 group-hover:text-indigo-300 transition" />
+            </div>
+
+            <div className="pointer-events-none opacity-0 group-hover:opacity-100 group-hover:pointer-events-auto transition-all duration-200 absolute right-0 top-full mt-2 z-40 w-96 max-w-[90vw] rounded-2xl border border-indigo-500/30 bg-slate-950/95 p-4 shadow-2xl backdrop-blur-xl space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white">各平台 API Token 用量追蹤</span>
+                <span className="text-[11px] font-mono text-indigo-300 tabular-nums">
+                  總計 {totalTokens.toLocaleString()}
+                </span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-400">
+                Token 為 AI 計量單位（約 1 中文字 ≈ 1.5–2 Tokens）。以下依不同 API 平台分別累計，方便核對各家帳單：
+              </p>
+
+              {byProvider.length === 0 ? (
+                <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-center text-[11px] text-slate-400">
+                  目前尚未產生 AI API 呼叫紀錄
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                  {byProvider.map((u) => (
+                    <div
+                      key={u.provider_id}
+                      className="rounded-xl border border-slate-800 bg-slate-900/75 px-3 py-2 space-y-1 text-[11px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-semibold text-white truncate">
+                            {u.provider_name}
+                          </span>
+                          <span
+                            className={`rounded px-1 py-0.5 text-[9px] ${
+                              u.deployment === 'local'
+                                ? 'bg-amber-500/15 text-amber-300'
+                                : 'bg-cyan-500/15 text-cyan-300'
+                            }`}
+                          >
+                            {u.deployment === 'local' ? '本地免計費' : '雲端'}
+                          </span>
+                        </div>
+                        <span className="font-mono font-semibold text-indigo-300 tabular-nums shrink-0">
+                          {u.total_tokens.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-[10px] text-slate-400 tabular-nums">
+                        <span>呼叫 {u.calls} 次</span>
+                        <span>
+                          輸入 {u.input_tokens.toLocaleString()} · 輸出 {u.output_tokens.toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* API Keys & Endpoints */}
+      {/* Universal Providers Section */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-5">
-        <div className="flex items-center gap-2 text-sm font-semibold text-white">
-          <Key className="h-4 w-4 text-indigo-400" />
-          雲端 API 金鑰與本地端點（BYOK）
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <Key className="h-4 w-4 text-indigo-400" />
+            全平台 API 憑證與端點管理（BYOK）
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAddCustom((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3 py-2 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
+            >
+              <Plus className="h-3.5 w-3.5" /> 新增自訂雲端平台
+            </button>
+            {renderSaveButton()}
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-300">Gemini API Key（預設推薦）</span>
-              {data.api_keys_configured.gemini && (
-                <span className="text-emerald-400 inline-flex items-center gap-1">
-                  <CheckCircle2 className="h-3 w-3" /> 已設定
-                </span>
-              )}
+        {showAddCustom && (
+          <form
+            onSubmit={handleAddCustomProvider}
+            className="rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-4 space-y-3"
+          >
+            <div className="text-xs font-semibold text-indigo-200">
+              接入任何自訂雲端平台（支援 OpenAI / Anthropic / Gemini 相容協定）
             </div>
-            <input
-              type="password"
-              value={geminiKey}
-              onChange={(e) => setGeminiKey(e.target.value)}
-              placeholder={data.api_keys_configured.gemini ? '••••••••••••（留空保持原設定）' : 'AIza...'}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={testing}
-              onClick={() => handleTest('gemini', taskConfigs.macro_overview?.model || 'gemini-3.8-flash')}
-              className="text-[11px] text-indigo-400 hover:text-indigo-300"
-            >
-              測試 Gemini 連線 →
-            </button>
-          </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <input
+                type="text"
+                required
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="平台名稱（如 SiliconFlow / Azure）"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              />
+              <select
+                value={newProtocol}
+                onChange={(e) => setNewProtocol(e.target.value as ProtocolType)}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              >
+                <option value="openai_compatible">OpenAI 相容協定 (/chat/completions)</option>
+                <option value="anthropic">Anthropic 相容協定 (/messages)</option>
+                <option value="gemini">Google Gemini 相容協定</option>
+                <option value="ollama">本地 Ollama 協定</option>
+              </select>
+              <input
+                type="text"
+                required
+                value={newBaseUrl}
+                onChange={(e) => setNewBaseUrl(e.target.value)}
+                placeholder="Base URL (例: https://api.siliconflow.cn/v1)"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="text"
+                required
+                value={newDefaultModel}
+                onChange={(e) => setNewDefaultModel(e.target.value)}
+                placeholder="預設模型 ID"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              />
+            </div>
+            <div className="flex flex-wrap gap-3 items-center">
+              <input
+                type="password"
+                value={newApiKey}
+                onChange={(e) => setNewApiKey(e.target.value)}
+                placeholder="填入 API Key（本地端可留空）"
+                className="flex-1 min-w-[220px] rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+              >
+                加入清單
+              </button>
+            </div>
+          </form>
+        )}
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-300">OpenAI / 相容 API Key</span>
-              {data.api_keys_configured.openai && (
-                <span className="text-emerald-400 inline-flex items-center gap-1">
-                  <CheckCircle2 className="h-3 w-3" /> 已設定
-                </span>
-              )}
-            </div>
-            <input
-              type="password"
-              value={openaiKey}
-              onChange={(e) => setOpenaiKey(e.target.value)}
-              placeholder={data.api_keys_configured.openai ? '••••••••••••' : 'sk-...'}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-            />
-            <input
-              type="text"
-              value={openaiUrl}
-              onChange={(e) => setOpenaiUrl(e.target.value)}
-              placeholder="Base URL"
-              className="w-full rounded-lg border border-slate-800 bg-slate-950/50 px-2.5 py-1 text-[11px] text-slate-300"
-            />
-          </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {providers.map((p) => {
+            const hasKey = p.has_api_key || Boolean(pendingKeys[p.id])
+            const tState = testStates[p.id] || { status: 'idle' }
+            const pUsage = usageByProviderId[p.id]
+            return (
+              <div
+                key={p.id}
+                className={`rounded-xl border p-4 space-y-2.5 transition-colors duration-300 ${
+                  tState.status === 'ok'
+                    ? 'border-emerald-500/50 bg-emerald-950/15'
+                    : tState.status === 'error'
+                    ? 'border-rose-500/50 bg-rose-950/15'
+                    : 'border-slate-800 bg-slate-950/60'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-xs font-semibold text-white truncate">{p.name}</span>
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                      {p.protocol}
+                    </span>
+                    {hasKey && (
+                      <span className="text-emerald-400 inline-flex items-center gap-0.5 text-[10px] shrink-0">
+                        <CheckCircle2 className="h-3 w-3" /> 已設定
+                      </span>
+                    )}
+                    {pUsage && (
+                      <span
+                        title={`累計呼叫 ${pUsage.calls} 次（輸入 ${pUsage.input_tokens.toLocaleString()} / 輸出 ${pUsage.output_tokens.toLocaleString()}）`}
+                        className="rounded bg-indigo-500/15 border border-indigo-500/30 px-1.5 py-0.5 text-[10px] text-indigo-300 tabular-nums shrink-0"
+                      >
+                        {formatCompactTokens(pUsage.total_tokens)} tok · {pUsage.calls}次
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={tState.status === 'testing'}
+                      onClick={() => handleTest(p)}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium transition-all duration-300 ${
+                        tState.status === 'ok'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 scale-105'
+                          : tState.status === 'error'
+                          ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                          : 'text-indigo-400 hover:bg-indigo-500/10 hover:text-indigo-300'
+                      }`}
+                    >
+                      {tState.status === 'testing' ? (
+                        <>
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          測試中...
+                        </>
+                      ) : tState.status === 'ok' ? (
+                        <>
+                          <Check className="h-3 w-3 animate-bounce" />
+                          連線成功 ({tState.latencyMs}ms)
+                        </>
+                      ) : tState.status === 'error' ? (
+                        <>
+                          <XCircle className="h-3 w-3" />
+                          連線失敗
+                        </>
+                      ) : (
+                        '測試連線'
+                      )}
+                    </button>
+                    {p.is_custom && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCustom(p.id)}
+                        className="text-slate-500 hover:text-rose-400"
+                        title="移除自訂平台"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-300">本地 Ollama Base URL（選配）</span>
-            </div>
-            <input
-              type="text"
-              value={ollamaUrl}
-              onChange={(e) => setOllamaUrl(e.target.value)}
-              placeholder="http://localhost:11434"
-              className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={testing}
-              onClick={() => handleTest('ollama', 'qwen2.5:14b')}
-              className="text-[11px] text-cyan-400 hover:text-cyan-300"
-            >
-              偵測本機 Ollama 模型 →
-            </button>
-          </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {p.protocol !== 'ollama' && (
+                    <input
+                      type="password"
+                      value={pendingKeys[p.id] || ''}
+                      onChange={(e) =>
+                        setPendingKeys((prev) => ({ ...prev, [p.id]: e.target.value }))
+                      }
+                      placeholder="填入 API Key"
+                      className="rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                    />
+                  )}
+                  <input
+                    type="text"
+                    value={p.default_model}
+                    onChange={(e) => updateProviderField(p.id, { default_model: e.target.value })}
+                    placeholder="預設模型名稱"
+                    className="rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+
+                {p.protocol !== 'gemini' && (
+                  <input
+                    type="text"
+                    value={p.base_url}
+                    onChange={(e) => updateProviderField(p.id, { base_url: e.target.value })}
+                    placeholder="Endpoint Base URL"
+                    className="w-full rounded-lg border border-slate-800/80 bg-slate-900/60 px-2.5 py-1 text-[11px] text-slate-300 focus:border-indigo-500 focus:outline-none"
+                  />
+                )}
+              </div>
+            )
+          })}
         </div>
 
         {(statusMsg || error) && (
           <div
-            className={`rounded-xl px-4 py-2.5 text-xs ${
+            className={`flex items-center gap-2 rounded-xl px-4 py-3 text-xs transition-all duration-300 ${
               error
-                ? 'border border-rose-500/30 bg-rose-500/10 text-rose-300'
-                : 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                ? 'border border-rose-500/40 bg-rose-500/10 text-rose-200'
+                : 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 shadow-lg shadow-emerald-950/30'
             }`}
           >
-            {error || statusMsg}
+            {error ? (
+              <XCircle className="h-4 w-4 text-rose-400 shrink-0" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+            )}
+            <span>{error || statusMsg}</span>
           </div>
         )}
       </div>
@@ -264,16 +617,9 @@ export function ModelSettingsPage() {
         <div className="flex items-center justify-between">
           <h2 className="text-base font-semibold text-white flex items-center gap-2">
             <Cpu className="h-4 w-4 text-violet-400" />
-            分任務模型配置與「雲端 vs 本地」推薦矩陣
+            分任務模型指派與「雲端 vs 本地」推薦矩陣
           </h2>
-          <button
-            onClick={handleSave}
-            disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 transition disabled:opacity-50"
-          >
-            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            儲存所有設定
-          </button>
+          {renderSaveButton()}
         </div>
 
         <div className="grid grid-cols-1 gap-3">
@@ -308,17 +654,14 @@ export function ModelSettingsPage() {
                 <div className="lg:col-span-5 flex flex-col sm:flex-row gap-2 justify-end">
                   <select
                     value={cfg.provider}
-                    onChange={(e) =>
-                      updateTask(item.task_type, {
-                        provider: e.target.value as TaskModelConfig['provider'],
-                      })
-                    }
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                    onChange={(e) => updateTask(item.task_type, { provider: e.target.value })}
+                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none max-w-[190px]"
                   >
-                    <option value="gemini">雲端 · Gemini</option>
-                    <option value="openai">雲端 · OpenAI 相容</option>
-                    <option value="anthropic">雲端 · Anthropic</option>
-                    <option value="ollama">本地 · Ollama</option>
+                    {providers.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.deployment === 'local' ? '本地' : '雲端'} · {p.name}
+                      </option>
+                    ))}
                   </select>
 
                   <input

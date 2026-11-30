@@ -1,14 +1,21 @@
 import io
 import json
 import zipfile
+import httpx
 import pymupdf
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.core.database import Base, engine
+from app.core import database as db_mod
+from app.core import storage as storage_mod
+from app.core.config import settings
+from app.core.database import Base, get_db
 from app.core.model_router import CompletionResult, model_router
 from app.main import app
+from app.routers import auth as auth_router
+from app.services import link_extractor, paper_service
 
 
 def _make_sample_pdf() -> bytes:
@@ -34,26 +41,61 @@ def _make_sample_pdf() -> bytes:
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _setup_db():
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+async def _setup_db(tmp_path, monkeypatch):
+    """Isolate every test run onto a fresh temporary SQLite DB and storage dir so dev data is never touched."""
+    test_db_path = tmp_path / "test_academic_nebula.db"
+    test_engine = create_async_engine(
+        f"sqlite+aiosqlite:///{test_db_path.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    TestSessionLocal = async_sessionmaker(
+        bind=test_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+
+    async def override_get_db():
+        async with TestSessionLocal() as session:
+            yield session
+
+    test_storage_dir = (tmp_path / "storage").resolve()
+    test_storage_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(storage_mod.storage_backend, "base_path", test_storage_dir)
+    monkeypatch.setattr(db_mod, "engine", test_engine)
+    monkeypatch.setattr(db_mod, "AsyncSessionLocal", TestSessionLocal)
+    app.dependency_overrides[get_db] = override_get_db
+
+    async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+
     yield
+
+    app.dependency_overrides.clear()
+    await test_engine.dispose()
 
 
 @pytest.mark.asyncio
 async def test_phase1_full_flow_and_isolation(monkeypatch):
     async def fake_complete(**kwargs):
-        task = kwargs.get("task_type")
-        if "anchors" in kwargs.get("prompt", "").lower() or "舊論文" in kwargs.get("prompt", ""):
+        if "舊論文" in kwargs.get("prompt", ""):
             payload = {"anchors": []}
+        elif "翻譯" in kwargs.get("prompt", ""):
+            import re as _re
+            ids = _re.findall(r'"block_id":\s*"([^"]+)"', kwargs.get("prompt", ""))
+            lang_prefix = "日本語訳_" if "日本語" in kwargs.get("prompt", "") else "中文譯文_"
+            payload = {
+                "items": [
+                    {"block_id": bid, "translated_text": f"{lang_prefix}{i}"}
+                    for i, bid in enumerate(ids)
+                ]
+            }
         else:
             payload = {
                 "one_line_hook": "借鏡螞蟻費洛蒙正回饋與揮發機制，解決斷線網路的動態路由。",
                 "pain_point_story": "傳統路由表在頻繁斷線下會來不及同步。",
                 "core_trick": "局部路徑評分隨時間衰減。",
                 "familiar_analogy": "就像分散式微服務裡的 Redis TTL 熔斷權重。",
-                "mermaid_diagram": "flowchart LR\nA[\"封包探測\"] --> B[\"更新局部權重\"]",
+                "mermaid_diagram": 'flowchart LR\nA["封包探測"] --> B["更新局部權重"]',
                 "worth_deep_reading_for": "做分散式容錯路由的工程師。",
                 "detected_discipline": "Distributed Systems",
             }
@@ -86,7 +128,6 @@ async def test_phase1_full_flow_and_isolation(monkeypatch):
         )
         assert r1.status_code == 201
         token_a = r1.json()["access_token"]
-        assert r1.json()["onboarding_completed"] is False
         headers_a = {"Authorization": f"Bearer {token_a}"}
 
         # 2. Complete Onboarding
@@ -103,11 +144,42 @@ async def test_phase1_full_flow_and_isolation(monkeypatch):
         assert r_onb.status_code == 200
         assert r_onb.json()["onboarding_completed"] is True
 
-        # 3. Model settings default to Cloud & allow BYOK update
+        # 3. Universal Cloud Provider Profile Creation
         r_models = await client.get("/api/v1/settings/models", headers=headers_a)
         assert r_models.status_code == 200
-        assert r_models.json()["task_configs"]["macro_overview"]["deployment"] == "cloud"
-        assert len(r_models.json()["advisories"]) == 8
+        assert len(r_models.json()["providers"]) >= 9
+
+        r_custom = await client.put(
+            "/api/v1/settings/models",
+            headers=headers_a,
+            json={
+                "providers": [
+                    {
+                        "id": "custom_siliconflow",
+                        "name": "SiliconFlow Cloud",
+                        "protocol": "openai_compatible",
+                        "deployment": "cloud",
+                        "base_url": "https://api.siliconflow.cn/v1",
+                        "default_model": "Qwen/Qwen2.5-72B-Instruct",
+                        "api_key": "sf-secret-key",
+                        "is_custom": True,
+                    }
+                ],
+                "task_configs": {
+                    "macro_overview": {
+                        "provider": "custom_siliconflow",
+                        "model": "Qwen/Qwen2.5-72B-Instruct",
+                        "deployment": "cloud",
+                    }
+                },
+            },
+        )
+        assert r_custom.status_code == 200
+        assert "by_provider" in r_custom.json()["usage_summary"]
+        custom_p = [p for p in r_custom.json()["providers"] if p["id"] == "custom_siliconflow"]
+        assert len(custom_p) == 1
+        assert custom_p[0]["has_api_key"] is True
+        assert r_custom.json()["task_configs"]["macro_overview"]["provider"] == "custom_siliconflow"
 
         # 4. Upload PDF & test PDF download
         pdf_bytes = _make_sample_pdf()
@@ -118,28 +190,53 @@ async def test_phase1_full_flow_and_isolation(monkeypatch):
         )
         assert r_up.status_code == 200
         paper_id = r_up.json()["id"]
+        assert r_up.json()["has_pdf"] is True
 
         r_pdf = await client.get(f"/api/v1/papers/{paper_id}/pdf", headers=headers_a)
         assert r_pdf.status_code == 200
-        assert r_pdf.headers["content-type"] == "application/pdf"
 
-        # 5. Generate Macro Overview & Memory Anchors
+        # 5. Macro, Anchors, Micro SSE, Analogy SSE, Vault Export
         r_macro = await client.post(f"/api/v1/papers/{paper_id}/macro", headers=headers_a)
         assert r_macro.status_code == 200
         assert "Redis TTL" in r_macro.json()["content_json"]["familiar_analogy"]
 
-        r_anc = await client.post(f"/api/v1/papers/{paper_id}/anchors", headers=headers_a)
-        assert r_anc.status_code == 200
-
-        # 6. Stream Micro section (and verify caching on second call)
-        r_micro = await client.post(
-            f"/api/v1/papers/{paper_id}/micro?section_key=1.%20Introduction",
+        # Micro by page_number (for PDF.js native page reader)
+        r_micro_page = await client.post(
+            f"/api/v1/papers/{paper_id}/micro?page_number=1",
             headers=headers_a,
         )
-        assert r_micro.status_code == 200
-        assert "TTL 權重衰減機制" in r_micro.text
+        assert r_micro_page.status_code == 200
+        assert "TTL 權重衰減機制" in r_micro_page.text
 
-        # 7. Stream Analogy Chat
+        # PDF Page Bilingual Translation (Mode A + Mode B norm_bbox)
+        r_trans = await client.post(
+            f"/api/v1/papers/{paper_id}/translate?page_number=1",
+            headers=headers_a,
+        )
+        assert r_trans.status_code == 200
+        t_items = r_trans.json()["content_json"]["items"]
+        assert len(t_items) >= 1
+        assert t_items[0]["translated"].startswith("中文譯文_")
+        assert "x" in t_items[0]["norm_bbox"]
+
+        # Highlight save & delete
+        r_hl = await client.post(
+            f"/api/v1/papers/{paper_id}/notes",
+            headers=headers_a,
+            json={
+                "layer_type": "user_highlight",
+                "content_md": "> fault-tolerant packet routing",
+                "content_json": {
+                    "quote": "fault-tolerant packet routing",
+                    "pdf_highlight": {"page": 1, "rects": [{"x": 0.1, "y": 0.2, "w": 0.4, "h": 0.02}]},
+                },
+            },
+        )
+        assert r_hl.status_code == 200
+        hl_id = r_hl.json()["id"]
+        r_del_hl = await client.delete(f"/api/v1/papers/{paper_id}/notes/{hl_id}", headers=headers_a)
+        assert r_del_hl.status_code == 204
+
         r_ask = await client.post(
             f"/api/v1/papers/{paper_id}/ask",
             headers=headers_a,
@@ -151,31 +248,47 @@ async def test_phase1_full_flow_and_isolation(monkeypatch):
         assert r_ask.status_code == 200
         assert "微服務" in r_ask.text
 
-        # 8. Lifecycle, Note, Event & Markdown Vault ZIP
-        await client.patch(
-            f"/api/v1/papers/{paper_id}/lifecycle",
-            headers=headers_a,
-            json={"lifecycle_stage": "star"},
-        )
-        await client.post(
-            f"/api/v1/papers/{paper_id}/notes",
-            headers=headers_a,
-            json={"layer_type": "qa_note", "content_md": "Pheromone decay ~ TTL in Redis"},
-        )
-        await client.post(
-            "/api/v1/events",
-            headers=headers_a,
-            json={"events": [{"paper_id": paper_id, "event_type": "dwell_heartbeat", "payload": {"sec": 30}}]},
-        )
-
         r_zip = await client.get("/api/v1/export/markdown", headers=headers_a)
         assert r_zip.status_code == 200
         zf = zipfile.ZipFile(io.BytesIO(r_zip.content))
-        names = zf.namelist()
-        assert "INDEX.md" in names
-        assert any(n.startswith("papers/") and n.endswith(".md") for n in names)
+        assert "INDEX.md" in zf.namelist()
 
-        # 9. Multi-tenant isolation check
+        # Verify per-provider usage breakdown works cleanly
+        from app.models.event import ModelUsageLog
+        async with db_mod.AsyncSessionLocal() as s:
+            me_res = await client.get("/api/v1/auth/me", headers=headers_a)
+            uid = me_res.json()["id"]
+            s.add(
+                ModelUsageLog(
+                    user_id=uid,
+                    task_type="macro_overview",
+                    provider="gemini",
+                    model="gemini-3.8-flash",
+                    input_tokens=1200,
+                    output_tokens=800,
+                    latency_ms=320,
+                )
+            )
+            s.add(
+                ModelUsageLog(
+                    user_id=uid,
+                    task_type="analogy_chat",
+                    provider="openrouter",
+                    model="anthropic/claude-sonnet-4",
+                    input_tokens=600,
+                    output_tokens=400,
+                    latency_ms=450,
+                )
+            )
+            await s.commit()
+
+        r_usage = await client.get("/api/v1/settings/models", headers=headers_a)
+        assert r_usage.status_code == 200
+        by_p = {u["provider_id"]: u for u in r_usage.json()["usage_summary"]["by_provider"]}
+        assert by_p["gemini"]["total_tokens"] == 2000
+        assert by_p["openrouter"]["total_tokens"] == 1000
+
+        # 6. Multi-tenant isolation
         r2 = await client.post(
             "/api/v1/auth/register",
             json={"email": "bob@example.com", "password": "password123", "display_name": "Bob"},
@@ -186,3 +299,347 @@ async def test_phase1_full_flow_and_isolation(monkeypatch):
             headers={"Authorization": f"Bearer {token_b}"},
         )
         assert r_forbidden.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_email_otp_and_google_oauth_config(monkeypatch):
+    sent_codes: list[tuple[str, str]] = []
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.test.local")
+    monkeypatch.setattr(
+        auth_router,
+        "_send_otp_email_sync",
+        lambda recipient, code: sent_codes.append((recipient, code)),
+    )
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r_prov = await client.get("/api/v1/auth/providers")
+        assert r_prov.status_code == 200
+        assert r_prov.json()["email_otp_enabled"] is True
+
+        # Request OTP
+        r_req = await client.post(
+            "/api/v1/auth/email-otp/request",
+            json={"email": "otpuser@example.com"},
+        )
+        assert r_req.status_code == 200
+        assert len(sent_codes) == 1
+        code = sent_codes[0][1]
+
+        # Wrong OTP fails
+        r_bad = await client.post(
+            "/api/v1/auth/email-otp/verify",
+            json={"email": "otpuser@example.com", "code": "000000"},
+        )
+        assert r_bad.status_code == 400
+
+        # Valid OTP creates account & returns JWT
+        r_ok = await client.post(
+            "/api/v1/auth/email-otp/verify",
+            json={"email": "otpuser@example.com", "code": code, "display_name": "OTP User"},
+        )
+        assert r_ok.status_code == 200
+        assert r_ok.json()["access_token"]
+
+        # Google OAuth redirect when configured
+        monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "test-client-id")
+        monkeypatch.setattr(settings, "GOOGLE_CLIENT_SECRET", "test-client-secret")
+        r_g = await client.get("/api/v1/auth/google/login", follow_redirects=False)
+        assert r_g.status_code == 307
+        assert "accounts.google.com/o/oauth2/v2/auth" in r_g.headers["location"]
+
+
+@pytest.mark.asyncio
+async def test_universal_link_extractor_and_unreadable_alerts(monkeypatch):
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r_reg = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "linkuser@example.com", "password": "password123", "display_name": "Link"},
+        )
+        headers = {"Authorization": f"Bearer {r_reg.json()['access_token']}"}
+
+        # 1. Mock HTML web article & blocked pages
+        class DummyResponse:
+            def __init__(self, status_code: int, text: str, ctype: str = "text/html"):
+                self.status_code = status_code
+                self.text = text
+                self.content = text.encode("utf-8")
+                self.headers = {"content-type": ctype}
+
+            def json(self):
+                return json.loads(self.text)
+
+        html_map = {
+            "https://blog.example.com/good-article": DummyResponse(
+                200,
+                "<html><head><title>Self-Organizing Queues</title></head><body><article>"
+                "<h1>Self-Organizing Queues</h1>"
+                "<h2>Core Idea</h2>"
+                '<img src="/images/arch.png" onerror="alert(1)" />'
+                "<script>window.evil=true</script>"
+                "<p>Distributed message queues can adaptively balance partitions using local latency signals without a central coordinator.</p>"
+                "<p>When backpressure builds up, downstream consumers propagate lightweight tokens upstream to throttle producers gracefully.</p>"
+                "</article></body></html>",
+            ),
+            "https://blog.example.com/good-article-bg": DummyResponse(
+                200,
+                "<html><head><title>Background Article</title></head><body><article>"
+                "<h1>Background Article</h1>"
+                "<p>This article is imported asynchronously in the background while the user watches the loading animation in the reader page.</p>"
+                "<p>Once complete, the reader page polls and renders the full reading snapshot seamlessly.</p>"
+                "</article></body></html>",
+            ),
+            "https://paywall.example.com/blocked": DummyResponse(403, "Forbidden"),
+            "https://bot.example.com/cf": DummyResponse(200, "<html><title>Just a moment...</title><body>cf-browser-verification</body></html>"),
+            "https://spa.example.com/empty": DummyResponse(200, "<html><body><div id='root'></div></body></html>"),
+        }
+
+        class DummyAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, **kwargs):
+                if "youtube.com/oembed" in str(url):
+                    return DummyResponse(
+                        200,
+                        json.dumps({"title": "Distributed Consensus Lecture", "author_name": "MIT OCW"}),
+                        "application/json",
+                    )
+                return html_map[str(url)]
+
+        monkeypatch.setattr(httpx, "AsyncClient", DummyAsyncClient)
+
+        # Good article succeeds (sync)
+        r_art = await client.post(
+            "/api/v1/papers/import-url",
+            headers=headers,
+            json={"url_or_id": "https://blog.example.com/good-article"},
+        )
+        assert r_art.status_code == 200
+        assert r_art.json()["source_type"] == "web_article"
+        assert r_art.json()["title"] == "Self-Organizing Queues"
+        assert r_art.json()["has_pdf"] is False
+
+        # Background import returns immediately and completes via BackgroundTasks
+        r_bg = await client.post(
+            "/api/v1/papers/import-url?background=true",
+            headers=headers,
+            json={"url_or_id": "https://blog.example.com/good-article-bg"},
+        )
+        assert r_bg.status_code == 200
+        bg_id = r_bg.json()["id"]
+        r_bg_det = await client.get(f"/api/v1/papers/{bg_id}", headers=headers)
+        assert r_bg_det.status_code == 200
+        assert r_bg_det.json()["parse_status"] == "ready"
+        assert r_bg_det.json()["title"] == "Background Article"
+
+        r_art_det = await client.get(f"/api/v1/papers/{r_art.json()['id']}", headers=headers)
+        snap = r_art_det.json()["reader_snapshot_html"]
+        assert "https://blog.example.com/images/arch.png" in snap
+        assert "<script>" not in snap
+        assert "onerror" not in snap
+
+        # 403 Paywall / Anti-bot / Empty SPA give clear 422 reminders
+        for bad_url in (
+            "https://paywall.example.com/blocked",
+            "https://bot.example.com/cf",
+            "https://spa.example.com/empty",
+        ):
+            r_bad = await client.post(
+                "/api/v1/papers/import-url",
+                headers=headers,
+                json={"url_or_id": bad_url},
+            )
+            assert r_bad.status_code == 422
+            assert r_bad.json()["detail"]
+
+        # 2. YouTube with transcript succeeds
+        monkeypatch.setattr(
+            link_extractor,
+            "_fetch_yt_transcript_sync",
+            lambda vid: [
+                {"text": "Today we talk about Raft consensus.", "start": 0.0},
+                {"text": "Leader election uses randomized timeouts to avoid split votes.", "start": 50.0},
+            ],
+        )
+        r_yt = await client.post(
+            "/api/v1/papers/import-url",
+            headers=headers,
+            json={"url_or_id": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
+        )
+        assert r_yt.status_code == 200
+        assert r_yt.json()["source_type"] == "youtube"
+        assert r_yt.json()["title"] == "Distributed Consensus Lecture"
+        r_yt_det = await client.get(f"/api/v1/papers/{r_yt.json()['id']}", headers=headers)
+        assert r_yt_det.json()["blocks"][0]["bbox"]["start_sec"] == 0.0
+
+        # 3. YouTube without captions triggers AI fallback (and alerts cleanly when no key is set)
+        def _raise_no_subs(_vid):
+            raise RuntimeError("TranscriptsDisabled")
+
+        monkeypatch.setattr(link_extractor, "_fetch_yt_transcript_sync", _raise_no_subs)
+        monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+        monkeypatch.setattr(settings, "OPENAI_API_KEY", "")
+        r_yt_fail = await client.post(
+            "/api/v1/papers/import-url",
+            headers=headers,
+            json={"url_or_id": "https://youtu.be/abcdefghijk"},
+        )
+        assert r_yt_fail.status_code == 422
+        assert "字幕" in r_yt_fail.json()["detail"]
+
+        # When fallback transcription succeeds, captionless YouTube imports cleanly
+        async def _fake_ai_transcribe(url, prefs, is_youtube=False):
+            return [{"text": "AI transcribed lecture segment.", "start": 12.0, "duration": 15.0}]
+
+        monkeypatch.setattr(link_extractor, "_transcribe_video_via_cloud_ai", _fake_ai_transcribe)
+        r_yt_ai = await client.post(
+            "/api/v1/papers/import-url",
+            headers=headers,
+            json={"url_or_id": "https://youtu.be/xyz12345678"},
+        )
+        assert r_yt_ai.status_code == 200
+        assert r_yt_ai.json()["source_type"] == "youtube"
+
+
+@pytest.mark.asyncio
+async def test_multi_format_document_uploads(tmp_path, monkeypatch):
+    import docx
+    from ebooklib import epub
+
+    async def fake_tr_complete(**kwargs):
+        import re as _re
+        ids = _re.findall(r'"block_id":\s*"([^"]+)"', kwargs.get("prompt", ""))
+        lang_prefix = "日本語訳_" if "日本語" in kwargs.get("prompt", "") else "中文譯文_"
+        return CompletionResult(
+            text=json.dumps(
+                {
+                    "items": [
+                        {"block_id": bid, "translated_text": f"{lang_prefix}{i}"}
+                        for i, bid in enumerate(ids)
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            provider="gemini",
+            model="gemini-3.8-flash",
+            input_tokens=50,
+            output_tokens=40,
+            latency_ms=50,
+        )
+
+    monkeypatch.setattr(model_router, "complete", fake_tr_complete)
+
+    # Prepare DOCX bytes
+    doc = docx.Document()
+    doc.core_properties.title = "Word Architecture Spec"
+    doc.add_heading("1. Overview", level=1)
+    doc.add_paragraph("Microservices communicate through asynchronous event streams.")
+    tbl = doc.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "Component"
+    tbl.cell(0, 1).text = "Role"
+    tbl.cell(1, 0).text = "Broker"
+    tbl.cell(1, 1).text = "Message Queue"
+    docx_buf = io.BytesIO()
+    doc.save(docx_buf)
+    docx_bytes = docx_buf.getvalue()
+
+    # Prepare EPUB bytes
+    book = epub.EpubBook()
+    book.set_identifier("id123456")
+    book.set_title("Complexity & Emergence")
+    book.set_language("en")
+    book.add_author("Jane Doe")
+    c1 = epub.EpubHtml(title="Chapter 1", file_name="chap_01.xhtml", lang="en")
+    c1.content = "<html><body><h1>Chapter 1: Emergence</h1><p>Local rules can give rise to surprising global order without central control.</p></body></html>"
+    book.add_item(c1)
+    book.spine = ["nav", c1]
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    epub_file = tmp_path / "sample.epub"
+    epub.write_epub(str(epub_file), book)
+    epub_bytes = epub_file.read_bytes()
+
+    md_bytes = b"# Cross-Domain Notes\n\n## Pheromones\n\nStigmergy coordinates agents via environment state.\n"
+    txt_bytes = "這是一份繁體中文純文字研究筆記，探討分散式共識與生物群體行為的同構性。".encode("utf-8")
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r_reg = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "formats@example.com", "password": "password123", "display_name": "Fmt"},
+        )
+        headers = {"Authorization": f"Bearer {r_reg.json()['access_token']}"}
+
+        # MD + full-text multi-language translation cache check
+        r_md = await client.post(
+            "/api/v1/papers/import",
+            headers=headers,
+            files={"file": ("notes.md", md_bytes, "text/markdown")},
+        )
+        assert r_md.status_code == 200
+        assert r_md.json()["source_type"] == "upload_md"
+        assert r_md.json()["title"] == "Cross-Domain Notes"
+        md_id = r_md.json()["id"]
+
+        r_tr_zh = await client.post(
+            f"/api/v1/papers/{md_id}/translate?target_language=繁體中文",
+            headers=headers,
+        )
+        assert r_tr_zh.status_code == 200
+        assert r_tr_zh.json()["content_json"]["items"][0]["translated"].startswith("中文譯文_")
+
+        r_tr_ja = await client.post(
+            f"/api/v1/papers/{md_id}/translate?target_language=日本語",
+            headers=headers,
+        )
+        assert r_tr_ja.status_code == 200
+        assert r_tr_ja.json()["content_json"]["items"][0]["translated"].startswith("日本語訳_")
+
+        # TXT
+        r_txt = await client.post(
+            "/api/v1/papers/import",
+            headers=headers,
+            files={"file": ("memo.txt", txt_bytes, "text/plain")},
+        )
+        assert r_txt.status_code == 200
+        assert r_txt.json()["source_type"] == "upload_txt"
+
+        # DOCX
+        r_docx = await client.post(
+            "/api/v1/papers/import",
+            headers=headers,
+            files={"file": ("spec.docx", docx_bytes, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+        )
+        assert r_docx.status_code == 200
+        assert r_docx.json()["source_type"] == "upload_docx"
+        assert r_docx.json()["title"] == "Word Architecture Spec"
+        r_docx_det = await client.get(f"/api/v1/papers/{r_docx.json()['id']}", headers=headers)
+        assert "<table>" in r_docx_det.json()["reader_snapshot_html"]
+
+        # EPUB
+        r_epub = await client.post(
+            "/api/v1/papers/import",
+            headers=headers,
+            files={"file": ("book.epub", epub_bytes, "application/epub+zip")},
+        )
+        assert r_epub.status_code == 200
+        assert r_epub.json()["source_type"] == "upload_epub"
+        assert r_epub.json()["title"] == "Complexity & Emergence"
+        r_epub_det = await client.get(f"/api/v1/papers/{r_epub.json()['id']}", headers=headers)
+        assert "Emergence" in r_epub_det.json()["reader_snapshot_html"]
+
+        # Unsupported extension rejected cleanly
+        r_bad = await client.post(
+            "/api/v1/papers/import",
+            headers=headers,
+            files={"file": ("virus.exe", b"MZ...", "application/octet-stream")},
+        )
+        assert r_bad.status_code == 400

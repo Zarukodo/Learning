@@ -1,23 +1,40 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
+  AlertTriangle,
   Anchor,
   ArrowLeft,
   Bookmark,
-  FileText,
   Layers,
   Loader2,
   MessageSquarePlus,
   Microscope,
+  Play,
   RefreshCw,
   Send,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react'
-import { apiDownloadBlob, apiFetch, streamSsePost } from '../../api/client'
+import { apiFetch, streamSsePost } from '../../api/client'
 import { MarkdownMath } from '../../components/MarkdownMath'
 import { MermaidDiagram } from '../../components/MermaidDiagram'
 import { useAuthStore } from '../../stores/authStore'
+import {
+  NormalizedRect,
+  PdfHighlightItem,
+  PdfReaderView,
+  TranslatedBlockItem,
+  TranslationDisplayMode,
+} from './PdfReaderView'
+import {
+  VideoTranscriptView,
+  VideoTranslationMode,
+} from './VideoTranscriptView'
+import {
+  WebSnapshotReaderView,
+  WebTranslationMode,
+} from './WebSnapshotReaderView'
 
 interface PaperBlock {
   id: string
@@ -25,6 +42,7 @@ interface PaperBlock {
   block_type: string
   section_path: string
   page_number: number
+  bbox: { start_sec?: number; end_sec?: number } | null
   content_md: string
   latex_raw: string | null
 }
@@ -42,11 +60,18 @@ interface PaperArtifact {
 
 interface PaperDetail {
   id: string
+  source_type: string
+  external_id: string | null
+  source_url: string | null
+  has_pdf: boolean
+  reader_snapshot_html: string | null
   title: string
   authors: string[]
   abstract: string
   primary_discipline: string
   lifecycle_stage: 'stardust' | 'star' | 'transformed'
+  parse_status: 'pending' | 'processing' | 'ready' | 'failed'
+  parse_error: string | null
   blocks: PaperBlock[]
   artifacts: PaperArtifact[]
 }
@@ -56,8 +81,18 @@ interface ChatMessage {
   content: string
 }
 
+interface SelectionBubbleState {
+  text: string
+  blockId: string | null
+  pdfHighlight?: { page: number; rects: NormalizedRect[] }
+  startSec?: number
+  top: number
+  left: number
+}
+
 export function ReaderPage() {
   const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
   const { user } = useAuthStore()
 
   const [paper, setPaper] = useState<PaperDetail | null>(null)
@@ -71,28 +106,33 @@ export function ReaderPage() {
   const [anchorArtifact, setAnchorArtifact] = useState<PaperArtifact | null>(null)
   const [anchorLoading, setAnchorLoading] = useState(false)
 
-  // Micro per-section streaming cache
-  const [microBySection, setMicroBySection] = useState<Record<string, string>>({})
-  const [microStreamingSec, setMicroStreamingSec] = useState<string | null>(null)
+  // Micro per-section or per-page streaming cache
+  const [microCache, setMicroCache] = useState<Record<string, string>>({})
+  const [microStreamingKey, setMicroStreamingKey] = useState<string | null>(null)
+
+  // Universal Multi-Language Translation state (keyed by cache_key)
+  const [translationsByKey, setTranslationsByKey] = useState<Record<string, TranslatedBlockItem[]>>({})
+  const [translatingPageNum, setTranslatingPageNum] = useState<number | null>(null)
+  const [translatingScope, setTranslatingScope] = useState(false)
+  const [translationMode, setTranslationMode] = useState<TranslationDisplayMode>('off')
+  const [webTranslationMode, setWebTranslationMode] = useState<WebTranslationMode>('off')
+  const [videoTranslationMode, setVideoTranslationMode] = useState<VideoTranslationMode>('off')
+  const [activeWebScopeKey, setActiveWebScopeKey] = useState<string>('')
+  const [targetLanguage, setTargetLanguage] = useState('繁體中文')
 
   // Selection bubble & Analogy Chat
-  const [selectionBubble, setSelectionBubble] = useState<{
-    text: string
-    blockId: string | null
-    top: number
-    left: number
-  } | null>(null)
+  const [selectionBubble, setSelectionBubble] = useState<SelectionBubbleState | null>(null)
   const [activeQuote, setActiveQuote] = useState('')
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null)
+  const [activeNoteMeta, setActiveNoteMeta] = useState<Record<string, any> | null>(null)
   const [questionInput, setQuestionInput] = useState('')
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([])
   const [chatStreaming, setChatStreaming] = useState(false)
 
-  // Original PDF Drawer
-  const [showPdfDrawer, setShowPdfDrawer] = useState(false)
-  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null)
-
-  const contentRef = useRef<HTMLDivElement | null>(null)
+  // Jump-to-anchor requests for PDF / Web / Video
+  const [pdfJumpReq, setPdfJumpReq] = useState<{ page: number; seq: number } | null>(null)
+  const [webJumpReq, setWebJumpReq] = useState<{ quote: string; seq: number } | null>(null)
+  const [videoSeekReq, setVideoSeekReq] = useState<{ sec: number; seq: number } | null>(null)
 
   const loadPaper = async () => {
     if (!id) return
@@ -108,19 +148,22 @@ export function ReaderPage() {
       setAnchorArtifact(anchors)
 
       const microMap: Record<string, string> = {}
+      const transMap: Record<string, TranslatedBlockItem[]> = {}
       for (const a of data.artifacts) {
         if (a.layer_type === 'micro_section' && a.section_key) {
           microMap[a.section_key] = a.content_md
+        } else if (a.layer_type === 'page_translation' && a.section_key) {
+          transMap[a.section_key] = a.content_json?.items || []
         }
       }
-      setMicroBySection(microMap)
+      setMicroCache(microMap)
+      setTranslationsByKey(transMap)
 
-      // Auto-trigger 15s Macro generation if missing
-      if (!macro) {
+      if (data.parse_status === 'ready' && !macro) {
         triggerMacro(false, data.id)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '無法載入論文')
+      setError(err instanceof Error ? err.message : '無法載入內容')
     } finally {
       setLoading(false)
     }
@@ -128,10 +171,31 @@ export function ReaderPage() {
 
   useEffect(() => {
     loadPaper()
-    return () => {
-      if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl)
-    }
   }, [id])
+
+  // Poll while background import is processing
+  useEffect(() => {
+    if (!paper || (paper.parse_status !== 'processing' && paper.parse_status !== 'pending')) {
+      return
+    }
+    const timer = setInterval(async () => {
+      try {
+        const latest = await apiFetch<PaperDetail>(`/api/v1/papers/${paper.id}`)
+        if (latest.parse_status !== paper.parse_status) {
+          setPaper(latest)
+          if (latest.parse_status === 'ready') {
+            const hasMacro = latest.artifacts.some((a) => a.layer_type === 'macro_overview')
+            if (!hasMacro) {
+              triggerMacro(false, latest.id)
+            }
+          }
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    }, 1500)
+    return () => clearInterval(timer)
+  }, [paper?.id, paper?.parse_status])
 
   // Dwell heartbeat event every 30s for Phase 2 taste tracking
   useEffect(() => {
@@ -195,6 +259,7 @@ export function ReaderPage() {
 
   const switchLayer = (layer: 'macro' | 'anchors' | 'micro') => {
     setFocusLayer(layer)
+    setSelectionBubble(null)
     if (layer === 'anchors' && !anchorArtifact && !anchorLoading) {
       triggerAnchors()
     }
@@ -217,74 +282,97 @@ export function ReaderPage() {
     setPaper({ ...paper, lifecycle_stage: stage })
   }
 
-  const groupedSections = useMemo(() => {
-    if (!paper) return []
-    const groups: { section: string; blocks: PaperBlock[] }[] = []
-    for (const blk of paper.blocks) {
-      const last = groups[groups.length - 1]
-      if (last && last.section === blk.section_path) {
-        last.blocks.push(blk)
-      } else {
-        groups.push({ section: blk.section_path || 'Body', blocks: [blk] })
-      }
-    }
-    return groups
-  }, [paper])
-
-  const analyzeMicroSection = async (sectionKey: string) => {
+  const streamMicro = async (params: { sectionKey?: string; pageNumber?: number }) => {
     if (!id) return
-    setMicroStreamingSec(sectionKey)
-    setMicroBySection((prev) => ({ ...prev, [sectionKey]: '' }))
+    const key =
+      params.pageNumber !== undefined ? `page:${params.pageNumber}` : params.sectionKey || 'Body'
+    setMicroStreamingKey(key)
+    setMicroCache((prev) => ({ ...prev, [key]: '' }))
     setError('')
+    const qs =
+      params.pageNumber !== undefined
+        ? `page_number=${params.pageNumber}`
+        : `section_key=${encodeURIComponent(params.sectionKey || 'Body')}`
+
     try {
-      await streamSsePost(
-        `/api/v1/papers/${id}/micro?section_key=${encodeURIComponent(sectionKey)}`,
-        {},
-        (delta) => {
-          setMicroBySection((prev) => ({
-            ...prev,
-            [sectionKey]: (prev[sectionKey] || '') + delta,
-          }))
-        },
-      )
+      await streamSsePost(`/api/v1/papers/${id}/micro?${qs}`, {}, (delta) => {
+        setMicroCache((prev) => ({
+          ...prev,
+          [key]: (prev[key] || '') + delta,
+        }))
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : '微觀解析失敗')
     } finally {
-      setMicroStreamingSec(null)
+      setMicroStreamingKey(null)
     }
   }
 
-  const handleTextMouseUp = () => {
-    const sel = window.getSelection()
-    const text = sel?.toString().trim() || ''
-    if (text.length < 6) {
-      setSelectionBubble(null)
-      return
-    }
-    const range = sel?.getRangeAt(0)
-    if (!range) return
-    const rect = range.getBoundingClientRect()
-    let node: Node | null = range.startContainer
-    let blockId: string | null = null
-    while (node && node !== contentRef.current) {
-      if (node instanceof HTMLElement && node.dataset.blockId) {
-        blockId = node.dataset.blockId
-        break
+  const handleTranslatePage = async (pageNum: number, force = false) => {
+    if (!id) return
+    setTranslatingPageNum(pageNum)
+    setError('')
+    try {
+      const art = await apiFetch<PaperArtifact>(
+        `/api/v1/papers/${id}/translate?page_number=${pageNum}&target_language=${encodeURIComponent(targetLanguage)}&force=${force}`,
+        { method: 'POST' },
+      )
+      const items: TranslatedBlockItem[] = art.content_json?.items || []
+      const key = art.section_key || `page:${pageNum}:${targetLanguage}`
+      setTranslationsByKey((prev) => ({ ...prev, [key]: items }))
+      if (translationMode === 'off') {
+        setTranslationMode('panel')
       }
-      node = node.parentNode
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '翻譯本頁失敗')
+    } finally {
+      setTranslatingPageNum(null)
     }
-    setSelectionBubble({
-      text,
-      blockId,
-      top: Math.max(70, rect.top - 46),
-      left: Math.min(window.innerWidth - 280, Math.max(20, rect.left)),
-    })
   }
 
-  const askWithQuote = async (quote: string, blockId: string | null, question: string) => {
+  const handleTranslateWebOrVideo = async (
+    kind: 'web' | 'video',
+    sectionKey?: string,
+    force = false,
+  ) => {
+    if (!id) return
+    setTranslatingScope(true)
+    setError('')
+    const qs = sectionKey
+      ? `section_key=${encodeURIComponent(sectionKey)}&target_language=${encodeURIComponent(targetLanguage)}&force=${force}`
+      : `target_language=${encodeURIComponent(targetLanguage)}&force=${force}`
+    try {
+      const art = await apiFetch<PaperArtifact>(`/api/v1/papers/${id}/translate?${qs}`, {
+        method: 'POST',
+      })
+      const items: TranslatedBlockItem[] = art.content_json?.items || []
+      const key =
+        art.section_key ||
+        (sectionKey ? `sec:${sectionKey}:${targetLanguage}` : `all:${targetLanguage}`)
+      setTranslationsByKey((prev) => ({ ...prev, [key]: items }))
+      setActiveWebScopeKey(key)
+      if (kind === 'web' && webTranslationMode === 'off') {
+        setWebTranslationMode('inline')
+      } else if (kind === 'video' && videoTranslationMode === 'off') {
+        setVideoTranslationMode('bilingual')
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '翻譯失敗')
+    } finally {
+      setTranslatingScope(false)
+    }
+  }
+
+  const askWithQuote = async (
+    quote: string,
+    blockId: string | null,
+    question: string,
+    noteMeta: Record<string, any> | null = null,
+  ) => {
     if (!id) return
     setActiveQuote(quote)
     setActiveBlockId(blockId)
+    setActiveNoteMeta(noteMeta)
     setSelectionBubble(null)
 
     const nextHistory: ChatMessage[] = [...chatHistory, { role: 'user', content: question }]
@@ -329,10 +417,15 @@ export function ReaderPage() {
     const q = questionInput.trim()
     setQuestionInput('')
     const quoteToUse = activeQuote || paper?.abstract || paper?.title || ''
-    askWithQuote(quoteToUse, activeBlockId, q)
+    askWithQuote(quoteToUse, activeBlockId, q, activeNoteMeta)
   }
 
-  const saveNote = async (layerType: 'user_highlight' | 'qa_note', contentMd: string, blockId: string | null) => {
+  const saveNote = async (
+    layerType: 'user_highlight' | 'qa_note',
+    contentMd: string,
+    blockId: string | null,
+    contentJson: Record<string, any> | null = null,
+  ) => {
     if (!id) return
     const saved = await apiFetch<PaperArtifact>(`/api/v1/papers/${id}/notes`, {
       method: 'POST',
@@ -340,42 +433,188 @@ export function ReaderPage() {
         layer_type: layerType,
         target_block_id: blockId,
         content_md: contentMd,
+        content_json: contentJson,
       }),
     })
-    setPaper((prev) =>
-      prev ? { ...prev, artifacts: [...prev.artifacts, saved] } : prev,
-    )
+    setPaper((prev) => (prev ? { ...prev, artifacts: [...prev.artifacts, saved] } : prev))
     setSelectionBubble(null)
   }
 
-  const togglePdfDrawer = async () => {
-    if (showPdfDrawer) {
-      setShowPdfDrawer(false)
-      return
-    }
-    if (!pdfBlobUrl && id) {
-      try {
-        const blob = await apiDownloadBlob(`/api/v1/papers/${id}/pdf`)
-        setPdfBlobUrl(URL.createObjectURL(blob))
-      } catch (err) {
-        setError(err instanceof Error ? err.message : '無法開啟原版 PDF')
-        return
+  const deleteNote = async (noteId: string) => {
+    if (!id) return
+    await apiFetch(`/api/v1/papers/${id}/notes/${noteId}`, { method: 'DELETE' })
+    setPaper((prev) =>
+      prev ? { ...prev, artifacts: prev.artifacts.filter((a) => a.id !== noteId) } : prev,
+    )
+  }
+
+  const pdfHighlights = useMemo<PdfHighlightItem[]>(() => {
+    if (!paper) return []
+    const items: PdfHighlightItem[] = []
+    for (const a of paper.artifacts) {
+      if (
+        (a.layer_type === 'user_highlight' || a.layer_type === 'qa_note') &&
+        a.content_json?.pdf_highlight?.rects?.length
+      ) {
+        items.push({
+          id: a.id,
+          page: a.content_json.pdf_highlight.page,
+          rects: a.content_json.pdf_highlight.rects,
+          quote: a.content_json.quote || a.content_md,
+          layerType: a.layer_type,
+        })
       }
     }
-    setShowPdfDrawer(true)
-  }
+    return items
+  }, [paper])
+
+  const webHighlights = useMemo(() => {
+    if (!paper) return []
+    return paper.artifacts
+      .filter((a) => a.layer_type === 'user_highlight' || (a.layer_type === 'qa_note' && a.content_json?.quote))
+      .map((a) => ({
+        id: a.id,
+        quote: a.content_json?.quote || a.content_md,
+      }))
+  }, [paper])
+
+  const pdfTranslationsForCurrentLang = useMemo(() => {
+    const out: Record<number, TranslatedBlockItem[]> = {}
+    const suffix = `:${targetLanguage}`
+    for (const [k, items] of Object.entries(translationsByKey)) {
+      if (k.startsWith('page:') && k.endsWith(suffix)) {
+        const pageStr = k.slice('page:'.length, k.length - suffix.length)
+        const p = Number(pageStr)
+        if (!Number.isNaN(p)) out[p] = items
+      }
+    }
+    return out
+  }, [translationsByKey, targetLanguage])
+
+  const activeAllOrScopeTranslations = useMemo(() => {
+    const allKey = `all:${targetLanguage}`
+    if (translationsByKey[allKey]) return translationsByKey[allKey]
+    if (activeWebScopeKey && activeWebScopeKey.endsWith(`:${targetLanguage}`) && translationsByKey[activeWebScopeKey]) {
+      return translationsByKey[activeWebScopeKey]
+    }
+    // Check if any section translation matches current targetLanguage
+    const matched = Object.entries(translationsByKey).find(
+      ([k]) => k.startsWith('sec:') && k.endsWith(`:${targetLanguage}`),
+    )
+    return matched ? matched[1] : null
+  }, [translationsByKey, targetLanguage, activeWebScopeKey])
 
   if (loading) {
     return <div className="p-12 text-center text-sm text-slate-400">載入沉浸式閱讀艙...</div>
   }
   if (!paper) {
-    return <div className="p-12 text-center text-sm text-rose-300">{error || '找不到論文'}</div>
+    return <div className="p-12 text-center text-sm text-rose-300">{error || '找不到內容'}</div>
+  }
+
+  if (paper.parse_status === 'processing' || paper.parse_status === 'pending') {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-20">
+        <div className="rounded-3xl border border-indigo-500/30 bg-slate-900/75 backdrop-blur-xl p-10 text-center space-y-6 shadow-2xl shadow-indigo-950/40">
+          <div className="relative mx-auto h-20 w-20 flex items-center justify-center">
+            <div className="absolute inset-0 rounded-full border-2 border-indigo-500/30 animate-ping" />
+            <div className="absolute inset-2 rounded-full border-2 border-t-indigo-400 border-r-violet-400 border-b-transparent border-l-transparent animate-spin" />
+            <Sparkles className="h-7 w-7 text-indigo-300 animate-pulse" />
+          </div>
+
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 px-3 py-1 text-xs text-indigo-300">
+              正在分析與吸收知識星塵
+            </div>
+            <h2 className="text-xl font-bold text-white">{paper.title}</h2>
+            {paper.source_url && (
+              <p className="text-xs text-slate-400 truncate max-w-md mx-auto">{paper.source_url}</p>
+            )}
+          </div>
+
+          <div className="mx-auto max-w-md space-y-2 text-left text-xs text-slate-300 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+            <div className="flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400 shrink-0" />
+              <span>1. 正在連線擷取目標內容（PDF / 網頁圖文 / 影片字幕或 AI 轉錄）</span>
+            </div>
+            <div className="flex items-center gap-2 text-slate-400">
+              <span className="h-3.5 w-3.5 inline-flex items-center justify-center">○</span>
+              <span>2. 拆解結構化段落、公式與時間軸</span>
+            </div>
+            <div className="flex items-center gap-2 text-slate-400">
+              <span className="h-3.5 w-3.5 inline-flex items-center justify-center">○</span>
+              <span>3. 以「{user?.familiar_domains?.[0] || '你的背景領域'}」準備 15 秒宏觀翻譯</span>
+            </div>
+          </div>
+
+          <Link
+            to="/library"
+            className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> 先回文獻庫逛逛（分析會在背景繼續完成）
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
+  if (paper.parse_status === 'failed') {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-20">
+        <div className="rounded-3xl border border-amber-500/40 bg-slate-900/80 p-8 space-y-5 shadow-2xl">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-6 w-6 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-bold text-white">無法自動讀取這個連結的內容</h2>
+              <p className="text-xs text-slate-400 break-all">{paper.source_url}</p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100 leading-relaxed">
+            {paper.parse_error || '目標網站阻擋了自動讀取或內容格式不支援。'}
+          </div>
+
+          <div className="flex flex-wrap gap-3 justify-end pt-2">
+            <Link
+              to="/library"
+              className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              返回文獻庫
+            </Link>
+            <button
+              type="button"
+              onClick={async () => {
+                await apiFetch(`/api/v1/papers/${paper.id}`, { method: 'DELETE' })
+                navigate('/library')
+              }}
+              className="rounded-xl bg-rose-600/80 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+            >
+              刪除此筆並重試其他連結
+            </button>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   const macroJson = macroArtifact?.content_json || {}
   const savedNotes = paper.artifacts.filter(
     (a) => a.layer_type === 'qa_note' || a.layer_type === 'user_highlight',
   )
+  const isVideo = paper.source_type === 'youtube' || paper.source_type === 'bilibili'
+
+  const handleJumpToNoteSource = (n: PaperArtifact) => {
+    setFocusLayer('micro')
+    if (n.content_json?.pdf_highlight?.page) {
+      setPdfJumpReq({ page: n.content_json.pdf_highlight.page, seq: Date.now() })
+    } else if (typeof n.content_json?.start_sec === 'number') {
+      setVideoSeekReq({ sec: n.content_json.start_sec, seq: Date.now() })
+    } else if (n.content_json?.quote || n.content_md) {
+      setWebJumpReq({
+        quote: (n.content_json?.quote || n.content_md).replace(/^>\s*/, ''),
+        seq: Date.now(),
+      })
+    }
+  }
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-5">
@@ -417,13 +656,16 @@ export function ReaderPage() {
             ))}
           </div>
 
-          <button
-            onClick={togglePdfDrawer}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-          >
-            <FileText className="h-3.5 w-3.5 text-indigo-400" />
-            {showPdfDrawer ? '關閉原版 PDF' : '查看原版 PDF'}
-          </button>
+          {paper.source_url && (
+            <a
+              href={paper.source_url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+            >
+              開啟原始連結 ↗
+            </a>
+          )}
         </div>
       </div>
 
@@ -470,7 +712,12 @@ export function ReaderPage() {
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Microscope className="h-4 w-4" /> 3. 精讀與微觀層
+              <Microscope className="h-4 w-4" />
+              {paper.has_pdf
+                ? '3. 原貌 PDF 與微觀層'
+                : isVideo
+                ? '3. 影片與時間戳逐字稿'
+                : '3. 原文閱讀與微觀層'}
             </button>
           </div>
 
@@ -495,7 +742,7 @@ export function ReaderPage() {
                 <div className="py-12 text-center space-y-3">
                   <Loader2 className="h-7 w-7 animate-spin text-indigo-400 mx-auto" />
                   <p className="text-sm text-slate-300">
-                    正在用「{user?.familiar_domains?.join('、') || '你的熟悉領域'}」的語言為你轉譯論文靈魂...
+                    正在用「{user?.familiar_domains?.join('、') || '你的熟悉領域'}」的語言為你轉譯核心靈魂...
                   </p>
                 </div>
               ) : macroArtifact ? (
@@ -602,7 +849,7 @@ export function ReaderPage() {
                           to={`/papers/${anc.related_paper_id}`}
                           className="text-xs text-indigo-400 hover:underline"
                         >
-                          跳轉對照論文 →
+                          跳轉對照文獻 →
                         </Link>
                       </div>
                       <div className="text-sm font-semibold text-white">{anc.related_title}</div>
@@ -612,75 +859,101 @@ export function ReaderPage() {
                 </div>
               ) : (
                 <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-5 text-xs text-slate-300 leading-relaxed">
-                  {anchorArtifact?.content_md || '多匯入幾篇跨領域論文後，這裡就會自動長出新舊知識的記憶錨點！'}
+                  {anchorArtifact?.content_md || '多匯入幾篇跨領域文獻後，這裡就會自動長出新舊知識的記憶錨點！'}
                 </div>
               )}
             </div>
           )}
 
-          {/* Layer 3: Reflowed Paper + Micro Rigor */}
+          {/* Layer 3: Media-Specific Native Reader (PDF.js / Web Snapshot / Video+Timestamp) */}
           {focusLayer === 'micro' && (
-            <div
-              ref={contentRef}
-              onMouseUp={handleTextMouseUp}
-              className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-6 select-text"
-            >
-              <div className="rounded-xl border border-indigo-500/20 bg-indigo-950/20 px-4 py-2.5 text-xs text-indigo-200">
-                💡 提示：直接<strong>反白框選</strong>任何看不懂的段落或行話，就能立刻召喚你的背景類比翻譯；或點擊各章節的「🔍 微觀拆解」剖析公式與實驗盲點。
-              </div>
-
-              {groupedSections.map((group, gi) => {
-                const microMd = microBySection[group.section]
-                const isStreamingThis = microStreamingSec === group.section
-                return (
-                  <section key={`${group.section}_${gi}`} className="space-y-3 border-b border-slate-800/70 pb-5 last:border-none">
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <h3 className="text-base font-bold text-indigo-200">{group.section}</h3>
-                      <button
-                        type="button"
-                        onClick={() => analyzeMicroSection(group.section)}
-                        disabled={Boolean(microStreamingSec)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 transition disabled:opacity-40"
-                      >
-                        {isStreamingThis ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Microscope className="h-3 w-3" />
-                        )}
-                        {microMd ? '檢視微觀拆解' : '拆解這節公式與盲點'}
-                      </button>
-                    </div>
-
-                    {(microMd || isStreamingThis) && (
-                      <div className="rounded-xl border border-violet-500/30 bg-slate-950/80 p-4">
-                        <div className="text-[11px] font-semibold uppercase tracking-wider text-violet-300 mb-2">
-                          🔬 微觀嚴謹層拆解
-                        </div>
-                        <MarkdownMath content={microMd || '正在深度推演公式與實驗盲點...'} />
-                      </div>
-                    )}
-
-                    <div className="space-y-3">
-                      {group.blocks.map((blk) => (
-                        <div
-                          key={blk.id}
-                          data-block-id={blk.id}
-                          className={
-                            blk.block_type === 'equation'
-                              ? 'rounded-xl border border-cyan-500/25 bg-slate-950/80 px-4 py-3 font-mono text-xs text-cyan-200 overflow-x-auto'
-                              : blk.block_type === 'heading'
-                              ? 'hidden'
-                              : 'text-sm leading-7 text-slate-200'
-                          }
-                        >
-                          {blk.content_md}
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                )
-              })}
-            </div>
+            <>
+              {paper.has_pdf ? (
+                <PdfReaderView
+                  paperId={paper.id}
+                  highlights={pdfHighlights}
+                  microByPage={microCache}
+                  streamingPageKey={microStreamingKey}
+                  translationsByPage={pdfTranslationsForCurrentLang}
+                  translatingPageNum={translatingPageNum}
+                  translationMode={translationMode}
+                  targetLanguage={targetLanguage}
+                  onChangeTranslationMode={setTranslationMode}
+                  onChangeTargetLanguage={setTargetLanguage}
+                  onTranslatePage={handleTranslatePage}
+                  scrollToPageRequest={pdfJumpReq}
+                  onAnalyzePage={(pageNum) => streamMicro({ pageNumber: pageNum })}
+                  onSelectText={(payload) =>
+                    setSelectionBubble({
+                      text: payload.text,
+                      blockId: null,
+                      pdfHighlight: { page: payload.pageNumber, rects: payload.rects },
+                      top: payload.top,
+                      left: payload.left,
+                    })
+                  }
+                  onClickHighlight={(hl) => {
+                    setActiveQuote(hl.quote)
+                  }}
+                />
+              ) : isVideo ? (
+                <VideoTranscriptView
+                  sourceType={paper.source_type}
+                  externalId={paper.external_id}
+                  sourceUrl={paper.source_url}
+                  blocks={paper.blocks}
+                  microMd={microCache['影片逐字稿內容']}
+                  isStreamingMicro={microStreamingKey === '影片逐字稿內容'}
+                  translationItems={activeAllOrScopeTranslations}
+                  translating={translatingScope}
+                  translationMode={videoTranslationMode}
+                  targetLanguage={targetLanguage}
+                  onChangeTranslationMode={setVideoTranslationMode}
+                  onChangeTargetLanguage={setTargetLanguage}
+                  onTranslateTranscript={(force) =>
+                    handleTranslateWebOrVideo('video', undefined, force)
+                  }
+                  seekRequest={videoSeekReq}
+                  onAnalyzeTranscript={() => streamMicro({ sectionKey: '影片逐字稿內容' })}
+                  onSelectText={(payload) =>
+                    setSelectionBubble({
+                      text: payload.text,
+                      blockId: payload.blockId,
+                      startSec: payload.startSec,
+                      top: payload.top,
+                      left: payload.left,
+                    })
+                  }
+                />
+              ) : (
+                <WebSnapshotReaderView
+                  snapshotHtml={paper.reader_snapshot_html}
+                  blocks={paper.blocks}
+                  highlights={webHighlights}
+                  microBySection={microCache}
+                  streamingSec={microStreamingKey}
+                  translationItems={activeAllOrScopeTranslations}
+                  translating={translatingScope}
+                  translationMode={webTranslationMode}
+                  targetLanguage={targetLanguage}
+                  onChangeTranslationMode={setWebTranslationMode}
+                  onChangeTargetLanguage={setTargetLanguage}
+                  onTranslateScope={(sec, force) =>
+                    handleTranslateWebOrVideo('web', sec, force)
+                  }
+                  scrollToQuoteRequest={webJumpReq}
+                  onAnalyzeSection={(sec) => streamMicro({ sectionKey: sec })}
+                  onSelectText={(text, top, left) =>
+                    setSelectionBubble({
+                      text,
+                      blockId: null,
+                      top,
+                      left,
+                    })
+                  }
+                />
+              )}
+            </>
           )}
         </div>
 
@@ -703,6 +976,7 @@ export function ReaderPage() {
                   onClick={() => {
                     setActiveQuote('')
                     setActiveBlockId(null)
+                    setActiveNoteMeta(null)
                   }}
                   className="absolute right-2 top-2 text-slate-400 hover:text-white"
                 >
@@ -717,9 +991,8 @@ export function ReaderPage() {
               {chatHistory.length === 0 ? (
                 <div className="py-8 text-center space-y-2 text-xs text-slate-400">
                   <Sparkles className="h-6 w-6 text-violet-400/60 mx-auto" />
-                  <p>在左側「精讀與微觀層」反白任何段落，或直接在下方輸入你的問題。</p>
-                  <p className="text-slate-500">
-                    例如：「這段的核心直覺是什麼？請用我的專業領域舉個例子。」
+                  <p>
+                    切換到第 3 層預覽，直接<strong>反白原版 PDF、圖文網頁或影片逐字稿</strong>，就能立即類比翻譯並留下持久畫線！
                   </p>
                 </div>
               ) : (
@@ -738,7 +1011,9 @@ export function ReaderPage() {
                         {m.content && !chatStreaming && (
                           <div className="mt-2 pt-2 border-t border-slate-800/80 flex justify-end">
                             <button
-                              onClick={() => saveNote('qa_note', m.content, activeBlockId)}
+                              onClick={() =>
+                                saveNote('qa_note', m.content, activeBlockId, activeNoteMeta)
+                              }
                               className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200"
                             >
                               <Bookmark className="h-3 w-3" /> 釘選為個人筆記
@@ -763,8 +1038,35 @@ export function ReaderPage() {
                   {savedNotes.map((n) => (
                     <div
                       key={n.id}
-                      className="rounded-xl border border-amber-500/20 bg-amber-950/15 p-3 text-xs text-slate-200"
+                      className="group rounded-xl border border-amber-500/20 bg-amber-950/15 p-3 text-xs text-slate-200 space-y-1.5"
                     >
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleJumpToNoteSource(n)}
+                          className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200"
+                        >
+                          {n.content_json?.pdf_highlight?.page ? (
+                            <>定位至 PDF 第 {n.content_json.pdf_highlight.page} 頁 →</>
+                          ) : typeof n.content_json?.start_sec === 'number' ? (
+                            <>
+                              <Play className="h-3 w-3" /> 跳至影片{' '}
+                              {Math.floor(n.content_json.start_sec / 60)}:
+                              {String(Math.floor(n.content_json.start_sec % 60)).padStart(2, '0')}
+                            </>
+                          ) : (
+                            <>定位至原文段落 →</>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteNote(n.id)}
+                          className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 transition"
+                          title="刪除筆記/畫線"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                       <MarkdownMath content={n.content_md} />
                     </div>
                   ))}
@@ -800,41 +1102,32 @@ export function ReaderPage() {
           className="fixed z-50 flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-slate-900/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-md"
         >
           <button
-            onClick={() =>
+            onClick={() => {
+              const meta: Record<string, any> = { quote: selectionBubble.text }
+              if (selectionBubble.pdfHighlight) meta.pdf_highlight = selectionBubble.pdfHighlight
+              if (selectionBubble.startSec !== undefined) meta.start_sec = selectionBubble.startSec
               askWithQuote(
                 selectionBubble.text,
                 selectionBubble.blockId,
                 '請用我最熟悉的背景領域做類比，白話解釋這段話在解決什麼問題？',
+                meta,
               )
-            }
+            }}
             className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
           >
             ✨ 用我的背景類比解釋
           </button>
           <button
-            onClick={() =>
-              saveNote('user_highlight', `> ${selectionBubble.text}`, selectionBubble.blockId)
-            }
+            onClick={() => {
+              const meta: Record<string, any> = { quote: selectionBubble.text }
+              if (selectionBubble.pdfHighlight) meta.pdf_highlight = selectionBubble.pdfHighlight
+              if (selectionBubble.startSec !== undefined) meta.start_sec = selectionBubble.startSec
+              saveNote('user_highlight', `> ${selectionBubble.text}`, selectionBubble.blockId, meta)
+            }}
             className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800"
           >
             🖍️ 畫線收藏
           </button>
-        </div>
-      )}
-
-      {/* Original PDF Drawer */}
-      {showPdfDrawer && pdfBlobUrl && (
-        <div className="fixed inset-y-0 right-0 z-50 w-full max-w-2xl border-l border-slate-800 bg-slate-950 shadow-2xl flex flex-col">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
-            <span className="text-sm font-semibold text-white">原版 PDF 對照檢視</span>
-            <button
-              onClick={() => setShowPdfDrawer(false)}
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-          <iframe src={pdfBlobUrl} title="Original PDF" className="flex-1 w-full bg-white" />
         </div>
       )}
     </div>

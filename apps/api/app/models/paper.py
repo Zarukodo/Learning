@@ -15,6 +15,7 @@ class Paper(Base):
     )
     source_type: Mapped[str] = mapped_column(String(32), default="upload_pdf")
     external_id: Mapped[str | None] = mapped_column(String(128), index=True, nullable=True)
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     file_hash: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
 
     title: Mapped[str] = mapped_column(String(512), nullable=False)
@@ -32,6 +33,7 @@ class Paper(Base):
     )  # user_imported | system_recommended
 
     pdf_storage_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    reader_snapshot_html: Mapped[str | None] = mapped_column(Text, nullable=True)
     parse_status: Mapped[str] = mapped_column(
         String(32), default="pending"
     )  # pending | processing | ready | failed

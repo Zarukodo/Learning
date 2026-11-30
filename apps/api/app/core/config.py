@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "dev-change-this-secret-key-in-production"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080
+    FRONTEND_URL: str = "http://localhost:5173"
 
     DATABASE_URL: str = "sqlite+aiosqlite:///./data/academic_nebula.db"
     STORAGE_DIR: str = "./data/storage"
@@ -29,6 +30,19 @@ class Settings(BaseSettings):
     DEFAULT_MACRO_MODEL: str = "gemini-3.8-flash"
     DEFAULT_MICRO_MODEL: str = "gemini-2.5-pro"
     DEFAULT_ANALOGY_MODEL: str = "gemini-3.8-flash"
+
+    # Google OAuth 2.0
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GOOGLE_REDIRECT_URI: str = "http://127.0.0.1:8000/api/v1/auth/google/callback"
+
+    # SMTP for Email OTP Login
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = ""
+    SMTP_USE_TLS: bool = True
 
     CORS_ORIGINS: List[str] = [
         "http://localhost:5173",

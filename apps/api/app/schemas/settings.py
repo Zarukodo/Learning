@@ -13,11 +13,35 @@ TaskTypeLiteral = Literal[
     "academic_brain_mcp",
 ]
 
-ProviderLiteral = Literal["gemini", "openai", "anthropic", "ollama"]
+ProtocolLiteral = Literal["gemini", "openai_compatible", "anthropic", "ollama"]
+
+
+class ProviderProfileOut(BaseModel):
+    id: str
+    name: str
+    protocol: ProtocolLiteral
+    deployment: Literal["cloud", "local"] = "cloud"
+    base_url: str = ""
+    default_model: str = ""
+    has_api_key: bool = False
+    extra_headers: dict[str, str] = Field(default_factory=dict)
+    is_custom: bool = False
+
+
+class ProviderProfileUpsert(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=120)
+    protocol: ProtocolLiteral
+    deployment: Literal["cloud", "local"] = "cloud"
+    base_url: str = ""
+    default_model: str = ""
+    api_key: str | None = None
+    extra_headers: dict[str, str] = Field(default_factory=dict)
+    is_custom: bool = True
 
 
 class TaskModelConfig(BaseModel):
-    provider: ProviderLiteral = "gemini"
+    provider: str = "gemini"
     model: str = "gemini-3.8-flash"
     deployment: Literal["cloud", "local"] = "cloud"
 
@@ -35,6 +59,7 @@ class ModelAdvisoryItem(BaseModel):
 
 class ModelSettingsResponse(BaseModel):
     task_configs: dict[str, TaskModelConfig]
+    providers: list[ProviderProfileOut]
     api_keys_configured: dict[str, bool]
     endpoints: dict[str, str]
     advisories: list[ModelAdvisoryItem]
@@ -43,6 +68,9 @@ class ModelSettingsResponse(BaseModel):
 
 class UpdateModelSettingsRequest(BaseModel):
     task_configs: dict[str, TaskModelConfig] | None = None
+    providers: list[ProviderProfileUpsert] | None = None
+    delete_provider_ids: list[str] | None = None
+    # Legacy shorthand compatibility
     gemini_api_key: str | None = None
     openai_api_key: str | None = None
     anthropic_api_key: str | None = None
@@ -51,10 +79,12 @@ class UpdateModelSettingsRequest(BaseModel):
 
 
 class TestConnectionRequest(BaseModel):
-    provider: ProviderLiteral
+    provider: str
+    protocol: ProtocolLiteral | None = None
     model: str
     api_key: str | None = None
     base_url: str | None = None
+    extra_headers: dict[str, str] | None = None
 
 
 class InteractionEventItem(BaseModel):
