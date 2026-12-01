@@ -1,13 +1,21 @@
 import { Link, Outlet, useLocation } from 'react-router-dom'
-import { BookOpen, Cpu, Download, LogOut, Sparkles, Compass } from 'lucide-react'
+import { BookOpen, Cpu, Download, Loader2, LogOut, Sparkles, Compass } from 'lucide-react'
 import { useState } from 'react'
 import { apiDownloadBlob } from '../api/client'
 import { useAuthStore } from '../stores/authStore'
+import { useDiscoveryStore } from '../stores/discoveryStore'
 
 export function Layout() {
   const { user, logout } = useAuthStore()
+  const discoveryRunning = useDiscoveryStore((s) => s.jobStatus?.status === 'running')
+  const resetDiscovery = useDiscoveryStore((s) => s.reset)
   const location = useLocation()
   const [exporting, setExporting] = useState(false)
+
+  const handleLogout = () => {
+    resetDiscovery()
+    logout()
+  }
 
   const handleExport = async () => {
     setExporting(true)
@@ -42,7 +50,7 @@ export function Layout() {
               </span>
               <span className="tracking-tight">LEARNING</span>
               <span className="hidden sm:inline-block rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-300 border border-indigo-500/30">
-                Phase 1
+                Phase 2
               </span>
             </Link>
 
@@ -50,6 +58,23 @@ export function Layout() {
               <Link to="/library" className={navLinkClass(location.pathname.startsWith('/library') || location.pathname.startsWith('/papers'))}>
                 <BookOpen className="h-4 w-4" />
                 我的書庫
+              </Link>
+              <Link to="/discovery" className={navLinkClass(location.pathname.startsWith('/discovery'))}>
+                {discoveryRunning ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-amber-300" />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )}
+                每日探索
+                {discoveryRunning && (
+                  <span className="ml-0.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200 border border-amber-400/35">
+                    搜尋中
+                  </span>
+                )}
+              </Link>
+              <Link to="/taste" className={navLinkClass(location.pathname.startsWith('/taste'))}>
+                <Compass className="h-4 w-4" />
+                品味畫像
               </Link>
               <Link to="/onboarding" className={navLinkClass(location.pathname === '/onboarding')}>
                 <Compass className="h-4 w-4" />
@@ -76,7 +101,7 @@ export function Layout() {
             <div className="flex items-center gap-2 pl-2 border-l border-slate-800">
               <span className="text-xs text-slate-400 hidden md:inline">{user?.display_name}</span>
               <button
-                onClick={logout}
+                onClick={handleLogout}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 transition"
                 title="登出"
               >

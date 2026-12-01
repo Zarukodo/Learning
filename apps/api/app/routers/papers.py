@@ -23,6 +23,7 @@ from app.schemas.paper import (
     UpdateLifecycleRequest,
 )
 from app.services.doc_parser import DocumentParseError
+from app.services.isomorphism.embedding_service import embed_user_paper
 from app.services.link_extractor import LinkExtractionError
 from app.services.paper_service import (
     SUPPORTED_UPLOAD_EXTS,
@@ -60,8 +61,22 @@ async def _get_user_profile(db: AsyncSession, user_id: str) -> UserProfile | Non
     ).scalar_one_or_none()
 
 
+async def _run_background_paper_index(paper_id: str, user_id: str) -> None:
+    async with db_mod.AsyncSessionLocal() as session:
+        paper = (
+            await session.execute(
+                select(Paper).where(Paper.id == paper_id, Paper.user_id == user_id)
+            )
+        ).scalar_one_or_none()
+        if not paper or paper.parse_status != "ready":
+            return
+        profile = await _get_user_profile(session, user_id)
+        await embed_user_paper(session, paper, profile, spaces=("domain", "structure"), force=False)
+
+
 @router.post("/papers/import", response_model=PaperListItem)
 async def import_paper_file(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -86,6 +101,9 @@ async def import_paper_file(
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"解析檔案失敗: {e}")
+
+    if paper.parse_status == "ready":
+        background_tasks.add_task(_run_background_paper_index, paper.id, current_user.id)
 
     return PaperListItem(
         id=paper.id,
@@ -128,6 +146,11 @@ async def _run_background_url_import(
                 primary_discipline=primary_discipline,
                 model_prefs=model_prefs,
             )
+            if paper.parse_status == "ready":
+                profile = await _get_user_profile(session, paper.user_id)
+                await embed_user_paper(
+                    session, paper, profile, spaces=("domain", "structure"), force=False
+                )
         except Exception as e:
             paper.parse_status = "failed"
             paper.parse_error = str(e)
@@ -176,6 +199,8 @@ async def import_paper_url(
             raise HTTPException(status_code=422, detail=str(e))
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"無法讀取此連結內容: {e}")
+        if paper.parse_status == "ready":
+            background_tasks.add_task(_run_background_paper_index, paper.id, current_user.id)
 
     return PaperListItem(
         id=paper.id,

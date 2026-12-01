@@ -109,3 +109,16 @@ class InteractionEventItem(BaseModel):
 
 class BatchEventsRequest(BaseModel):
     events: list[InteractionEventItem] = Field(min_length=1, max_length=100)
+
+
+class ReindexEmbeddingsRequest(BaseModel):
+    space: Literal["domain", "structure", "both"] = "both"
+    background: bool = True
+
+
+class ReindexEmbeddingsResponse(BaseModel):
+    ok: bool = True
+    space: Literal["domain", "structure", "both"]
+    queued: bool = True
+    reindexed_count: int = 0
+    message: str = ""

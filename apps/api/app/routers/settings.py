@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import database as db_mod
 from app.core.database import get_db
 from app.core.model_router import (
     ModelAdvisoryService,
@@ -17,10 +18,13 @@ from app.schemas.settings import (
     ListModelsRequest,
     ListModelsResponse,
     ModelSettingsResponse,
+    ReindexEmbeddingsRequest,
+    ReindexEmbeddingsResponse,
     TaskModelConfig,
     TestConnectionRequest,
     UpdateModelSettingsRequest,
 )
+from app.services.isomorphism.embedding_service import reindex_user_papers
 
 router = APIRouter(prefix="/api/v1/settings", tags=["settings"])
 
@@ -185,3 +189,38 @@ async def list_provider_models(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"無法取得模型清單: {e}")
+
+
+async def _run_background_reindex(user_id: str, space: str) -> None:
+    async with db_mod.AsyncSessionLocal() as session:
+        profile = (
+            await session.execute(select(UserProfile).where(UserProfile.user_id == user_id))
+        ).scalar_one_or_none()
+        await reindex_user_papers(session, user_id, profile, space=space)
+
+
+@router.post("/models/reindex", response_model=ReindexEmbeddingsResponse)
+async def trigger_user_reindex(
+    payload: ReindexEmbeddingsRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    profile = await _get_or_create_profile(db, current_user.id)
+    if payload.background:
+        background_tasks.add_task(_run_background_reindex, current_user.id, payload.space)
+        return ReindexEmbeddingsResponse(
+            ok=True,
+            space=payload.space,
+            queued=True,
+            reindexed_count=0,
+            message=f"已排入背景重建個人書庫 {payload.space} 向量空間索引。",
+        )
+    count = await reindex_user_papers(db, current_user.id, profile, space=payload.space)
+    return ReindexEmbeddingsResponse(
+        ok=True,
+        space=payload.space,
+        queued=False,
+        reindexed_count=count,
+        message=f"已完成 {count} 篇個人文獻的 {payload.space} 向量空間重建。",
+    )

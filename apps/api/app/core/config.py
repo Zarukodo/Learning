@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:5173"
 
     DATABASE_URL: str = "sqlite+aiosqlite:///./data/academic_nebula.db"
+    REDIS_URL: str = "redis://redis:6379/0"
     STORAGE_DIR: str = "./data/storage"
 
     DEFAULT_CLOUD_PROVIDER: str = "gemini"
@@ -30,6 +31,13 @@ class Settings(BaseSettings):
     DEFAULT_MACRO_MODEL: str = "gemini-3.8-flash"
     DEFAULT_MICRO_MODEL: str = "gemini-2.5-pro"
     DEFAULT_ANALOGY_MODEL: str = "gemini-3.8-flash"
+    DEFAULT_SKELETON_MODEL: str = "gemini-3.8-flash"
+    DEFAULT_EMBEDDING_MODEL: str = "gemini-embedding-001"
+
+    # Phase 2 Background Collector & Scheduler
+    ENABLE_BACKGROUND_SCHEDULER: bool = False
+    DAILY_CATALOG_FETCH_LIMIT: int = 8
+    OPENALEX_API_EMAIL: str = ""
 
     # Google OAuth 2.0
     GOOGLE_CLIENT_ID: str = ""

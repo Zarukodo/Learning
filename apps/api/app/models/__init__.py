@@ -1,6 +1,7 @@
 from app.models.user import AuthOtpCode, User, UserProfile
 from app.models.paper import Paper, PaperBlock, PaperArtifact, PaperSkeleton
 from app.models.event import InteractionEvent, ModelUsageLog
+from app.models.discovery import PublicCatalogPaper, DailyRecommendation, SystemJobRun
 
 __all__ = [
     "AuthOtpCode",
@@ -12,4 +13,7 @@ __all__ = [
     "PaperSkeleton",
     "InteractionEvent",
     "ModelUsageLog",
+    "PublicCatalogPaper",
+    "DailyRecommendation",
+    "SystemJobRun",
 ]

@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.models.discovery import PublicCatalogPaper
 from app.models.event import ModelUsageLog
 from app.models.paper import Paper
 from app.models.user import UserProfile
@@ -139,17 +140,17 @@ DEFAULT_TASK_CONFIGS: dict[str, dict] = {
     },
     "skeleton_extract": {
         "provider": "gemini",
-        "model": settings.DEFAULT_MACRO_MODEL,
+        "model": settings.DEFAULT_SKELETON_MODEL,
         "deployment": "cloud",
     },
     "embedding_domain": {
         "provider": "gemini",
-        "model": "text-embedding-004",
+        "model": settings.DEFAULT_EMBEDDING_MODEL,
         "deployment": "cloud",
     },
     "embedding_structure": {
         "provider": "gemini",
-        "model": "text-embedding-004",
+        "model": settings.DEFAULT_EMBEDDING_MODEL,
         "deployment": "cloud",
     },
     "collision_synthesis": {
@@ -176,6 +177,16 @@ class CompletionResult:
     model: str
     input_tokens: int = 0
     output_tokens: int = 0
+    latency_ms: int = 0
+
+
+@dataclass
+class EmbedResult:
+    vectors: list[list[float]]
+    provider: str
+    model: str
+    model_key: str
+    input_tokens: int = 0
     latency_ms: int = 0
 
 
@@ -375,6 +386,24 @@ class ModelAdvisoryService:
         )
         paper_count = int(paper_count_res.scalar() or 0)
 
+        catalog_count_res = await db.execute(select(func.count(PublicCatalogPaper.id)))
+        catalog_count = int(catalog_count_res.scalar() or 0)
+
+        skeleton_tok_res = await db.execute(
+            select(func.coalesce(func.sum(ModelUsageLog.input_tokens + ModelUsageLog.output_tokens), 0))
+            .where(ModelUsageLog.user_id == user_id, ModelUsageLog.task_type == "skeleton_extract")
+        )
+        skeleton_tokens = int(skeleton_tok_res.scalar() or 0)
+
+        embed_tok_res = await db.execute(
+            select(func.coalesce(func.sum(ModelUsageLog.input_tokens + ModelUsageLog.output_tokens), 0))
+            .where(
+                ModelUsageLog.user_id == user_id,
+                ModelUsageLog.task_type.in_(("embedding_domain", "embedding_structure")),
+            )
+        )
+        embed_tokens = int(embed_tok_res.scalar() or 0)
+
         usage_res = await db.execute(
             select(
                 func.count(ModelUsageLog.id),
@@ -426,9 +455,23 @@ class ModelAdvisoryService:
             badge = entry["recommendation_badge"]
             rationale = entry["rationale"]
 
-            if tt in ("embedding_domain", "embedding_structure") and paper_count >= 200:
+            if tt in ("embedding_domain", "embedding_structure") and (
+                paper_count >= 200 or catalog_count >= 300 or embed_tokens >= 200_000
+            ):
                 rec_dep = "local"
-                badge = f"已達 {paper_count} 篇：建議評估切換本地 Embedding"
+                if paper_count >= 200:
+                    badge = f"書庫已達 {paper_count} 篇：推薦切換本地 Ollama (bge-m3)"
+                elif catalog_count >= 300:
+                    badge = f"探索池已累積 {catalog_count} 篇：建議評估本地 Embedding"
+                else:
+                    badge = "Embedding 用量偏高：建議評估切換本地 Ollama (bge-m3)"
+                rationale = (
+                    f"{entry['rationale']}（目前個人書庫 {paper_count} 篇 / 共用探索池 {catalog_count} 篇；"
+                    "若切換至本地模型，系統會自動為你的私人書庫背景重建該空間向量索引。）"
+                )
+            elif tt == "skeleton_extract":
+                rec_dep = "cloud"
+                badge = "建議維持雲端 API（推薦品質核心）"
 
             advisories.append(
                 ModelAdvisoryItem(
@@ -445,6 +488,9 @@ class ModelAdvisoryService:
 
         usage_summary = {
             "paper_count": paper_count,
+            "catalog_paper_count": catalog_count,
+            "skeleton_tokens": skeleton_tokens,
+            "embedding_tokens": embed_tokens,
             "total_calls": int(total_calls or 0),
             "total_input_tokens": int(total_in or 0),
             "total_output_tokens": int(total_out or 0),
@@ -786,6 +832,123 @@ class ModelRouter:
         approx_in = max(1, len(prompt) // 3)
         await self._log_usage(
             db, user_id, task_type, provider_id, model, approx_in, approx_out, latency_ms
+        )
+
+    async def embed(
+        self,
+        *,
+        embed_type: str = "embedding_domain",
+        texts: list[str],
+        prefs: dict[str, Any],
+        db: AsyncSession | None = None,
+        user_id: str | None = None,
+    ) -> EmbedResult:
+        if not texts:
+            cfg = self._get_task_cfg(prefs, embed_type)
+            pid = cfg["provider"]
+            mdl = cfg["model"]
+            return EmbedResult(vectors=[], provider=pid, model=mdl, model_key=f"{pid}:{mdl}")
+
+        cfg = self._get_task_cfg(prefs, embed_type)
+        provider_id = cfg["provider"]
+        model = cfg["model"]
+        prof = resolve_provider_profile(provider_id, prefs)
+        protocol = prof.get("protocol", "openai_compatible")
+        api_key = prof.get("api_key", "")
+        base_url = prof.get("base_url", "")
+        extra_headers = dict(prof.get("extra_headers") or {})
+        t0 = time.perf_counter()
+
+        clean_texts = [t.strip() or "empty" for t in texts]
+        vectors: list[list[float]] = []
+        in_tok = max(1, sum(len(t) for t in clean_texts) // 4)
+
+        if protocol == "gemini":
+            if not api_key:
+                raise ModelConfigError(
+                    f"尚未設定 {prof.get('name', provider_id)} 的 API Key，無法計算向量嵌入。"
+                )
+            client = self._build_gemini_client(api_key, base_url)
+            target_model = model or settings.DEFAULT_EMBEDDING_MODEL
+            batch_size = 32
+            for idx in range(0, len(clean_texts), batch_size):
+                batch = clean_texts[idx : idx + batch_size]
+                resp = await client.aio.models.embed_content(
+                    model=target_model,
+                    contents=batch,
+                )
+                for emb in resp.embeddings or []:
+                    vectors.append([float(x) for x in (emb.values or [])])
+
+        elif protocol == "openai_compatible":
+            if not api_key and not base_url.startswith(("http://localhost", "http://127.0.0.1")):
+                raise ModelConfigError(f"尚未設定 {prof.get('name', provider_id)} 的 API Key。")
+            ep = (base_url or settings.OPENAI_BASE_URL).rstrip("/")
+            headers = {"Content-Type": "application/json", **extra_headers}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            tok_sum = 0
+            batch_size = 32
+            async with httpx.AsyncClient(timeout=60.0) as http:
+                for idx in range(0, len(clean_texts), batch_size):
+                    batch = clean_texts[idx : idx + batch_size]
+                    r = await http.post(
+                        f"{ep}/embeddings",
+                        headers=headers,
+                        json={"model": model, "input": batch},
+                    )
+                    r.raise_for_status()
+                    data = r.json()
+                    items = sorted(data.get("data", []), key=lambda x: x.get("index", 0))
+                    for item in items:
+                        vectors.append([float(x) for x in item["embedding"]])
+                    tok_sum += int(data.get("usage", {}).get("prompt_tokens", 0) or 0)
+            if tok_sum > 0:
+                in_tok = tok_sum
+
+        elif protocol == "ollama":
+            ep = (base_url or settings.OLLAMA_BASE_URL).rstrip("/")
+            target_model = model or "bge-m3"
+            async with httpx.AsyncClient(timeout=90.0) as http:
+                r = await http.post(
+                    f"{ep}/api/embed",
+                    headers=extra_headers,
+                    json={"model": target_model, "input": clean_texts},
+                )
+                if r.status_code == 404:
+                    # Fallback to legacy Ollama /api/embeddings single-prompt endpoint
+                    for txt in clean_texts:
+                        r_legacy = await http.post(
+                            f"{ep}/api/embeddings",
+                            headers=extra_headers,
+                            json={"model": target_model, "prompt": txt},
+                        )
+                        r_legacy.raise_for_status()
+                        vectors.append([float(x) for x in r_legacy.json()["embedding"]])
+                else:
+                    r.raise_for_status()
+                    data = r.json()
+                    for vec in data.get("embeddings", []):
+                        vectors.append([float(x) for x in vec])
+
+        elif protocol == "anthropic":
+            raise ModelConfigError(
+                "Anthropic 不提供 Embedding API，請將 Embedding 任務設定為 Gemini、OpenAI 相容平台或本地 Ollama (bge-m3)。"
+            )
+        else:
+            raise ModelConfigError(f"Unsupported embedding protocol: {protocol}")
+
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        await self._log_usage(
+            db, user_id, embed_type, provider_id, model, in_tok, 0, latency_ms
+        )
+        return EmbedResult(
+            vectors=vectors,
+            provider=provider_id,
+            model=model,
+            model_key=f"{provider_id}:{model}",
+            input_tokens=in_tok,
+            latency_ms=latency_ms,
         )
 
     async def test_connection(

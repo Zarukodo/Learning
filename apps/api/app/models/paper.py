@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.database import Base, JSONType
+from app.core.database import Base, JSONType, VectorType
 from app.models.user import new_uuid, utcnow
 
 
@@ -38,6 +38,14 @@ class Paper(Base):
         String(32), default="pending"
     )  # pending | processing | ready | failed
     parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Phase 2 dual-embedding spaces with independent model & version tracking
+    domain_embedding: Mapped[list[float] | None] = mapped_column(VectorType, nullable=True)
+    structure_embedding: Mapped[list[float] | None] = mapped_column(VectorType, nullable=True)
+    domain_embedding_model: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
+    structure_embedding_model: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
+    domain_space_version: Mapped[int] = mapped_column(Integer, default=1)
+    structure_space_version: Mapped[int] = mapped_column(Integer, default=1)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(

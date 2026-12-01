@@ -2,6 +2,8 @@ import { useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { AuthPage } from './features/auth/AuthPage'
+import { DiscoveryPage } from './features/discovery/DiscoveryPage'
+import { TastePage } from './features/discovery/TastePage'
 import { LibraryPage } from './features/library/LibraryPage'
 import { OnboardingPage } from './features/onboarding/OnboardingPage'
 import { ReaderPage } from './features/reader/ReaderPage'
@@ -85,6 +87,8 @@ export default function App() {
         <Route element={<ProtectedApp />}>
           <Route path="/onboarding" element={<OnboardingPage />} />
           <Route path="/library" element={<LibraryPage />} />
+          <Route path="/discovery" element={<DiscoveryPage />} />
+          <Route path="/taste" element={<TastePage />} />
           <Route path="/papers/:id" element={<ReaderPage />} />
           <Route path="/settings/models" element={<ModelSettingsPage />} />
           <Route

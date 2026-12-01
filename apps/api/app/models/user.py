@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base, JSONType
@@ -55,9 +55,11 @@ class UserProfile(Base):
     model_preferences: Mapped[dict] = mapped_column(JSONType, default=dict)
     onboarding_completed: Mapped[bool] = mapped_column(Boolean, default=False)
 
-    # Phase 2 forward-compatible taste fields
+    # Phase 2 forward-compatible taste & discovery fields
     taste_weights: Mapped[dict] = mapped_column(JSONType, default=dict)
     taste_summary_md: Mapped[str] = mapped_column(Text, default="")
     taste_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cross_domain_ratio: Mapped[float] = mapped_column(Float, default=0.3)
+    daily_rec_count: Mapped[int] = mapped_column(Integer, default=5)
 
     user: Mapped["User"] = relationship(back_populates="profile")

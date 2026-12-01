@@ -122,6 +122,8 @@ export function ModelSettingsPage() {
   } | null>(null)
   const [statusMsg, setStatusMsg] = useState('')
   const [error, setError] = useState('')
+  const [dirtyEmbeddingSpaces, setDirtyEmbeddingSpaces] = useState<Array<'domain' | 'structure'>>([])
+  const [reindexingSpace, setReindexingSpace] = useState<string | null>(null)
 
   const fetchProviderModels = async (
     p: ProviderProfile,
@@ -262,7 +264,25 @@ export function ModelSettingsPage() {
       setPendingKeys({})
       setDeletedIds([])
       setSaveState('saved')
-      setStatusMsg('全平台 API 設定已成功儲存並生效！')
+
+      if (dirtyEmbeddingSpaces.length > 0) {
+        const spaceParam =
+          dirtyEmbeddingSpaces.includes('domain') && dirtyEmbeddingSpaces.includes('structure')
+            ? 'both'
+            : dirtyEmbeddingSpaces[0]
+        setDirtyEmbeddingSpaces([])
+        try {
+          const reRes = await apiFetch<{ message: string }>('/api/v1/settings/models/reindex', {
+            method: 'POST',
+            body: JSON.stringify({ space: spaceParam, background: true }),
+          })
+          setStatusMsg(`設定已儲存！${reRes.message}`)
+        } catch {
+          setStatusMsg('全平台 API 設定已儲存並生效！')
+        }
+      } else {
+        setStatusMsg('全平台 API 設定已成功儲存並生效！')
+      }
       setTimeout(() => {
         setSaveState((curr) => (curr === 'saved' ? 'idle' : curr))
       }, 3000)
@@ -308,6 +328,22 @@ export function ModelSettingsPage() {
         [p.id]: { status: 'error', message: msg },
       }))
       setError(`${p.name} 測試失敗：${msg}`)
+    }
+  }
+
+  const handleManualReindex = async (space: 'domain' | 'structure') => {
+    setReindexingSpace(space)
+    setError('')
+    try {
+      const res = await apiFetch<{ message: string }>('/api/v1/settings/models/reindex', {
+        method: 'POST',
+        body: JSON.stringify({ space, background: false }),
+      })
+      setStatusMsg(res.message)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '重建向量索引失敗')
+    } finally {
+      setReindexingSpace(null)
     }
   }
 
@@ -920,11 +956,31 @@ export function ModelSettingsPage() {
                 </div>
 
                 {isEmbedding && (
-                  <div className="lg:col-span-12 flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200/90 leading-relaxed">
-                    <ShieldAlert className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
-                    <span>
-                      提醒：此欄位對應獨立向量空間，若切換 Embedding 模型，請確保重新建立此欄位的文獻索引，以免不同模型維度衝突（兩項 Embedding 欄位無需使用相同模型）。
-                    </span>
+                  <div className="lg:col-span-12 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200/90 leading-relaxed">
+                    <div className="flex items-start gap-2">
+                      <ShieldAlert className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        提醒：此欄位對應獨立向量空間，切換模型儲存時將自動於背景重建個人書庫索引（兩項 Embedding 欄位無需使用相同模型）。
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={reindexingSpace !== null}
+                      onClick={() =>
+                        handleManualReindex(
+                          item.task_type === 'embedding_domain' ? 'domain' : 'structure',
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
+                    >
+                      {reindexingSpace ===
+                      (item.task_type === 'embedding_domain' ? 'domain' : 'structure') ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3 w-3" />
+                      )}
+                      立即重建此空間索引
+                    </button>
                   </div>
                 )}
               </div>
@@ -972,6 +1028,11 @@ export function ModelSettingsPage() {
                 type="button"
                 onClick={() => {
                   updateTask(pendingEmbeddingChange.taskType, pendingEmbeddingChange.patch)
+                  const spaceKey =
+                    pendingEmbeddingChange.taskType === 'embedding_domain' ? 'domain' : 'structure'
+                  setDirtyEmbeddingSpaces((prev) =>
+                    prev.includes(spaceKey) ? prev : [...prev, spaceKey],
+                  )
                   if (pendingEmbeddingChange.resetCustomField) {
                     const fKey = pendingEmbeddingChange.resetCustomField
                     setCustomModelInputs((prev) => ({ ...prev, [fKey]: false }))

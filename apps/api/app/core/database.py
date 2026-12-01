@@ -1,7 +1,8 @@
 from collections.abc import AsyncGenerator
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy import JSON, text
+from sqlalchemy import JSON, event, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.config import settings
@@ -9,11 +10,25 @@ from app.core.config import settings
 # Cross-DB JSON type: JSONB on PostgreSQL, JSON on SQLite
 JSONType = JSON().with_variant(JSONB(), "postgresql")
 
+# Unfixed-dimension Vector on PostgreSQL (supports heterogeneous embedding dims), JSON on SQLite
+VectorType = Vector().with_variant(JSON(), "sqlite")
+
 engine_kwargs = {"echo": False, "future": True}
 if settings.DATABASE_URL.startswith("sqlite"):
-    engine_kwargs["connect_args"] = {"check_same_thread": False}
+    engine_kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
 
 engine = create_async_engine(settings.DATABASE_URL, **engine_kwargs)
+
+if settings.DATABASE_URL.startswith("sqlite"):
+    @event.listens_for(engine.sync_engine, "connect")
+    def _set_sqlite_pragmas(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+            cursor.execute("PRAGMA busy_timeout=15000")
+        finally:
+            cursor.close()
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
     class_=AsyncSession,
@@ -30,21 +45,51 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
+async def _ensure_sqlite_columns(conn, table_name: str, columns: dict[str, str]) -> None:
+    res = await conn.execute(text(f"PRAGMA table_info({table_name})"))
+    existing = {row[1] for row in res.fetchall()}
+    for col_name, col_ddl in columns.items():
+        if col_name not in existing:
+            await conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}"))
+
+
 async def init_db() -> None:
     """Create tables automatically for local SQLite dev; production uses Alembic."""
     async with engine.begin() as conn:
+        if not settings.DATABASE_URL.startswith("sqlite"):
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
         if settings.DATABASE_URL.startswith("sqlite"):
-            cols_res = await conn.execute(text("PRAGMA table_info(users)"))
-            existing_cols = {row[1] for row in cols_res.fetchall()}
-            if "google_sub" not in existing_cols:
-                await conn.execute(text("ALTER TABLE users ADD COLUMN google_sub VARCHAR(128)"))
-            if "avatar_url" not in existing_cols:
-                await conn.execute(text("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(512)"))
-
-            pcols_res = await conn.execute(text("PRAGMA table_info(papers)"))
-            p_existing = {row[1] for row in pcols_res.fetchall()}
-            if "source_url" not in p_existing:
-                await conn.execute(text("ALTER TABLE papers ADD COLUMN source_url TEXT"))
-            if "reader_snapshot_html" not in p_existing:
-                await conn.execute(text("ALTER TABLE papers ADD COLUMN reader_snapshot_html TEXT"))
+            await _ensure_sqlite_columns(
+                conn,
+                "users",
+                {
+                    "google_sub": "VARCHAR(128)",
+                    "avatar_url": "VARCHAR(512)",
+                },
+            )
+            await _ensure_sqlite_columns(
+                conn,
+                "user_profiles",
+                {
+                    "taste_weights": "JSON",
+                    "taste_summary_md": "TEXT",
+                    "taste_updated_at": "DATETIME",
+                    "cross_domain_ratio": "FLOAT DEFAULT 0.3",
+                    "daily_rec_count": "INTEGER DEFAULT 5",
+                },
+            )
+            await _ensure_sqlite_columns(
+                conn,
+                "papers",
+                {
+                    "source_url": "TEXT",
+                    "reader_snapshot_html": "TEXT",
+                    "domain_embedding": "JSON",
+                    "structure_embedding": "JSON",
+                    "domain_embedding_model": "VARCHAR(160)",
+                    "structure_embedding_model": "VARCHAR(160)",
+                    "domain_space_version": "INTEGER DEFAULT 1",
+                    "structure_space_version": "INTEGER DEFAULT 1",
+                },
+            )
