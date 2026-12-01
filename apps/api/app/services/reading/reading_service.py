@@ -91,14 +91,14 @@ async def get_or_generate_macro(
     prefs = get_effective_model_prefs(profile)
 
     system_prompt = (
-        "你是一位擅長跨領域『降維翻譯』的學術陪讀教練。"
+        "你是一位擅長跨領域『降維解析』的學術陪讀教練。"
         "請用繁體中文（專有名詞可保留英文原文括號註記）協助使用者在 15 秒內判斷這篇論文的靈魂與價值。"
         "務必結合使用者的『熟悉背景領域』做一個貼切且不失真的類比。"
         "mermaid_diagram 請輸出乾淨的 flowchart LR 或 flowchart TD 語法，節點文字使用雙引號包裹避免語法錯誤，不要包含 markdown code fence。"
     )
     prompt = f"""{user_ctx}
 
-請閱讀以下論文摘要與首尾重點，產出宏觀意象層解析：
+請閱讀以下論文摘要與首尾重點，產出解析解析：
 {context_text}
 """
     result = await model_router.complete(
@@ -329,7 +329,7 @@ async def stream_micro_section(
         "你是一位嚴謹但極具教學直覺的學術導師（微觀嚴謹層）。"
         "請用繁體中文對這一段論文章節或頁面做深度拆解，包含三個清晰區塊：\n"
         "1. **核心邏輯步驟拆解**（把抽象推導變成逐步因果）\n"
-        "2. **關鍵公式與符號白話翻譯**（若有公式或變數，逐一解釋物理/系統意義；若無公式則整理核心演算法/參數定義）\n"
+        "2. **關鍵公式與符號白話解析**（若有公式或變數，逐一解釋物理/系統意義；若無公式則整理核心演算法/參數定義）\n"
         "3. **批判性盲點與假設檢驗**（指出這段設計依賴了哪些隱含假設、實驗或邊界條件可能的盲點）"
     )
     prompt = f"{user_ctx}\n\n內容標題：《{paper.title}》\n區段：《{target_label}》\n\n原文內容：\n{sec_text}"
@@ -380,7 +380,7 @@ async def stream_analogy_chat(
         )
 
     system_prompt = (
-        "你是一位專精『跨領域類比翻譯』的個人學術伴讀大腦。"
+        "你是一位專精『跨領域類比解析』的個人學術伴讀大腦。"
         "使用者框選了論文中的一段陌生內容，請務必使用他在個人檔案中填寫的『最熟悉背景領域』做結構精準的類比解釋，"
         "先給直覺核心，再對照原術語說明差異與界線，避免為了好懂而過度失真。使用繁體中文回答。"
     )
@@ -488,7 +488,7 @@ async def translate_paper_page(
                 "target_language": target_language,
                 "items": [],
             },
-            content_md="此區段無可翻譯的文字區塊。",
+            content_md="此區段無可解析的文字區塊。",
             model_used="system/none",
         )
 
@@ -503,7 +503,7 @@ async def translate_paper_page(
 
     prefs = get_effective_model_prefs(profile)
     system_prompt = (
-        f"你是一位精準的多語專業翻譯專家。請將提供的段落逐一翻譯為流暢自然的「{target_language}」。"
+        f"你是一位精準的多語專業解析專家。請將提供的段落逐一解析為流暢自然的「{target_language}」。"
         "若目標語言為中文或非英文，請在必要時保留關鍵專有名詞英文於括號中以利對照；數學變數、時間戳 [mm:ss] 與公式維持原樣不可亂改。"
         "請嚴格回傳 JSON，每個輸入的 block_id 都要有一筆對應的 translated_text。"
     )
@@ -520,7 +520,7 @@ async def translate_paper_page(
         ]
         prompt = (
             f"作品：《{paper.title}》{scope_label}\n\n"
-            f"請將以下 JSON 陣列中的每一個區塊翻譯為「{target_language}」：\n"
+            f"請將以下 JSON 陣列中的每一個區塊解析為「{target_language}」：\n"
             f"{json.dumps(input_items, ensure_ascii=False)}"
         )
         result = await model_router.complete(

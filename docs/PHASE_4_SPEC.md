@@ -32,7 +32,7 @@
 | Resource URI | 說明 | 權限需求 |
 | :--- | :--- | :--- |
 | `nebula://library/index` | 個人文獻庫索引（含標題、領域、生命週期 `stardust/star/transformed` 與一句話意象） | `read:library` |
-| `nebula://paper/{paper_id}/multiscale` | 取得該論文完整多尺度內容（宏觀意象層、微觀拆解快取與個人筆記） | `read:library` |
+| `nebula://paper/{paper_id}/multiscale` | 取得該論文完整多尺度內容（解析、微觀拆解快取與個人筆記） | `read:library` |
 | `nebula://paper/{paper_id}/skeleton` | 取得去領域化「問題骨架」JSON | `read:library` |
 | `nebula://nebula/neighbors/{paper_id}` | 取得某篇論文在星圖上的一度關聯鄰居與關係類型（繼承/改良/對立/同構） | `read:library` |
 | `nebula://taste/profile` | 取得使用者的興趣範圍、熟悉背景與解題美學品味摘要 | `read:library` |

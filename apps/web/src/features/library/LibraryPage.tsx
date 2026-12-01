@@ -38,17 +38,17 @@ export interface PaperListItem {
 
 const STAGE_META = {
   stardust: {
-    label: '待探索星塵',
+    label: '待探索',
     icon: Sparkles,
     badge: 'bg-slate-800 text-slate-300 border-slate-700',
   },
   star: {
-    label: '精讀恆星',
+    label: '正在研讀',
     icon: Star,
     badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
   },
   transformed: {
-    label: '已轉化產出',
+    label: '已學會',
     icon: Zap,
     badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
   },
@@ -102,6 +102,8 @@ export function LibraryPage() {
   const [importing, setImporting] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [error, setError] = useState('')
+  const [confirmDeletePaper, setConfirmDeletePaper] = useState<PaperListItem | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const loadPapers = async () => {
     setLoading(true)
@@ -177,8 +179,16 @@ export function LibraryPage() {
   }
 
   const handleDelete = async (id: string) => {
-    await apiFetch(`/api/v1/papers/${id}`, { method: 'DELETE' })
-    setPapers((prev) => prev.filter((p) => p.id !== id))
+    setDeleting(true)
+    try {
+      await apiFetch(`/api/v1/papers/${id}`, { method: 'DELETE' })
+      setPapers((prev) => prev.filter((p) => p.id !== id))
+      setConfirmDeletePaper(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '刪除失敗')
+    } finally {
+      setDeleting(false)
+    }
   }
 
   return (
@@ -186,14 +196,14 @@ export function LibraryPage() {
       {/* Header & Onboarding Context Pill */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">個人學術文獻與知識庫</h1>
+          <h1 className="text-2xl font-bold text-white tracking-tight">我的書庫</h1>
           <p className="mt-1 text-sm text-slate-400">
-            類比母語：
+            認知母語：
             <span className="text-violet-300 font-medium">
               {user?.familiar_domains?.join('、') || '尚未設定'}
             </span>
             <span className="mx-2 text-slate-700">|</span>
-            探索興趣：
+            興趣探索：
             <span className="text-indigo-300">
               {user?.interest_domains?.slice(0, 3).join('、') || '尚未設定'}
             </span>
@@ -203,7 +213,7 @@ export function LibraryPage() {
           to="/settings/models"
           className="text-xs text-slate-400 hover:text-indigo-300 transition underline underline-offset-4"
         >
-          管理全平台雲端 API 與模型建議 →
+          AI 設定 →
         </Link>
       </div>
 
@@ -263,7 +273,7 @@ export function LibraryPage() {
               </button>
             </form>
             <p className="text-[11px] text-slate-500 pl-1">
-              支援 YouTube／Bilibili（無字幕會自動啟用 AI 聽音轉錄）、網頁文章／部落格、PDF 網址與 arXiv；點擊「讀取並匯入」後會立刻跳轉至分析頁。
+              支援 YouTube／Bilibili（無字幕會自動啟用 AI 聽音轉錄）、網頁文章／部落格、PDF 網址與 arXiv；點擊「讀取並匯入」後會立刻跳轉至閱讀頁。
             </p>
           </div>
         </div>
@@ -280,10 +290,10 @@ export function LibraryPage() {
       <div className="flex flex-col sm:flex-row gap-3 justify-between items-stretch sm:items-center">
         <div className="flex flex-wrap gap-1.5">
           {[
-            { id: 'all', label: '全部星體' },
-            { id: 'stardust', label: '待探索星塵' },
-            { id: 'star', label: '精讀恆星' },
-            { id: 'transformed', label: '已轉化產出' },
+            { id: 'all', label: '全部' },
+            { id: 'stardust', label: '待探索' },
+            { id: 'star', label: '正在研讀' },
+            { id: 'transformed', label: '已學會' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -307,7 +317,7 @@ export function LibraryPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && loadPapers()}
-              placeholder="搜尋標題、摘要或學科..."
+              placeholder="搜尋標題、摘要或領域..."
               className="rounded-lg border border-slate-800 bg-slate-900/70 pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none w-56"
             />
           </div>
@@ -322,12 +332,12 @@ export function LibraryPage() {
 
       {/* Paper Cards */}
       {loading ? (
-        <div className="py-16 text-center text-sm text-slate-400">正在掃描星塵庫...</div>
+        <div className="py-16 text-center text-sm text-slate-400">正在掃描書庫...</div>
       ) : papers.length === 0 ? (
         <div className="rounded-2xl border border-slate-800/80 bg-slate-900/30 py-16 text-center space-y-2">
           <Sparkles className="h-8 w-8 text-indigo-400/60 mx-auto" />
-          <div className="text-sm font-medium text-slate-200">星雲中還沒有內容</div>
-          <p className="text-xs text-slate-400">拖曳 PDF 或貼上任何文章／YouTube 連結，體驗 15 秒降維翻譯。</p>
+          <div className="text-sm font-medium text-slate-200">書庫中還沒有內容</div>
+          <p className="text-xs text-slate-400">拖曳 PDF 或貼上任何文章／YouTube 連結開始解析。</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -355,7 +365,7 @@ export function LibraryPage() {
                         {paper.primary_discipline}
                       </span>
                       <button
-                        onClick={() => handleDelete(paper.id)}
+                        onClick={() => setConfirmDeletePaper(paper)}
                         className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 transition"
                         title="刪除內容"
                       >
@@ -377,7 +387,7 @@ export function LibraryPage() {
                     </p>
                   ) : (
                     <p className="mt-2 text-xs text-slate-400 line-clamp-3 leading-relaxed">
-                      {paper.abstract || '點擊進入閱讀艙，立即生成 15 秒宏觀意象翻譯...'}
+                      {paper.abstract || '點擊進入閱讀室，立即開始解析...'}
                     </p>
                   )}
                 </div>
@@ -390,12 +400,57 @@ export function LibraryPage() {
                     to={`/papers/${paper.id}`}
                     className="inline-flex items-center gap-1 font-medium text-indigo-400 hover:text-indigo-300 shrink-0"
                   >
-                    進入閱讀艙 <ArrowUpRight className="h-3.5 w-3.5" />
+                    進入閱讀室 <ArrowUpRight className="h-3.5 w-3.5" />
                   </Link>
                 </div>
               </div>
             )
           })}
+        </div>
+      )}
+
+      {confirmDeletePaper && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 px-4 backdrop-blur-sm"
+          onClick={() => !deleting && setConfirmDeletePaper(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-rose-500/30 bg-slate-900 p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="rounded-xl bg-rose-500/15 p-2.5 text-rose-400 shrink-0">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h3 className="text-base font-semibold text-white">確定要刪除這筆文獻嗎？</h3>
+                <p className="text-xs text-slate-300 leading-relaxed break-words">
+                  「{confirmDeletePaper.title}」
+                </p>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  刪除後將一併移除此文獻的解析紀錄、畫線收藏與問答筆記，且無法復原。
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmDeletePaper(null)}
+                className="rounded-xl border border-slate-700 bg-slate-800/80 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => handleDelete(confirmDeletePaper.id)}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+              >
+                {deleting ? '刪除中...' : '確認刪除'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

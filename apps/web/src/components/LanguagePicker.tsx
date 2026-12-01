@@ -106,7 +106,7 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
           type="button"
           onClick={() => setOpen((v) => !v)}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 hover:border-cyan-500/50 hover:text-white transition"
-          title="選擇翻譯目標語言（支援 50+ 國語言與自訂輸入）"
+          title="選擇解析目標語言（支援 50+ 國語言與自訂輸入）"
         >
           <Globe className="h-3.5 w-3.5 text-cyan-400" />
           <span className="max-w-[120px] truncate">{selectedLabel}</span>
@@ -182,7 +182,7 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
         <div className="group relative inline-flex items-center">
           <button
             type="button"
-            aria-label="翻譯 API 消耗說明"
+            aria-label="解析 API 消耗說明"
             className="rounded-full p-1 text-amber-300/80 hover:bg-amber-500/15 hover:text-amber-200 transition cursor-help"
           >
             <HelpCircle className="h-3.5 w-3.5" />
@@ -191,13 +191,13 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
           <div className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 absolute left-0 top-full mt-2 z-50 w-72 rounded-xl border border-amber-500/35 bg-slate-950/98 p-3.5 shadow-2xl backdrop-blur-xl space-y-1.5">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
               <Coins className="h-3.5 w-3.5 shrink-0" />
-              <span>翻譯會消耗 AI 模型 API 額度</span>
+              <span>解析會消耗 AI 模型 API 額度</span>
             </div>
             <p className="text-[11px] leading-relaxed text-slate-300">
-              執行翻譯時會呼叫你在「AI 模型顧問」設定的模型 API 並計算 Token 用量（每批最多 25 段）。
+              執行解析時會呼叫你在「AI 模型顧問」設定的模型 API 並計算 Token 用量（每批最多 25 段）。
             </p>
             <p className="text-[10px] leading-relaxed text-slate-400">
-              💡 翻譯結果會依語言自動快取在本機資料庫中，重複開啟或切換回已翻過的語言<strong>不會重複扣款</strong>；若需零雲端費用，可於設定改用本地 Ollama。
+              💡 解析結果會依語言自動快取在本機資料庫中，重複開啟或切換回已翻過的語言<strong>不會重複扣款</strong>；若需零雲端費用，可於設定改用本地 Ollama。
             </p>
           </div>
         </div>

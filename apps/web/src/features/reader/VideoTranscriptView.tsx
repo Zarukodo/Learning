@@ -164,7 +164,7 @@ export function VideoTranscriptView({
         {/* Translation & Micro Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-slate-400">逐字稿翻譯：</span>
+            <span className="text-slate-400">逐字稿解析：</span>
             <LanguagePicker value={targetLanguage} onChange={onChangeTargetLanguage} />
 
             <div className="flex rounded-lg bg-slate-950 p-0.5 border border-slate-800 ml-1">
@@ -203,7 +203,7 @@ export function VideoTranscriptView({
               ) : (
                 <Languages className="h-3.5 w-3.5" />
               )}
-              {translating ? '翻譯中...' : translationItems?.length ? '重新翻譯' : '翻譯逐字稿'}
+              {translating ? '解析中...' : translationItems?.length ? '重新解析' : '解析逐字稿'}
             </button>
 
             <button
@@ -217,21 +217,21 @@ export function VideoTranscriptView({
               ) : (
                 <Microscope className="h-3.5 w-3.5" />
               )}
-              {microMd ? '檢視技術拆解' : '拆解影片重點與盲點'}
+              {microMd ? '檢視解析' : '解析影片重點與盲點'}
             </button>
           </div>
         </div>
 
         <div className="text-xs text-indigo-200">
-          💡 點擊時間戳可跳轉影片；<strong>反白逐字稿段落</strong>可召喚類比解釋或收藏含時間錨點的筆記
+          💡 點擊時間戳可跳轉影片；<strong>反白逐字稿段落</strong>可召喚解析或收藏含時間戳的筆記
         </div>
 
         {(microMd || isStreamingMicro) && (
           <div className="rounded-xl border border-violet-500/30 bg-slate-950/85 p-4">
             <div className="text-[11px] font-semibold text-violet-300 mb-2">
-              🔬 影片內容微觀嚴謹層拆解
+              影片內容解析
             </div>
-            <MarkdownMath content={microMd || '正在拆解影片邏輯與潛在盲點...'} />
+            <MarkdownMath content={microMd || '正在解析影片邏輯與潛在盲點...'} />
           </div>
         )}
 

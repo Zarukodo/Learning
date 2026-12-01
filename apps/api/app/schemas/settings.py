@@ -87,6 +87,20 @@ class TestConnectionRequest(BaseModel):
     extra_headers: dict[str, str] | None = None
 
 
+class ListModelsRequest(BaseModel):
+    provider: str
+    protocol: ProtocolLiteral | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+    extra_headers: dict[str, str] | None = None
+
+
+class ListModelsResponse(BaseModel):
+    ok: bool = True
+    provider: str
+    models: list[str] = Field(default_factory=list)
+
+
 class InteractionEventItem(BaseModel):
     paper_id: str | None = None
     event_type: str = Field(min_length=1, max_length=64)

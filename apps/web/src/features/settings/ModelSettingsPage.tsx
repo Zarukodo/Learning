@@ -9,6 +9,7 @@ import {
   Key,
   Loader2,
   Plus,
+  RefreshCw,
   ShieldAlert,
   Trash2,
   XCircle,
@@ -105,8 +106,62 @@ export function ModelSettingsPage() {
 
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [testStates, setTestStates] = useState<Record<string, TestState>>({})
+  const [modelsByProvider, setModelsByProvider] = useState<Record<string, string[]>>({})
+  const [fetchingModels, setFetchingModels] = useState<Record<string, boolean>>({})
+  const [customModelInputs, setCustomModelInputs] = useState<Record<string, boolean>>({})
+  const [customModelDrafts, setCustomModelDrafts] = useState<Record<string, string>>({})
+  const [pendingEmbeddingChange, setPendingEmbeddingChange] = useState<{
+    taskType: string
+    label: string
+    prevProvider: string
+    prevModel: string
+    nextProvider: string
+    nextModel: string
+    patch: Partial<TaskModelConfig>
+    resetCustomField?: string
+  } | null>(null)
   const [statusMsg, setStatusMsg] = useState('')
   const [error, setError] = useState('')
+
+  const fetchProviderModels = async (
+    p: ProviderProfile,
+    options?: { silent?: boolean; apiKeyOverride?: string },
+  ) => {
+    const keyToUse = options?.apiKeyOverride ?? pendingKeys[p.id]
+    if (p.protocol !== 'ollama' && !p.has_api_key && !keyToUse?.trim()) {
+      if (!options?.silent) {
+        setError(`請先填入 ${p.name} API Key 再抓取可用模型清單`)
+      }
+      return
+    }
+    setFetchingModels((prev) => ({ ...prev, [p.id]: true }))
+    try {
+      const res = await apiFetch<{ ok: boolean; provider: string; models: string[] }>(
+        '/api/v1/settings/models/list',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            provider: p.id,
+            protocol: p.protocol,
+            api_key: keyToUse?.trim() || undefined,
+            base_url: p.base_url,
+            extra_headers: p.extra_headers,
+          }),
+        },
+      )
+      setModelsByProvider((prev) => ({ ...prev, [p.id]: res.models || [] }))
+      if (!options?.silent) {
+        setError('')
+        setStatusMsg(`已從 ${p.name} 抓取到 ${(res.models || []).length} 個可用模型`)
+      }
+    } catch (err) {
+      if (!options?.silent) {
+        setError(err instanceof Error ? err.message : `無法從 ${p.name} 抓取模型清單`)
+      }
+    } finally {
+      setFetchingModels((prev) => ({ ...prev, [p.id]: false }))
+    }
+  }
 
   const loadSettings = async () => {
     try {
@@ -116,6 +171,12 @@ export function ModelSettingsPage() {
       setTaskConfigs(res.task_configs)
       setDeletedIds([])
       setPendingKeys({})
+      // Auto-fetch available models for configured providers & local Ollama
+      res.providers.forEach((p) => {
+        if (p.has_api_key || p.protocol === 'ollama') {
+          fetchProviderModels(p, { silent: true })
+        }
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : '無法讀取設定')
     }
@@ -201,7 +262,7 @@ export function ModelSettingsPage() {
       setPendingKeys({})
       setDeletedIds([])
       setSaveState('saved')
-      setStatusMsg('全平台 API 與任務路由設定已成功儲存並生效！')
+      setStatusMsg('全平台 API 設定已成功儲存並生效！')
       setTimeout(() => {
         setSaveState((curr) => (curr === 'saved' ? 'idle' : curr))
       }, 3000)
@@ -239,6 +300,7 @@ export function ModelSettingsPage() {
         },
       }))
       setStatusMsg(`連線成功 (${p.name} / ${p.default_model})，延遲 ${res.latency_ms}ms · ${res.sample}`)
+      fetchProviderModels(p, { silent: true })
     } catch (err) {
       const msg = err instanceof Error ? err.message : '連線測試失敗'
       setTestStates((prev) => ({
@@ -249,25 +311,148 @@ export function ModelSettingsPage() {
     }
   }
 
+  const isEmbeddingTaskType = (taskType: string) =>
+    taskType === 'embedding_domain' || taskType === 'embedding_structure'
+
+  const resolveNextTaskConfig = (curr: TaskModelConfig, patch: Partial<TaskModelConfig>): TaskModelConfig => {
+    const next = { ...curr, ...patch }
+    if (patch.provider) {
+      const matched = providers.find((p) => p.id === patch.provider)
+      if (matched) {
+        next.deployment = matched.deployment
+        if (!patch.model && matched.default_model) {
+          next.model = matched.default_model
+        }
+      }
+    }
+    return next
+  }
+
   const updateTask = (taskType: string, patch: Partial<TaskModelConfig>) => {
     setTaskConfigs((prev) => {
       const curr = prev[taskType] || { provider: 'gemini', model: 'gemini-3.8-flash', deployment: 'cloud' }
-      const next = { ...curr, ...patch }
-      if (patch.provider) {
-        const matched = providers.find((p) => p.id === patch.provider)
-        if (matched) {
-          next.deployment = matched.deployment
-          if (!patch.model && matched.default_model) {
-            next.model = matched.default_model
-          }
-        }
-      }
-      return { ...prev, [taskType]: next }
+      return { ...prev, [taskType]: resolveNextTaskConfig(curr, patch) }
     })
   }
 
+  const requestTaskUpdate = (
+    item: ModelAdvisoryItem,
+    patch: Partial<TaskModelConfig>,
+    resetCustomField?: string,
+  ) => {
+    const curr = taskConfigs[item.task_type] || item.current_config
+    const next = resolveNextTaskConfig(curr, patch)
+    if (
+      isEmbeddingTaskType(item.task_type) &&
+      (next.provider !== curr.provider || next.model !== curr.model)
+    ) {
+      setPendingEmbeddingChange({
+        taskType: item.task_type,
+        label: item.label,
+        prevProvider: curr.provider,
+        prevModel: curr.model,
+        nextProvider: next.provider,
+        nextModel: next.model,
+        patch,
+        resetCustomField,
+      })
+      return
+    }
+    updateTask(item.task_type, patch)
+    if (resetCustomField) {
+      setCustomModelInputs((prev) => ({ ...prev, [resetCustomField]: false }))
+    }
+  }
+
+  const renderModelSelector = (
+    fieldKey: string,
+    providerId: string,
+    value: string,
+    onChange: (nextModel: string) => void,
+    placeholder: string,
+    extraClass = 'rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none',
+    requireConfirm = false,
+  ) => {
+    const fetched = modelsByProvider[providerId] || []
+    const options = Array.from(new Set([value, ...fetched].filter(Boolean)))
+    const isCustom = Boolean(customModelInputs[fieldKey])
+
+    if (isCustom) {
+      const draftVal = requireConfirm ? (customModelDrafts[fieldKey] ?? value) : value
+      return (
+        <div className="flex items-center gap-1 min-w-0">
+          <input
+            type="text"
+            value={draftVal}
+            onChange={(e) => {
+              if (requireConfirm) {
+                setCustomModelDrafts((prev) => ({ ...prev, [fieldKey]: e.target.value }))
+              } else {
+                onChange(e.target.value)
+              }
+            }}
+            placeholder={placeholder}
+            className={`w-full min-w-0 ${extraClass}`}
+          />
+          {requireConfirm && (
+            <button
+              type="button"
+              disabled={!draftVal.trim() || draftVal.trim() === value}
+              onClick={() => onChange(draftVal.trim())}
+              className="shrink-0 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+            >
+              套用
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setCustomModelInputs((prev) => ({ ...prev, [fieldKey]: false }))
+              if (requireConfirm) {
+                setCustomModelDrafts((prev) => {
+                  const copy = { ...prev }
+                  delete copy[fieldKey]
+                  return copy
+                })
+              }
+            }}
+            className="shrink-0 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"
+            title="切回自動抓取選單"
+          >
+            {fetched.length > 0 ? '選單' : '取消'}
+          </button>
+        </div>
+      )
+    }
+
+    return (
+      <select
+        value={value}
+        onChange={(e) => {
+          if (e.target.value === '__custom__') {
+            if (requireConfirm) {
+              setCustomModelDrafts((prev) => ({ ...prev, [fieldKey]: value }))
+            }
+            setCustomModelInputs((prev) => ({ ...prev, [fieldKey]: true }))
+          } else {
+            onChange(e.target.value)
+          }
+        }}
+        className={`w-full min-w-0 ${extraClass}`}
+      >
+        {options.length === 0 && <option value="">{placeholder}</option>}
+        {options.map((m) => (
+          <option key={m} value={m}>
+            {m}
+          </option>
+        ))}
+        <option value="__custom__">✎ 手動輸入模型名稱...</option>
+      </select>
+    )
+  }
+
   if (!data) {
-    return <div className="p-12 text-center text-sm text-slate-400">載入 AI 模型顧問...</div>
+    return <div className="p-12 text-center text-sm text-slate-400">載入 AI...</div>
   }
 
   const totalTokens =
@@ -314,9 +499,9 @@ export function ModelSettingsPage() {
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white">全平台 AI 引擎路由與「雲端 vs 本地」顧問</h1>
+          <h1 className="text-2xl font-bold text-white">AI 設定</h1>
           <p className="mt-1 text-sm text-slate-400">
-            支援接軌任意雲端 API 平台（Gemini、OpenAI、Anthropic、OpenRouter、DeepSeek、Groq、xAI、Qwen 及任何自訂 OpenAI/Anthropic 相容端點）與本地 Ollama。
+            支援任意雲端 API 平台（Gemini、OpenAI、Anthropic、OpenRouter、DeepSeek、Groq、xAI、Qwen 及任何自訂 OpenAI/Anthropic 相容端點）與本地 Ollama。
           </p>
         </div>
 
@@ -349,7 +534,7 @@ export function ModelSettingsPage() {
                 </span>
               </div>
               <p className="text-[11px] leading-relaxed text-slate-400">
-                Token 為 AI 計量單位（約 1 中文字 ≈ 1.5–2 Tokens）。以下依不同 API 平台分別累計，方便核對各家帳單：
+                Token 為 AI 計量單位。以下依不同平台分別累計，方便核對各家帳單：
               </p>
 
               {byProvider.length === 0 ? (
@@ -402,7 +587,7 @@ export function ModelSettingsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Key className="h-4 w-4 text-indigo-400" />
-            全平台 API 憑證與端點管理（BYOK）
+            全平台 API 設定
           </div>
           <div className="flex gap-2">
             <button
@@ -456,7 +641,7 @@ export function ModelSettingsPage() {
                 required
                 value={newDefaultModel}
                 onChange={(e) => setNewDefaultModel(e.target.value)}
-                placeholder="預設模型 ID"
+                placeholder="模型 ID"
                 className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
               />
             </div>
@@ -567,27 +752,66 @@ export function ModelSettingsPage() {
                       onChange={(e) =>
                         setPendingKeys((prev) => ({ ...prev, [p.id]: e.target.value }))
                       }
+                      onBlur={(e) => {
+                        if (e.target.value.trim()) {
+                          fetchProviderModels(p, { silent: true, apiKeyOverride: e.target.value })
+                        }
+                      }}
                       placeholder="填入 API Key"
                       className="rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
                     />
                   )}
-                  <input
-                    type="text"
-                    value={p.default_model}
-                    onChange={(e) => updateProviderField(p.id, { default_model: e.target.value })}
-                    placeholder="預設模型名稱"
-                    className="rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-                  />
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex-1 min-w-0">
+                      {renderModelSelector(
+                        `provider:${p.id}`,
+                        p.id,
+                        p.default_model,
+                        (val) => updateProviderField(p.id, { default_model: val }),
+                        '模型名稱',
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={Boolean(fetchingModels[p.id])}
+                      onClick={() => fetchProviderModels(p)}
+                      className="shrink-0 rounded-lg border border-slate-800 bg-slate-900/90 p-1.5 text-slate-400 hover:border-indigo-500/40 hover:text-indigo-300 disabled:opacity-50 transition"
+                      title="自動抓取此平台可用模型清單"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${fetchingModels[p.id] ? 'animate-spin text-indigo-400' : ''}`}
+                      />
+                    </button>
+                  </div>
                 </div>
 
                 {p.protocol !== 'gemini' && (
-                  <input
-                    type="text"
-                    value={p.base_url}
-                    onChange={(e) => updateProviderField(p.id, { base_url: e.target.value })}
-                    placeholder="Endpoint Base URL"
-                    className="w-full rounded-lg border border-slate-800/80 bg-slate-900/60 px-2.5 py-1 text-[11px] text-slate-300 focus:border-indigo-500 focus:outline-none"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={p.base_url}
+                      onChange={(e) => updateProviderField(p.id, { base_url: e.target.value })}
+                      placeholder="Endpoint Base URL"
+                      className="w-full rounded-lg border border-slate-800/80 bg-slate-900/60 px-2.5 py-1 text-[11px] text-slate-300 focus:border-indigo-500 focus:outline-none"
+                    />
+                    <div className="relative group/baseurl shrink-0">
+                      <button
+                        type="button"
+                        aria-label="什麼是 API 端點連結"
+                        className="rounded-lg border border-slate-800/80 bg-slate-900/60 p-1 text-slate-400 hover:text-indigo-300 transition"
+                      >
+                        <HelpCircle className="h-3.5 w-3.5" />
+                      </button>
+                      <div className="pointer-events-none opacity-0 group-hover/baseurl:opacity-100 group-focus-within/baseurl:opacity-100 transition-opacity duration-200 absolute right-0 bottom-full mb-2 w-72 rounded-xl border border-slate-700 bg-slate-950/95 p-3 text-[11px] text-slate-300 shadow-2xl z-30 leading-relaxed">
+                        <p className="font-semibold text-white mb-1">什麼是 API 端點連結（Base URL）？</p>
+                        <p>這是接收 AI 請求的伺服器根網址：</p>
+                        <ul className="mt-1 space-y-0.5 text-slate-400 list-disc pl-3.5">
+                          <li>使用官方平台時，保留系統顯示的網址即可。</li>
+                          <li>若改用自架代理、中轉站、OpenRouter 或本地 Ollama / vLLM 相容端點，可在此替換為該服務的完整網址。</li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
                 )}
               </div>
             )
@@ -617,7 +841,7 @@ export function ModelSettingsPage() {
         <div className="flex items-center justify-between">
           <h2 className="text-base font-semibold text-white flex items-center gap-2">
             <Cpu className="h-4 w-4 text-violet-400" />
-            分任務模型指派與「雲端 vs 本地」推薦矩陣
+            細分任務指派AI
           </h2>
           {renderSaveButton()}
         </div>
@@ -626,12 +850,13 @@ export function ModelSettingsPage() {
           {data.advisories.map((item) => {
             const cfg = taskConfigs[item.task_type] || item.current_config
             const isCloudRec = item.recommended_deployment === 'cloud'
+            const isEmbedding = isEmbeddingTaskType(item.task_type)
             return (
               <div
                 key={item.task_type}
                 className="rounded-2xl border border-slate-800/90 bg-slate-900/60 p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center"
               >
-                <div className="lg:col-span-7 space-y-1.5">
+                <div className="lg:col-span-7 min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
                       {item.phase}
@@ -648,14 +873,14 @@ export function ModelSettingsPage() {
                       {item.recommendation_badge}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-400 leading-relaxed">{item.rationale}</p>
+                  <p className="text-xs text-slate-400 leading-relaxed whitespace-pre-line">{item.rationale}</p>
                 </div>
 
-                <div className="lg:col-span-5 flex flex-col sm:flex-row gap-2 justify-end">
+                <div className="lg:col-span-5 min-w-0 flex flex-wrap items-center gap-2 lg:justify-end">
                   <select
                     value={cfg.provider}
-                    onChange={(e) => updateTask(item.task_type, { provider: e.target.value })}
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none max-w-[190px]"
+                    onChange={(e) => requestTaskUpdate(item, { provider: e.target.value })}
+                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none w-full sm:w-auto sm:max-w-[170px]"
                   >
                     {providers.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -664,18 +889,23 @@ export function ModelSettingsPage() {
                     ))}
                   </select>
 
-                  <input
-                    type="text"
-                    value={cfg.model}
-                    onChange={(e) => updateTask(item.task_type, { model: e.target.value })}
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none min-w-[170px]"
-                  />
+                  <div className="w-full sm:w-[175px] min-w-0">
+                    {renderModelSelector(
+                      `task:${item.task_type}`,
+                      cfg.provider,
+                      cfg.model,
+                      (val) => requestTaskUpdate(item, { model: val }, `task:${item.task_type}`),
+                      '模型名稱',
+                      'rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none',
+                      isEmbedding,
+                    )}
+                  </div>
 
                   {item.local_candidate && cfg.provider !== 'ollama' && (
                     <button
                       type="button"
                       onClick={() =>
-                        updateTask(item.task_type, {
+                        requestTaskUpdate(item, {
                           provider: 'ollama',
                           model: item.local_candidate!.replace('ollama/', ''),
                           deployment: 'local',
@@ -688,16 +918,79 @@ export function ModelSettingsPage() {
                     </button>
                   )}
                 </div>
+
+                {isEmbedding && (
+                  <div className="lg:col-span-12 flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200/90 leading-relaxed">
+                    <ShieldAlert className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+                    <span>
+                      提醒：此欄位對應獨立向量空間，若切換 Embedding 模型，請確保重新建立此欄位的文獻索引，以免不同模型維度衝突（兩項 Embedding 欄位無需使用相同模型）。
+                    </span>
+                  </div>
+                )}
               </div>
             )
           })}
         </div>
-
-        <div className="rounded-xl border border-slate-800 bg-slate-900/40 px-4 py-3 flex items-center gap-2 text-xs text-slate-400">
-          <ShieldAlert className="h-4 w-4 text-slate-400 shrink-0" />
-          提醒：若在 Phase 2 切換 Embedding 模型，請確保同一套向量空間重新建立索引，以免不同模型維度衝突。
-        </div>
       </div>
+
+      {pendingEmbeddingChange && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 px-4 backdrop-blur-sm"
+          onClick={() => setPendingEmbeddingChange(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-amber-500/35 bg-slate-900 p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="rounded-xl bg-amber-500/15 p-2.5 text-amber-400 shrink-0">
+                <ShieldAlert className="h-5 w-5" />
+              </div>
+              <div className="space-y-1.5 min-w-0">
+                <h3 className="text-base font-semibold text-white">
+                  確定要變更「{pendingEmbeddingChange.label}」的模型嗎？
+                </h3>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  目前：<span className="font-mono text-slate-200">{pendingEmbeddingChange.prevProvider} / {pendingEmbeddingChange.prevModel}</span>
+                  <br />
+                  改為：<span className="font-mono text-amber-300">{pendingEmbeddingChange.nextProvider} / {pendingEmbeddingChange.nextModel}</span>
+                </p>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  若在 Phase 2 切換此 Embedding 模型，請確保重新建立此欄位的向量索引，以免新舊模型維度或座標系衝突。
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingEmbeddingChange(null)}
+                className="rounded-xl border border-slate-700 bg-slate-800/80 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  updateTask(pendingEmbeddingChange.taskType, pendingEmbeddingChange.patch)
+                  if (pendingEmbeddingChange.resetCustomField) {
+                    const fKey = pendingEmbeddingChange.resetCustomField
+                    setCustomModelInputs((prev) => ({ ...prev, [fKey]: false }))
+                    setCustomModelDrafts((prev) => {
+                      const copy = { ...prev }
+                      delete copy[fKey]
+                      return copy
+                    })
+                  }
+                  setPendingEmbeddingChange(null)
+                }}
+                className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500"
+              >
+                確認切換
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -128,33 +128,33 @@ export function AuthPage() {
         <div className="lg:col-span-7 space-y-6 pr-2">
           <div className="inline-flex items-center gap-2 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">
             <Sparkles className="h-3.5 w-3.5" />
-            跨領域個人學術星雲與多代理研究工作台
+            專屬你的跨領域知識網絡
           </div>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white leading-tight">
-            把讀過的每一篇論文與文章，<br />
+            連結所有看過的文章或影片，<br />
             <span className="bg-gradient-to-r from-indigo-400 via-violet-300 to-cyan-300 bg-clip-text text-transparent">
-              點亮成會生長的跨界星圖
+              長出你自己的知識網絡
             </span>
           </h1>
           <p className="text-slate-300 leading-relaxed max-w-xl">
-            不再把資料塞進冷冰冰的資料夾。無論是 PDF、arXiv、YouTube 演講還是技術文章，都能用你熟悉的領域當作類比母語，15 秒抓出核心靈魂，並完整保留知識主權。
+            透過 AI，將你看過的文章、影片、筆記與想法，串成一個跨領域的知識網絡。<br />
           </p>
 
           <div className="grid sm:grid-cols-3 gap-4 pt-2">
             <div className="rounded-xl border border-slate-800/80 bg-slate-900/50 p-4">
               <Compass className="h-5 w-5 text-indigo-400 mb-2" />
-              <div className="text-sm font-semibold text-slate-100">結構同構探索</div>
-              <p className="mt-1 text-xs text-slate-400">打破表面關鍵字，媒合不同學科相通的解題招式。</p>
+              <div className="text-sm font-semibold text-slate-100">建立底層思維</div>
+              <p className="mt-1 text-xs text-slate-400">打破領域界線，建立跨領域的思考框架。</p>
             </div>
             <div className="rounded-xl border border-slate-800/80 bg-slate-900/50 p-4">
               <Layers className="h-5 w-5 text-violet-400 mb-2" />
-              <div className="text-sm font-semibold text-slate-100">三段降維陪讀</div>
-              <p className="mt-1 text-xs text-slate-400">宏觀故事、記憶錨點與微觀公式拆解無痛切換。</p>
+              <div className="text-sm font-semibold text-slate-100">降維打擊</div>
+              <p className="mt-1 text-xs text-slate-400">將複雜的專業術語轉換為易於理解的語言。</p>
             </div>
             <div className="rounded-xl border border-slate-800/80 bg-slate-900/50 p-4">
               <Share2 className="h-5 w-5 text-cyan-400 mb-2" />
-              <div className="text-sm font-semibold text-slate-100">知識主權可攜</div>
-              <p className="mt-1 text-xs text-slate-400">全平台雲端／本地彈性路由，筆記隨時匯出為 Markdown。</p>
+              <div className="text-sm font-semibold text-slate-100">知識帶得走</div>
+              <p className="mt-1 text-xs text-slate-400">筆記可隨時匯出為 Markdown。</p>
             </div>
           </div>
         </div>
@@ -223,7 +223,7 @@ export function AuthPage() {
                   mode === 'otp' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                郵件驗證碼
+                驗證碼登入
               </button>
               <button
                 type="button"
@@ -322,7 +322,7 @@ export function AuthPage() {
                 {mode === 'register' && (
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                      顯示名稱
+                      帳號名稱
                     </label>
                     <input
                       type="text"
@@ -371,7 +371,7 @@ export function AuthPage() {
                   disabled={submitting}
                   className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 hover:from-indigo-500 hover:to-violet-500 transition disabled:opacity-50"
                 >
-                  {submitting ? '處理中...' : mode === 'login' ? '進入工作台' : '註冊並設定興趣座標'}
+                  {submitting ? '處理中...' : mode === 'login' ? '進入書庫' : '註冊'}
                 </button>
               </form>
             )}

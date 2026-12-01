@@ -20,7 +20,7 @@ from app.schemas.settings import ModelAdvisoryItem, ProviderProfileOut, TaskMode
 DEFAULT_PROVIDERS: dict[str, dict[str, Any]] = {
     "gemini": {
         "id": "gemini",
-        "name": "Google Gemini (預設推薦)",
+        "name": "Google Gemini",
         "protocol": "gemini",
         "deployment": "cloud",
         "base_url": "",
@@ -50,7 +50,7 @@ DEFAULT_PROVIDERS: dict[str, dict[str, Any]] = {
     },
     "openrouter": {
         "id": "openrouter",
-        "name": "OpenRouter (全平台聚合)",
+        "name": "OpenRouter",
         "protocol": "openai_compatible",
         "deployment": "cloud",
         "base_url": "https://openrouter.ai/api/v1",
@@ -203,6 +203,8 @@ def get_effective_model_prefs(profile: UserProfile | None) -> dict[str, Any]:
                 continue
             if pid in providers:
                 merged = {**providers[pid], **pcfg}
+                if not pcfg.get("is_custom"):
+                    merged["name"] = providers[pid]["name"]
                 if not pcfg.get("api_key") and providers[pid].get("api_key"):
                     merged["api_key"] = providers[pid]["api_key"]
                 providers[pid] = merged
@@ -288,75 +290,76 @@ class ModelAdvisoryService:
     CATALOG = [
         {
             "task_type": "macro_overview",
-            "label": "宏觀意象層翻譯",
+            "label": "解析",
             "phase": "Phase 1",
             "recommended_deployment": "cloud",
             "recommendation_badge": "建議維持雲端 API",
-            "rationale": "需在 15 秒內產出流暢跨領域比喻與結構圖表，雲端模型延遲低且比喻品質最穩定；僅在大量匯入機密未公開手稿時可考慮本機 14B+ 模型。",
+            "rationale": "需要快速產出解析，雲端模型延遲低且比喻品質最穩定；建議僅在大量匯入機密未公開手稿時可考慮本機模型。",
             "local_candidate": "ollama/qwen2.5:14b",
         },
         {
             "task_type": "micro_rigor",
-            "label": "微觀公式拆解與批判審查",
+            "label": "深度拆解與批判審查",
             "phase": "Phase 1",
             "recommended_deployment": "cloud",
             "recommendation_badge": "強烈建議雲端旗艦模型",
-            "rationale": "涉及複雜數學符號推導與實驗設計盲點批判，小參數量本地模型容易產生自信幻覺，強烈建議留存雲端旗艦推理模型。",
+            "rationale": "涉及複雜數學符號推導與實驗設計盲點批判，本地模型容易產生幻覺。",
             "local_candidate": None,
         },
         {
             "task_type": "analogy_chat",
-            "label": "隨選框選降維追問",
+            "label": "框選畫線追問",
             "phase": "Phase 1",
             "recommended_deployment": "cloud",
             "recommendation_badge": "建議維持雲端 API",
-            "rationale": "必須同時跨足『陌生論文學科』與『你的熟悉背景領域』作精準映射，高度依賴雲端大模型的廣博跨界知識。",
+            "rationale": "必須同時跨足『陌生領域』與『你的熟悉背景領域』，高度依賴雲端大模型的淵博跨界知識。",
             "local_candidate": "ollama/qwen2.5:14b",
         },
         {
             "task_type": "skeleton_extract",
-            "label": "去領域問題骨架抽取",
+            "label": "底層邏輯推演",
             "phase": "Phase 2",
             "recommended_deployment": "cloud",
             "recommendation_badge": "強烈建議雲端結構化模型",
-            "rationale": "決定跨領域結構同構推薦精準度的關鍵步驟，需要高度穩定的去領域化抽象能力。",
+            "rationale": "決定跨領域推薦精準度的關鍵步驟，需要高度穩定的去領域化抽象能力。",
             "local_candidate": None,
         },
         {
             "task_type": "embedding_domain",
-            "label": "領域語意向量化 (Embedding)",
+            "label": "文獻語意向量化(Embedding)",
             "phase": "Phase 2+",
             "recommended_deployment": "cloud",
             "recommendation_badge": "低量用雲端；高量推薦切本地",
-            "rationale": "初期論文數少時雲端成本極低且免維運；若個人文獻庫超過 200 篇或每日批次索引大量新論文，切換本地 Ollama bge-m3 可將邊際成本降至零。",
+            "rationale": "初期文獻數少時雲端成本極低且免維運；若個人書庫超過 200 篇或每日批次索引大量新論文，切換本地模型可降低成本。",
             "local_candidate": "ollama/bge-m3",
         },
         {
             "task_type": "embedding_structure",
-            "label": "結構骨架向量化 (Embedding)",
+            "label": "底層邏輯向量化(Embedding)",
             "phase": "Phase 2+",
             "recommended_deployment": "cloud",
             "recommendation_badge": "低量用雲端；高量推薦切本地",
-            "rationale": "對純抽象骨架做向量索引，高用量情境下切換至本地多語 Embedding 模型具備極高性價比。",
+            "rationale": "對底層邏輯做向量索引，高用量情境下切換至本地模型具備極高性價比。",
             "local_candidate": "ollama/bge-m3",
         },
         {
             "task_type": "collision_synthesis",
-            "label": "雙論文概念碰撞推演",
+            "label": "雙文獻概念碰撞推演",
             "phase": "Phase 3",
             "recommended_deployment": "cloud",
             "recommendation_badge": "強烈建議雲端旗艦模型",
-            "rationale": "屬低頻高價值深度推理，需要多步驟機制嫁接與審稿人級衝突偵測，請保留最強雲端推理模型。",
+            "rationale": "需要深度推理，請保留最強雲端推理模型。",
             "local_candidate": None,
         },
         {
             "task_type": "academic_brain_mcp",
-            "label": "MCP 外部多腦聯合會診",
+            "label": "MCP協作",
             "phase": "Phase 4",
             "recommended_deployment": "cloud",
-            "recommendation_badge": "建議雲端（或交由外部強 Agent）",
-            "rationale": "作為外部執行 Agent 的理論顧問需高品質綜整能力；若外部 IDE 本身已使用頂級雲端模型，亦可精簡為純檢索模式。",
-            "local_candidate": "ollama/qwen2.5:32b",
+            "recommendation_badge": "依情境選擇",
+            "rationale": ("使用情境A(外部agent較弱)：\n建議雲端高階模型。將此工具作為外部 Agent 的一個模組，像是外掛的大腦專門整理多篇參考資料，再將整理且分析過的內容交給外部 Agent 運用。"
+                          "\n使用情境B(外部agent較強)：\n可考慮低階模型。單純將此工具作為多筆資料來源的檢索與整理模組，外部 Agent 會負責後續的推理與分析。"),
+            "local_candidate": None,
         },
     ]
 
@@ -874,6 +877,92 @@ class ModelRouter:
                 "sample": f"Connected ({len(tags)} local models)",
                 "available_models": tags,
             }
+
+        raise ModelConfigError(f"未知協定類型: {protocol}")
+
+    async def list_models(
+        self,
+        *,
+        provider: str,
+        protocol: str,
+        api_key: str | None,
+        base_url: str | None,
+        extra_headers: dict[str, str] | None = None,
+    ) -> list[str]:
+        headers_extra = extra_headers or {}
+
+        if protocol == "gemini":
+            key = api_key or settings.GEMINI_API_KEY
+            if not key:
+                raise ModelConfigError("未提供 Gemini API Key")
+            client = self._build_gemini_client(key, base_url or "")
+            models: list[str] = []
+            pager = await client.aio.models.list()
+            async for m in pager:
+                mid = (m.name or "").removeprefix("models/").strip()
+                if not mid:
+                    continue
+                actions = list(m.supported_actions or [])
+                if actions and "generateContent" not in actions and "embedContent" not in actions:
+                    continue
+                if mid not in models:
+                    models.append(mid)
+            return models
+
+        if protocol == "openai_compatible":
+            ep = (base_url or settings.OPENAI_BASE_URL).rstrip("/")
+            if not api_key and not ep.startswith(("http://localhost", "http://127.0.0.1")):
+                raise ModelConfigError(f"未提供 {provider} API Key")
+            headers = {**headers_extra}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            async with httpx.AsyncClient(timeout=20.0) as http:
+                r = await http.get(f"{ep}/models", headers=headers)
+                r.raise_for_status()
+                items = r.json().get("data", [])
+            models = sorted({
+                str(m.get("id")).strip()
+                for m in items
+                if isinstance(m, dict) and m.get("id")
+            })
+            return models
+
+        if protocol == "anthropic":
+            key = api_key or settings.ANTHROPIC_API_KEY
+            if not key:
+                raise ModelConfigError("未提供 Anthropic API Key")
+            ep = (base_url or "https://api.anthropic.com").rstrip("/")
+            if not ep.endswith("/v1"):
+                ep = f"{ep}/v1"
+            async with httpx.AsyncClient(timeout=20.0) as http:
+                r = await http.get(
+                    f"{ep}/models",
+                    headers={
+                        "x-api-key": key,
+                        "anthropic-version": "2023-06-01",
+                        **headers_extra,
+                    },
+                )
+                r.raise_for_status()
+                items = r.json().get("data", [])
+            models = [
+                str(m.get("id")).strip()
+                for m in items
+                if isinstance(m, dict) and m.get("id")
+            ]
+            return list(dict.fromkeys(models))
+
+        if protocol == "ollama":
+            ep = (base_url or settings.OLLAMA_BASE_URL).rstrip("/")
+            async with httpx.AsyncClient(timeout=10.0) as http:
+                r = await http.get(f"{ep}/api/tags", headers=headers_extra)
+                r.raise_for_status()
+                items = r.json().get("models", [])
+            return [
+                str(m.get("name")).strip()
+                for m in items
+                if isinstance(m, dict) and m.get("name")
+            ]
 
         raise ModelConfigError(f"未知協定類型: {protocol}")
 

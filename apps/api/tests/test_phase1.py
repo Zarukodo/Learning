@@ -79,7 +79,7 @@ async def test_phase1_full_flow_and_isolation(monkeypatch):
     async def fake_complete(**kwargs):
         if "舊論文" in kwargs.get("prompt", ""):
             payload = {"anchors": []}
-        elif "翻譯" in kwargs.get("prompt", ""):
+        elif '"block_id"' in kwargs.get("prompt", ""):
             import re as _re
             ids = _re.findall(r'"block_id":\s*"([^"]+)"', kwargs.get("prompt", ""))
             lang_prefix = "日本語訳_" if "日本語" in kwargs.get("prompt", "") else "中文譯文_"
@@ -643,3 +643,74 @@ async def test_multi_format_document_uploads(tmp_path, monkeypatch):
             files={"file": ("virus.exe", b"MZ...", "application/octet-stream")},
         )
         assert r_bad.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_list_provider_models_endpoint(monkeypatch):
+    from app.core.model_router import model_router, ModelConfigError
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r_reg = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "models@example.com", "password": "password123", "display_name": "Models"},
+        )
+        assert r_reg.status_code == 201
+        headers = {"Authorization": f"Bearer {r_reg.json()['access_token']}"}
+
+        async def fake_list_models(**kwargs):
+            if not kwargs.get("api_key") and kwargs.get("protocol") == "gemini":
+                raise ModelConfigError("未提供 Gemini API Key")
+            return ["gemini-2.5-flash", "gemini-2.5-pro"]
+
+        monkeypatch.setattr(model_router, "list_models", fake_list_models)
+
+        r_err = await client.post(
+            "/api/v1/settings/models/list",
+            headers=headers,
+            json={"provider": "gemini", "protocol": "gemini"},
+        )
+        assert r_err.status_code == 400
+
+        r_ok = await client.post(
+            "/api/v1/settings/models/list",
+            headers=headers,
+            json={"provider": "gemini", "protocol": "gemini", "api_key": "test-key"},
+        )
+        assert r_ok.status_code == 200
+        data = r_ok.json()
+        assert data["ok"] is True
+        assert data["provider"] == "gemini"
+        assert "gemini-2.5-flash" in data["models"]
+
+        # Verify built-in provider names override any legacy saved labels
+        r_save = await client.put(
+            "/api/v1/settings/models",
+            headers=headers,
+            json={
+                "providers": [
+                    {
+                        "id": "gemini",
+                        "name": "Google Gemini (預設推薦)",
+                        "protocol": "gemini",
+                        "deployment": "cloud",
+                        "base_url": "",
+                        "default_model": "gemini-2.5-flash",
+                        "is_custom": False,
+                    },
+                    {
+                        "id": "openrouter",
+                        "name": "OpenRouter (全平台聚合)",
+                        "protocol": "openai_compatible",
+                        "deployment": "cloud",
+                        "base_url": "https://openrouter.ai/api/v1",
+                        "default_model": "google/gemini-2.5-flash",
+                        "is_custom": False,
+                    },
+                ]
+            },
+        )
+        assert r_save.status_code == 200
+        names_by_id = {p["id"]: p["name"] for p in r_save.json()["providers"]}
+        assert names_by_id["gemini"] == "Google Gemini"
+        assert names_by_id["openrouter"] == "OpenRouter"

@@ -5,24 +5,58 @@ import { apiFetch } from '../../api/client'
 import { useAuthStore } from '../../stores/authStore'
 
 const PRESET_INTERESTS = [
-  '分散式系統與網路架構',
-  '人工智慧與 Multi-Agent',
-  '生物演算法與群體智慧',
-  '認知科學與人類學習',
-  '複雜系統與控制論',
-  '賽局理論與機制設計',
-  '人機互動與資訊視覺化',
-  '量子與統計物理直覺',
+  '數學',
+  '物理',
+  '化學',
+  '生物',
+  '醫學',
+  '統計學',
+  '人工智慧',
+  '教育',
+  '哲學',
+  '商學與管理',
+  '資訊工程',
+  '經濟學',
+  '心理學',
+  '政治學',
+  '文學',
+  '歷史',
+  '社會學',
+  '藝術與設計',
+  '音樂',
+  '語言學',
+  '地理學',
+  '環境科學',
+  '法律',
+  '天文學',
 ]
 
 const PRESET_FAMILIAR = [
-  '軟體工程與後端架構',
-  '前端開發與設計系統',
-  '機器學習與資料工程',
-  '金融交易與風險管理',
-  '生物醫藥與實驗研究',
-  '產品設計與系統思考',
-  '電子電機與訊號處理',
+  '數學',
+  '物理',
+  '化學',
+  '生物',
+  '醫學',
+  '統計學',
+  '人工智慧',
+  '教育',
+  '哲學',
+  '商學與管理',
+  '資訊工程',
+  '經濟學',
+  '心理學',
+  '政治學',
+  '文學',
+  '歷史',
+  '社會學',
+  '藝術與設計',
+  '音樂',
+  '語言學',
+  '地理學',
+  '環境科學',
+  '法律',
+  '天文學',
+  '日常生活',
 ]
 
 export function OnboardingPage() {
@@ -76,7 +110,7 @@ export function OnboardingPage() {
     }
     if (familiar.length === 0) {
       setStep(2)
-      setError('請至少選擇或輸入 1 個熟悉背景領域，供降維翻譯類比使用')
+      setError('請至少選擇或輸入 1 個熟悉背景領域，供跨領域解析使用')
       return
     }
     setSaving(true)
@@ -110,11 +144,11 @@ export function OnboardingPage() {
       <div className="mb-8 text-center">
         <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs text-indigo-300 mb-3">
           <Sparkles className="h-3.5 w-3.5" />
-          個人星圖座標設定 ({step} / 3)
+          知識網絡設定 ({step} / 3)
         </div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-white">校準你的跨界翻譯與探索雷達</h1>
+        <h1 className="text-2xl sm:text-3xl font-bold text-white">校準你的跨界解析與探索雷達</h1>
         <p className="mt-2 text-sm text-slate-400">
-          這些設定會決定系統用什麼「母語類比」幫你讀懂陌生論文，也會作為後續跨領域推薦的種子。
+          這些設定會決定系統用什麼「認知母語」幫你讀懂陌生領域，也會作為後續跨領域推薦的根基。
         </p>
       </div>
 
@@ -138,9 +172,9 @@ export function OnboardingPage() {
             <div className="flex items-start gap-3">
               <Compass className="h-6 w-6 text-indigo-400 shrink-0 mt-0.5" />
               <div>
-                <h2 className="text-lg font-semibold text-white">Step 1：你想探索哪些興趣領域？</h2>
+                <h2 className="text-lg font-semibold text-white">Step 1：你想探索哪些領域？</h2>
                 <p className="text-xs text-slate-400 mt-1">
-                  可複選多個你目前關注或好奇跨界的主題（系統將依此建立核心與跨界種子）。
+                  可複選多個你目前關注或好奇的主題。
                 </p>
               </div>
             </div>
@@ -194,7 +228,7 @@ export function OnboardingPage() {
                     addCustomTag(customInterest, setCustomInterest, interests, setInterests)
                   }
                 }}
-                placeholder="輸入自訂領域或關鍵字（例如：合成生物學、Diffusion Model）按 Enter"
+                placeholder="輸入自訂領域或關鍵字後，按 Enter"
                 className="flex-1 rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
               />
               <button
@@ -215,7 +249,7 @@ export function OnboardingPage() {
               <div>
                 <h2 className="text-lg font-semibold text-white">Step 2：你最熟悉哪一個領域的運作邏輯？</h2>
                 <p className="text-xs text-slate-400 mt-1">
-                  這是「降維翻譯」的關鍵！當你讀到完全陌生的論文時，AI 會把陌生術語類比成這個領域的概念。
+                  這是「跨領域解析」的基礎，請至少選擇或輸入 1 個熟悉領域，供系統在解析陌生領域時參考。
                 </p>
               </div>
             </div>
@@ -268,7 +302,7 @@ export function OnboardingPage() {
                     addCustomTag(customFamiliar, setCustomFamiliar, familiar, setFamiliar)
                   }
                 }}
-                placeholder="輸入其他熟悉背景（例如：Kubernetes 維運、音樂製作、總體經濟）"
+                placeholder="輸入其他熟悉背景領域或關鍵字後，按 Enter"
                 className="flex-1 rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
               />
               <button
@@ -282,13 +316,13 @@ export function OnboardingPage() {
 
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                補充背景描述（選填，讓類比更精準）
+                補充背景描述（選填，讓解析更精準）
               </label>
               <textarea
                 rows={2}
                 value={bgNote}
                 onChange={(e) => setBgNote(e.target.value)}
-                placeholder="例如：有 3 年分散式系統開發經驗，熟悉快取、Message Queue 與負載均衡，對微積分以外的偏微分方程較生疏。"
+                placeholder="例如：有 10 年追劇經驗，不擅長讀書。(開玩笑的，請認真描述你熟悉與不熟悉的領域)"
                 className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
               />
             </div>
@@ -298,9 +332,9 @@ export function OnboardingPage() {
         {step === 3 && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-lg font-semibold text-white">Step 3：閱讀節奏與 AI 模型策略</h2>
+              <h2 className="text-lg font-semibold text-white">Step 3：閱讀節奏 與 AI設定提醒</h2>
               <p className="text-xs text-slate-400 mt-1">
-                所有任務已預設配置為雲端 API（開箱即具備最佳推理品質），日後可隨時在「AI 模型顧問」依用途微調或切本地端。
+                這些設定會影響系統在跨領域解析時的「解釋方式」與「閱讀節奏」，請依照你想要的學習方式選擇。
               </p>
             </div>
 
@@ -316,7 +350,7 @@ export function OnboardingPage() {
               >
                 <div className="text-sm font-semibold text-white">直覺意象優先</div>
                 <p className="mt-1 text-xs text-slate-400">
-                  先聽白話故事與生活／工程類比，抓到招式骨架再決定要不要深入公式。
+                  先聽白話解說與生活比喻，抓到核心概念再決定要不要深入研讀。
                 </p>
               </button>
               <button
@@ -330,7 +364,7 @@ export function OnboardingPage() {
               >
                 <div className="text-sm font-semibold text-white">形式定義與推導優先</div>
                 <p className="mt-1 text-xs text-slate-400">
-                  快速點出核心假設、符號定義與演算法複雜度取捨，減少過多比喻鋪陳。
+                  快速點出核心假設、符號定義與推導過程，減少過多比喻鋪陳。
                 </p>
               </button>
             </div>
@@ -338,15 +372,15 @@ export function OnboardingPage() {
             <div className="rounded-xl border border-cyan-500/25 bg-cyan-950/20 p-4 space-y-2.5">
               <div className="flex items-center gap-2 text-sm font-medium text-cyan-200">
                 <Cloud className="h-4 w-4 text-cyan-400" />
-                預設引擎：雲端 API（Gemini / OpenAI / Anthropic）
+                AI設定提醒
               </div>
               <p className="text-xs text-slate-300 leading-relaxed">
-                系統已預設採用雲端模型處理宏觀翻譯、跨領域類比與微觀公式拆解，無需在本機安裝顯卡即可跨裝置使用。
+                系統預設採用雲端模型，請在「AI設定」先填入 AI 模型的 API Key。
               </p>
               <div className="flex items-center gap-2 text-xs text-slate-400 pt-1">
                 <Cpu className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                 <span>
-                  提示：未來在「AI 模型顧問」頁面填入 API Key 後即可開始翻譯；若文獻庫擴大，系統也會主動推薦哪些用途適合切換到本地 Ollama。
+                  提示：所有功能都需要串接 AI 模型才能使用，雲端API 和 本地端模型皆可選擇。
                 </span>
               </div>
             </div>
@@ -387,7 +421,7 @@ export function OnboardingPage() {
               onClick={handleComplete}
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 hover:from-indigo-500 hover:to-violet-500 transition disabled:opacity-50"
             >
-              {saving ? '儲存設定中...' : '完成座標設定，進入文獻庫'}
+              {saving ? '儲存設定中...' : '完成設定'}
             </button>
           )}
         </div>

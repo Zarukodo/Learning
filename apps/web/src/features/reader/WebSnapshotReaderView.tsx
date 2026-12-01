@@ -32,6 +32,7 @@ interface WebSnapshotReaderViewProps {
   scrollToQuoteRequest: { quote: string; seq: number } | null
   onAnalyzeSection: (sectionKey: string) => void
   onSelectText: (text: string, top: number, left: number) => void
+  onClickHighlight?: (item: WebHighlightQuote, top: number, left: number) => void
 }
 
 function escapeRegExp(str: string): string {
@@ -54,6 +55,7 @@ export function WebSnapshotReaderView({
   scrollToQuoteRequest,
   onAnalyzeSection,
   onSelectText,
+  onClickHighlight,
 }: WebSnapshotReaderViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [selectedSection, setSelectedSection] = useState<string>('__ALL__')
@@ -86,11 +88,14 @@ export function WebSnapshotReaderView({
     root.innerHTML = snapshotHtml
 
     // 1. Persistent <mark> highlights
-    const quotes = highlights
-      .map((h) => h.quote.replace(/^>\s*/, '').trim())
-      .filter((q) => q.length >= 6)
+    const normalizedHighlights = highlights
+      .map((h) => ({
+        id: h.id,
+        quote: h.quote.replace(/^>\s*/, '').trim(),
+      }))
+      .filter((h) => h.quote.length >= 4)
 
-    if (quotes.length > 0) {
+    if (normalizedHighlights.length > 0) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
       const textNodes: Text[] = []
       let curr = walker.nextNode()
@@ -105,7 +110,8 @@ export function WebSnapshotReaderView({
         curr = walker.nextNode()
       }
 
-      for (const q of quotes) {
+      for (const hl of normalizedHighlights) {
+        const q = hl.quote
         const snippet = q.slice(0, 120)
         const re = new RegExp(escapeRegExp(snippet), 'i')
         for (const tn of textNodes) {
@@ -116,6 +122,9 @@ export function WebSnapshotReaderView({
           const mark = document.createElement('mark')
           mark.className = 'nebula-mark'
           mark.dataset.quote = q
+          mark.dataset.highlightId = hl.id
+          mark.style.cursor = 'pointer'
+          mark.title = '點擊可追問或清除畫線記號'
           mark.textContent = m[0]
           const after = document.createTextNode(val.slice(m.index + m[0].length))
           const frag = document.createDocumentFragment()
@@ -241,9 +250,9 @@ export function WebSnapshotReaderView({
               <Languages className="h-3.5 w-3.5" />
             )}
             {translating
-              ? '翻譯中...'
+              ? '解析中...'
               : translationItems && translationItems.length > 0
-              ? '重新翻譯'
+              ? '重新解析'
               : selectedSection === '__ALL__'
               ? '翻譯全文'
               : '翻譯此章節'}
@@ -282,7 +291,7 @@ export function WebSnapshotReaderView({
       {sections.length > 0 && (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
           <div className="text-xs font-medium text-indigo-300">
-            🔍 依章節快速召喚微觀拆解與批判盲點（或直接反白下方原文任意段落）
+            🔍 依章節快速追問（或直接反白下方原文任意段落）
           </div>
           <div className="flex flex-wrap gap-1.5">
             {sections.slice(0, 14).map((sec) => (
@@ -310,7 +319,7 @@ export function WebSnapshotReaderView({
                 className="rounded-xl border border-violet-500/30 bg-slate-950/85 p-4"
               >
                 <div className="text-[11px] font-semibold text-violet-300 mb-2">
-                  🔬 微觀拆解：{sec}
+                  深度解析：{sec}
                 </div>
                 <MarkdownMath content={md || '正在分析此章節論證與盲點...'} />
               </div>
@@ -324,6 +333,21 @@ export function WebSnapshotReaderView({
         <div
           ref={containerRef}
           onMouseUp={handleMouseUp}
+          onClick={(e) => {
+            const sel = window.getSelection()?.toString().trim() || ''
+            if (sel.length >= 4) return
+            const mark = (e.target as HTMLElement | null)?.closest('mark.nebula-mark') as HTMLElement | null
+            if (!mark || !onClickHighlight) return
+            const hlId = mark.dataset.highlightId || ''
+            const quote = mark.dataset.quote || mark.textContent || ''
+            const matched = highlights.find((h) => h.id === hlId) || { id: hlId, quote }
+            const rect = mark.getBoundingClientRect()
+            onClickHighlight(
+              matched,
+              Math.max(70, rect.top - 48),
+              Math.min(window.innerWidth - 320, Math.max(20, rect.left)),
+            )
+          }}
           className="nebula-snapshot rounded-2xl border border-slate-800 bg-slate-900/60 p-6 sm:p-8 select-text"
         />
       ) : (

@@ -55,7 +55,7 @@ interface PdfPageCanvasProps {
   onAnalyzePage: (pageNum: number) => void
   onTranslatePage: (pageNum: number, force?: boolean) => void
   onSelectText: (payload: PdfTextSelectionPayload) => void
-  onClickHighlight: (item: PdfHighlightItem) => void
+  onClickHighlight: (item: PdfHighlightItem, top: number, left: number) => void
   registerPageRef: (pageNum: number, el: HTMLDivElement | null) => void
 }
 
@@ -229,7 +229,7 @@ function PdfPageCanvas({
             ) : (
               <Microscope className="h-3 w-3" />
             )}
-            {microMd ? '檢視本頁微觀拆解' : '拆解本頁公式與盲點'}
+            {microMd ? '檢視本頁解析' : '解析本頁'}
           </button>
         </div>
       </div>
@@ -237,9 +237,9 @@ function PdfPageCanvas({
       {(microMd || isStreamingMicro) && (
         <div className="rounded-xl border border-violet-500/30 bg-slate-950/85 p-4">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-violet-300 mb-2">
-            🔬 第 {pageNum} 頁微觀嚴謹層拆解
+            第 {pageNum} 頁解析
           </div>
-          <MarkdownMath content={microMd || '正在深度拆解本頁公式與假設盲點...'} />
+          <MarkdownMath content={microMd || '正在深度解析本頁...'} />
         </div>
       )}
 
@@ -259,7 +259,14 @@ function PdfPageCanvas({
               hl.rects.map((rect, idx) => (
                 <div
                   key={`${hl.id}_${idx}`}
-                  onClick={() => onClickHighlight(hl)}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    const sel = window.getSelection()?.toString().trim() || ''
+                    if (sel.length >= 4) return
+                    const top = Math.max(70, e.clientY - 48)
+                    const left = Math.min(window.innerWidth - 320, Math.max(20, e.clientX - 40))
+                    onClickHighlight(hl, top, left)
+                  }}
                   title={hl.quote}
                   style={{
                     left: `${rect.x * 100}%`,
@@ -310,7 +317,7 @@ function PdfPageCanvas({
         <div className="rounded-2xl border border-cyan-500/30 bg-slate-950/90 p-5 space-y-3">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
             <span className="text-xs font-semibold text-cyan-300">
-              🌐 第 {pageNum} 頁雙語對照翻譯面板
+              🌐 第 {pageNum} 頁雙語對照
             </span>
             <span className="text-[11px] text-slate-400">可直接在上方切換為「原位覆蓋翻譯」</span>
           </div>
@@ -350,7 +357,7 @@ interface PdfReaderViewProps {
   scrollToPageRequest: { page: number; seq: number } | null
   onAnalyzePage: (pageNum: number) => void
   onSelectText: (payload: PdfTextSelectionPayload) => void
-  onClickHighlight: (item: PdfHighlightItem) => void
+  onClickHighlight: (item: PdfHighlightItem, top: number, left: number) => void
 }
 
 export function PdfReaderView({
@@ -396,7 +403,7 @@ export function PdfReaderView({
         }
       } catch (err) {
         if (!cancelled) {
-          setErrMsg(err instanceof Error ? err.message : 'PDF 載入失敗')
+          setErrMsg(err instanceof Error ? err.message : '文件載入失敗')
         }
       } finally {
         if (!cancelled) setLoading(false)
@@ -428,7 +435,7 @@ export function PdfReaderView({
     return (
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 py-16 text-center space-y-2">
         <Loader2 className="h-7 w-7 animate-spin text-indigo-400 mx-auto" />
-        <p className="text-xs text-slate-300">正在載入原版 PDF 高精準畫布...</p>
+        <p className="text-xs text-slate-300">正在載入原版文件畫布...</p>
       </div>
     )
   }
@@ -514,7 +521,7 @@ export function PdfReaderView({
         </div>
 
         <div className="text-[11px] text-slate-400">
-          💡 反白原文可類比追問／畫線收藏；點擊各頁「翻譯本頁」後可自由切換雙語對照面板或原位覆蓋（滑鼠移到覆蓋框上可透視原文）。
+          反白原文可追問／畫線收藏；點擊各頁「翻譯本頁」後可自由切換雙語對照面板或原位覆蓋（滑鼠移到覆蓋框上可透視原文）。
         </div>
       </div>
 

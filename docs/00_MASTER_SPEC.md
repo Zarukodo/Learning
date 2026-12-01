@@ -62,7 +62,7 @@ academic-nebula/
 │   │   │   │   ├── auth/           # Phase 1: 登入/註冊
 │   │   │   │   ├── onboarding/     # Phase 1: 興趣與背景設定精靈
 │   │   │   │   ├── library/        # Phase 1: 文獻庫與匯入
-│   │   │   │   ├── reader/         # Phase 1+: 三段式降維閱讀艙
+│   │   │   │   ├── reader/         # Phase 1+: 三段式降維閱讀室
 │   │   │   │   ├── settings/       # Phase 1+: 模型路由與雲端/本地建議面板
 │   │   │   │   ├── discovery/      # Phase 2: 每日雙軌推播與品味畫像
 │   │   │   │   ├── nebula/         # Phase 3: 動態知識星圖畫布
@@ -108,7 +108,7 @@ academic-nebula/
 
 | 任務類型 (`TaskType`) | 所屬階段 | 預設雲端建議 | 何時推薦改用本地模型（如 Ollama） | 為何建議保留雲端 API |
 | :--- | :--- | :--- | :--- | :--- |
-| **`macro_overview`**<br>宏觀意象與白話總結 | Phase 1 | 雲端快速主力模型<br>（低延遲、高性價比） | 使用者大量匯入未公開草稿/機密專利且具本地 14B+ GPU 時 | 需在 10 秒內完成「精準比喻 + 結構抓重點」，雲端模型延遲與語言流暢度明顯較穩。 |
+| **`macro_overview`**<br>解析與白話總結 | Phase 1 | 雲端快速主力模型<br>（低延遲、高性價比） | 使用者大量匯入未公開草稿/機密專利且具本地 14B+ GPU 時 | 需在 10 秒內完成「精準比喻 + 結構抓重點」，雲端模型延遲與語言流暢度明顯較穩。 |
 | **`micro_rigor`**<br>微觀公式拆解與批判審查 | Phase 1 | 雲端旗艦推理模型 | **不推薦本地**（除非 70B+ 級別） | 需嚴謹數學推導與實驗設計盲點批判，小模型極易產生自信幻覺。 |
 | **`analogy_chat`**<br>隨選降維跨領域追問 | Phase 1 | 雲端主力對話模型 | 對隱私極度敏感且僅需基本名詞解釋時 | 必須同時理解「陌生領域術語」與「使用者熟悉領域」並進行高品質結構類比，極度依賴雲端大模型知識廣度。 |
 | **`skeleton_extract`**<br>去領域問題骨架抽取 | Phase 2 | 雲端結構化輸出強模型 | **不推薦本地**（推薦品質核心所在） | 「去領域化抽象」是跨界推薦的靈魂，稍微抽取歪斜就會媒合失敗，建議永遠優先走雲端。 |
@@ -148,7 +148,7 @@ erDiagram
    * `user_profiles`:
      * `user_id (FK)`
      * `interest_domains (JSONB)`：Onboarding 詢問的主關注領域（如 `["Distributed Systems", "Cognitive Science"]`）
-     * `familiar_domains (JSONB)`：Onboarding 詢問的**熟悉背景領域**（降維翻譯的比喻目標）
+     * `familiar_domains (JSONB)`：Onboarding 詢問的**熟悉背景領域**（降維解析的比喻目標）
      * `reading_preferences (JSONB)`：偏好風格（例：直覺優先 vs 推導優先、每日推薦總數、雙軌預設比例 `cross_domain_ratio`）
      * `model_preferences (JSONB)`：各 `TaskType` 的模型選擇與 BYOK 加密設定
      * *(Phase 2 擴充欄位)* `taste_weights (JSONB)`、`taste_summary_md (TEXT)`、`taste_updated_at`
@@ -157,20 +157,20 @@ erDiagram
    * `id (UUID PK)`, `user_id (FK)`
    * `source_type` (`upload_pdf` | `arxiv` | `openalex` | `url`), `external_id`（如 arXiv ID / OpenAlex ID / DOI，用於跨來源去重）
    * `title`, `authors (JSONB)`, `abstract`, `published_year`, `venue`, `primary_discipline`
-   * `lifecycle_stage`: **`stardust`**（待探索星塵）| **`star`**（精讀恆星）| **`transformed`**（已轉化產出）
+   * `lifecycle_stage`: **`stardust`**（待探索）| **`star`**（正在研讀）| **`transformed`**（已學會）
    * `source_origin`: `user_imported`（使用者主動匯入）| `system_recommended`（Phase 2 推播池）
    * `pdf_storage_key`, `parse_status` (`pending` | `processing` | `ready` | `failed`)
    * *(Phase 2 擴充)* `domain_embedding (vector)`, `structure_embedding (vector)`, `embedding_model_id`
    * *(Phase 3 擴充)* `nebula_x (FLOAT)`, `nebula_y (FLOAT)`, `nebula_cluster_id (INT)`
 3. **`paper_blocks`（Phase 1 建立）**
    * 儲存 PDF 解析後的段落級結構：`id`, `paper_id`, `block_index`, `block_type` (`heading` | `paragraph` | `equation` | `figure` | `table`), `section_path`, `page_number`, `bbox (JSONB)`, `content_md`, `latex_raw`
-   * Phase 1 用於閱讀艙精準渲染與框選追問；Phase 3 用於將「記憶錨點」精準掛載在具體 `block_id` 旁。
+   * Phase 1 用於閱讀室精準渲染與框選追問；Phase 3 用於將「記憶錨點」精準掛載在具體 `block_id` 旁。
 4. **`paper_artifacts`（Phase 1 建立）**
    * 快取多尺度解析成果：`id`, `paper_id`, `layer_type` (`macro_overview` | `micro_section` | `memory_anchors` | `user_highlight` | `qa_note`), `target_block_id (nullable)`, `content_json (JSONB)`, `content_md (TEXT)`, `model_used`, `created_at`
 5. **`paper_skeletons`（Phase 1 預留 Schema，Phase 2 正式大量寫入）**
    * `paper_id (PK/FK)`, `core_tension`, `mechanism_pattern`, `constraints_and_tradeoffs`, `abstract_analogy`, `keywords_de_domainized (JSONB)`
 6. **`interaction_events`（Phase 1 開始埋點寫入，Phase 2 消費分析）**
-   * **關鍵接續設計**：即使 Phase 1 還沒做品味推薦引擎，閱讀艙與文獻庫就必須開始把行為事件（`open_paper`, `dwell_heartbeat`, `switch_layer`, `highlight_text`, `ask_analogy`, `change_lifecycle`）寫入這張表！這樣一進入 Phase 2，系統立刻有歷史數據可以演算品味畫像。
+   * **關鍵接續設計**：即使 Phase 1 還沒做品味推薦引擎，閱讀室與文獻庫就必須開始把行為事件（`open_paper`, `dwell_heartbeat`, `switch_layer`, `highlight_text`, `ask_analogy`, `change_lifecycle`）寫入這張表！這樣一進入 Phase 2，系統立刻有歷史數據可以演算品味畫像。
 7. **`daily_recommendations`（Phase 2 建立）**
    * 每日推播批次、軌道類型（`core_deep_dive` | `cross_domain_isomorphic`）、匹配分數、白話推薦卡內容、使用者回饋（`accepted` | `dismissed` | `saved`）。
 8. **`graph_edges` & `insight_cards`（Phase 3 建立，Phase 4 開放 MCP 讀寫）**
@@ -189,7 +189,7 @@ erDiagram
 | :--- | :--- | :--- |
 | **Phase 1 → Phase 2** | 1. `user_profiles` 已有 `interest_domains` 與 `familiar_domains`。<br>2. `papers` 已有 `parse_status`、`lifecycle_stage` 與基礎解析文本。<br>3. `interaction_events` 已穩定記錄閱讀停留、畫線、追問與狀態切換。<br>4. `ModelRouter` 已支援 `complete` 與 `embed` 介面。 | Phase 2 直接讀取 `interest_domains` 作為論文採集種子；直接消費 `interaction_events` 計算初期品味向量；直接擴充 `paper_skeletons` 與 `pgvector` 欄位。 |
 | **Phase 2 → Phase 3** | 1. 每篇已就緒論文皆已生成 `domain_embedding` 與 `structure_embedding`。<br>2. `paper_skeletons` 與 `taste_weights` 已可查詢。<br>3. 推薦引擎已產出跨界理由對照關係。 | Phase 3 直接對雙向量的加權矩陣跑 UMAP 算出 `(nebula_x, nebula_y)`；直接復用 `paper_skeletons` 作為雙論文碰撞畫布的輸入特徵。 |
-| **Phase 3 → Phase 4** | 1. 星圖座標、聚落標籤與 `graph_edges`（繼承/改良/對立/同構）已入庫。<br>2. `insight_cards` 已支援從星圖讀寫。<br>3. 閱讀艙、碰撞服務皆已封裝為獨立 Python Service（不與 FastAPI Router 耦合）。 | Phase 4 的 MCP Tools 直接呼叫 `reading_service`、`isomorphism_service`、`nebula_service` 與 `insight_service`，無需重寫任何業務邏輯。 |
+| **Phase 3 → Phase 4** | 1. 星圖座標、聚落標籤與 `graph_edges`（繼承/改良/對立/同構）已入庫。<br>2. `insight_cards` 已支援從星圖讀寫。<br>3. 閱讀室、碰撞服務皆已封裝為獨立 Python Service（不與 FastAPI Router 耦合）。 | Phase 4 的 MCP Tools 直接呼叫 `reading_service`、`isomorphism_service`、`nebula_service` 與 `insight_service`，無需重寫任何業務邏輯。 |
 
 ---
 

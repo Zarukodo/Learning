@@ -14,6 +14,8 @@ from app.core.model_router import (
 from app.core.security import get_current_user
 from app.models.user import User, UserProfile
 from app.schemas.settings import (
+    ListModelsRequest,
+    ListModelsResponse,
     ModelSettingsResponse,
     TaskModelConfig,
     TestConnectionRequest,
@@ -153,3 +155,33 @@ async def test_model_connection(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"連線測試失敗: {e}")
+
+
+@router.post("/models/list", response_model=ListModelsResponse)
+async def list_provider_models(
+    payload: ListModelsRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    profile = await _get_or_create_profile(db, current_user.id)
+    prefs = get_effective_model_prefs(profile)
+    prof = resolve_provider_profile(payload.provider, prefs)
+
+    protocol = payload.protocol or prof.get("protocol", "openai_compatible")
+    key = payload.api_key if (payload.api_key and payload.api_key.strip()) else prof.get("api_key", "")
+    base_url = payload.base_url if payload.base_url is not None else prof.get("base_url", "")
+    extra_headers = payload.extra_headers if payload.extra_headers is not None else prof.get("extra_headers", {})
+
+    try:
+        models = await model_router.list_models(
+            provider=payload.provider,
+            protocol=protocol,
+            api_key=key,
+            base_url=base_url,
+            extra_headers=extra_headers,
+        )
+        return ListModelsResponse(ok=True, provider=payload.provider, models=models)
+    except ModelConfigError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"無法取得模型清單: {e}")

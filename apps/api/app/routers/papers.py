@@ -410,7 +410,7 @@ async def generate_macro(
     except ModelConfigError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"宏觀意象生成失敗: {e}")
+        raise HTTPException(status_code=502, detail=f"解析生成失敗: {e}")
 
     return PaperArtifactOut(
         id=art.id,
@@ -544,7 +544,7 @@ async def translate_page(
     except ModelConfigError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"翻譯失敗: {e}")
+        raise HTTPException(status_code=502, detail=f"解析失敗: {e}")
 
     return PaperArtifactOut(
         id=art.id or "empty",

@@ -744,9 +744,9 @@ async def build_markdown_vault_zip(db: AsyncSession, user_id: str) -> bytes:
 
             for art in artifacts:
                 if art.layer_type == "macro_overview":
-                    sections.append(f"## 宏觀意象層 ({art.model_used})\n{art.content_md}\n")
+                    sections.append(f"## 解析 ({art.model_used})\n{art.content_md}\n")
                 elif art.layer_type == "memory_anchors":
-                    sections.append(f"## 個人記憶錨點\n{art.content_md}\n")
+                    sections.append(f"## 跨領域網絡\n{art.content_md}\n")
                 elif art.layer_type == "micro_section":
                     sections.append(
                         f"## 微觀嚴謹拆解：{art.section_key}\n{art.content_md}\n"

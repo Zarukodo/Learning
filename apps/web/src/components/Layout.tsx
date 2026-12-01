@@ -40,7 +40,7 @@ export function Layout() {
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 shadow-lg shadow-indigo-500/25">
                 <Sparkles className="h-4 w-4 text-white" />
               </span>
-              <span className="tracking-tight">學術星雲</span>
+              <span className="tracking-tight">LEARNING</span>
               <span className="hidden sm:inline-block rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-300 border border-indigo-500/30">
                 Phase 1
               </span>
@@ -49,7 +49,7 @@ export function Layout() {
             <nav className="flex items-center gap-1.5">
               <Link to="/library" className={navLinkClass(location.pathname.startsWith('/library') || location.pathname.startsWith('/papers'))}>
                 <BookOpen className="h-4 w-4" />
-                文獻星塵庫
+                我的書庫
               </Link>
               <Link to="/onboarding" className={navLinkClass(location.pathname === '/onboarding')}>
                 <Compass className="h-4 w-4" />
@@ -57,7 +57,7 @@ export function Layout() {
               </Link>
               <Link to="/settings/models" className={navLinkClass(location.pathname.startsWith('/settings'))}>
                 <Cpu className="h-4 w-4" />
-                AI 模型顧問
+                AI 設定
               </Link>
             </nav>
           </div>
@@ -67,7 +67,7 @@ export function Layout() {
               onClick={handleExport}
               disabled={exporting}
               className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-indigo-500/50 hover:text-white transition disabled:opacity-50"
-              title="將所有論文摘要與個人筆記匯出為標準 Markdown Vault"
+              title="將所有文章摘要與個人筆記匯出為Markdown，將知識帶出網站"
             >
               <Download className="h-3.5 w-3.5 text-indigo-400" />
               {exporting ? '打包中...' : '匯出 Markdown'}
