@@ -167,9 +167,46 @@ def _launch_app_window(browser: Path, url: str, app_dir: Path) -> subprocess.Pop
             f"--user-data-dir={profile_dir}",
             "--no-first-run",
             "--no-default-browser-check",
+            "--disable-background-mode",
+            "--disable-features=msEdgeStartupBoost",
             "--window-size=1280,860",
         ]
     )
+
+
+def _is_profile_locked(profile_dir: Path) -> bool:
+    """Return True if Edge/Chrome still holds an exclusive lock on profile_dir/lockfile."""
+    lockfile = profile_dir / "lockfile"
+    if not lockfile.exists():
+        return False
+    if sys.platform == "win32":
+        import msvcrt
+
+        try:
+            with open(lockfile, "r+b") as fh:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            return False
+        except OSError:
+            return True
+    return True
+
+
+def _shutdown_server_and_exit(server: Any, state_file: Path) -> None:
+    server.should_exit = True
+    deadline = time.monotonic() + 2.5
+    while time.monotonic() < deadline:
+        if getattr(server, "started", False) is False:
+            break
+        time.sleep(0.1)
+    server.force_exit = True
+    time.sleep(0.3)
+    try:
+        if state_file.exists():
+            state_file.unlink()
+    except OSError:
+        pass
+    os._exit(0)
 
 
 def _notify_and_manage_window(
@@ -178,6 +215,7 @@ def _notify_and_manage_window(
     app_dir: Path,
     no_browser: bool,
     server: Any,
+    state_file: Path,
 ) -> None:
     deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
@@ -207,9 +245,14 @@ def _notify_and_manage_window(
         proc = _launch_app_window(browser, url, app_dir)
         started_at = time.monotonic()
         proc.wait()
-        # Only stop server if this process actually owned the app window lifecycle.
-        if time.monotonic() - started_at >= 1.5:
-            server.should_exit = True
+        # If Edge delegated to an existing instance using browser_profile, wait until
+        # the profile lockfile is actually released before shutting down the server.
+        if time.monotonic() - started_at < 1.5:
+            profile_dir = app_dir / "data" / "browser_profile"
+            time.sleep(1.0)
+            while _is_profile_locked(profile_dir):
+                time.sleep(0.5)
+        _shutdown_server_and_exit(server, state_file)
         return
 
     # Fallback when neither Edge nor Chrome is available on the system.
@@ -286,12 +329,13 @@ def main() -> None:
             host=args.host,
             port=port,
             log_level="info",
+            timeout_graceful_shutdown=2,
         )
     )
 
     threading.Thread(
         target=_notify_and_manage_window,
-        args=(base_url, port, app_dir, args.no_browser, server),
+        args=(base_url, port, app_dir, args.no_browser, server, state_file),
         daemon=True,
     ).start()
 

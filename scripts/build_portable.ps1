@@ -72,7 +72,7 @@ $UsageText = @"
 "@
 Set-Content -Path (Join-Path $TargetDir "使用說明_README.txt") -Value $UsageText -Encoding UTF8
 
-Compress-Archive -Path (Join-Path $TargetDir "*") -DestinationPath $ZipPath -CompressionLevel Optimal
+Compress-Archive -Path $TargetDir -DestinationPath $ZipPath -CompressionLevel Optimal
 
 Write-Host ""
 Write-Host "Build completed!" -ForegroundColor Green

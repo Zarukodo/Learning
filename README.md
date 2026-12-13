@@ -13,7 +13,7 @@
 支援 **Windows 10 / 11（64 位元）**，**不需要安裝 Python、Node.js 或資料庫**：
 
 1. **下載與解壓縮**
-   到右側的 [Releases](https://github.com/Zarukodo/Learning/releases) 頁面下載最新的 `DivergentLibrary-win64.zip`，解壓縮到任意資料夾。
+   到右側的 [Releases](https://github.com/Zarukodo/Learning/releases) 頁面下載最新的 `DivergentLibrary-win64.zip`，解壓縮後會自動產生一個完整的 `DivergentLibrary-win64` 資料夾（不用擔心檔案散落）。
 2. **建立捷徑並啟動**
    進入資料夾，雙擊 `DivergentLibrary.exe`（也可以對它按右鍵建立桌面捷徑，之後直接從桌面點圖示啟動）。
    * 如果 Windows 跳出「已保護您的電腦」藍色畫面，點「**其他資訊**」→「**仍要執行**」即可（因為沒有買付費軟體簽章，這是正常現象）。
