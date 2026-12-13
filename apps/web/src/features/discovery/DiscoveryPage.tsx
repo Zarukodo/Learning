@@ -216,7 +216,7 @@ export function DiscoveryPage() {
             </div>
             <h1 className="text-2xl font-bold text-white tracking-tight">每日探索推薦</h1>
             <p className="text-xs text-slate-400">
-              不區分領域，以去領域化「邏輯骨架」媒合不同學科。
+              不限原領域，找出「解題邏輯相似」但來自不同學科的論文，為你帶來跨界靈感。
             </p>
           </div>
 
@@ -433,7 +433,7 @@ export function DiscoveryPage() {
                   <Sparkles className="h-4 w-4 text-amber-400" />
                   跨界驚喜（高相似度 × 低領域重疊）
                 </h2>
-                <span className="text-xs text-slate-400">{crossRecs.length} 篇跨學科橋樑</span>
+                <span className="text-xs text-slate-400">{crossRecs.length} 篇跨領域推薦</span>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

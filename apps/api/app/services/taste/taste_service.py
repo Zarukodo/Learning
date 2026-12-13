@@ -312,12 +312,12 @@ async def evolve_user_taste(
             logger.warning("LLM taste evolution fallback used: %s", exc)
 
     if not summary_md.strip():
-        dom_str = "、".join(profile.interest_domains or ["跨學科研究"])
-        fam_str = "、".join(profile.familiar_domains or ["系統工程"])
-        mech_str = f"；偏好機制：{('、'.join(top_mechs[:3]))}" if top_mechs else ""
+        dom_str = "、".join(profile.interest_domains or ["各領域新知"])
+        fam_str = "、".join(profile.familiar_domains or ["日常與工程實例"])
+        mech_str = f"；特別喜歡看「{('、'.join(top_mechs[:3]))}」這類做法" if top_mechs else ""
         summary_md = (
-            f"目前探索主軸聚焦於「{dom_str}」，習慣以「{fam_str}」的運作直覺理解陌生理論{mech_str}。"
-            f"（累計精讀停留 {round(total_dwell_seconds / 60, 1)} 分鐘、追問 {analogy_count} 次、畫線筆記 {highlight_count} 則）"
+            f"你平常主要對「{dom_str}」感興趣，遇到不熟的新主題時，最容易用「{fam_str}」的例子來聽懂{mech_str}。"
+            f"（目前已累積閱讀 {round(total_dwell_seconds / 60, 1)} 分鐘、提問 {analogy_count} 次、畫線筆記 {highlight_count} 則）"
         )
 
     # Respect manual override if user explicitly locked a custom note in weights

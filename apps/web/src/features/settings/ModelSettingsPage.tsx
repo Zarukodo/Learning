@@ -1012,7 +1012,7 @@ export function ModelSettingsPage() {
                   改為：<span className="font-mono text-amber-300">{pendingEmbeddingChange.nextProvider} / {pendingEmbeddingChange.nextModel}</span>
                 </p>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  若在 Phase 2 切換此 Embedding 模型，請確保重新建立此欄位的向量索引，以免新舊模型維度或座標系衝突。
+                  若切換此欄位使用的 Embedding 模型，請記得重新建立這個欄位的文獻索引，以免新舊模型維度或向量空間衝突。
                 </p>
               </div>
             </div>

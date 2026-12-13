@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { Check, Compass, History, Loader2, RefreshCw, Save, Sparkles } from 'lucide-react'
+import { Check, Compass, HelpCircle, History, Loader2, RefreshCw, Save, Sparkles } from 'lucide-react'
 import { apiFetch } from '../../api/client'
 
 interface TasteProfileResponse {
@@ -29,18 +29,38 @@ interface TasteProfileResponse {
   familiar_domains: string[]
 }
 
-const DIMENSION_LABELS: Array<{ key: string; label: string }> = [
-  { key: 'theoretical_rigor', label: '理論嚴謹度' },
-  { key: 'systems_engineering', label: '系統實作取向' },
-  { key: 'mathematical_formalism', label: '數學形式化' },
-  { key: 'cross_domain_curiosity', label: '跨界好奇心' },
-  { key: 'decentralized_emergence', label: '自組織 / 湧現偏好' },
+const DIMENSION_LABELS: Array<{ key: string; label: string; description: string }> = [
+  {
+    key: 'theoretical_rigor',
+    label: '重視底層原理',
+    description: '喜歡先把「為什麼有效」和背後的邏輯推導交代清楚，而不只是直接給結論的文章。',
+  },
+  {
+    key: 'systems_engineering',
+    label: '重實作與落地',
+    description: '偏好實際架構、具體怎麼做出來、流程設計與可執行的工程解法。',
+  },
+  {
+    key: 'mathematical_formalism',
+    label: '重公式與數據',
+    description: '能接受甚至喜歡用數學式、量化指標或嚴謹數據來驗證說法的內容。',
+  },
+  {
+    key: 'cross_domain_curiosity',
+    label: '喜歡跨領域靈感',
+    description: '樂於閱讀不同學科的文章，從不熟悉的領域借鏡新做法與新視角。',
+  },
+  {
+    key: 'decentralized_emergence',
+    label: '喜歡分散合作機制',
+    description: '對「沒有中央指揮官、靠各個小單元彼此互動與回饋就能自動運作」的點子特別有興趣（如生態群體、市場機制或分散式系統）。',
+  },
 ]
 
 function TasteRadarChart({ dimensions }: { dimensions: Record<string, number> }) {
   const cx = 140
   const cy = 140
-  const maxR = 96
+  const maxR = 90
   const n = DIMENSION_LABELS.length
 
   const pointAt = (idx: number, val: number) => {
@@ -58,7 +78,7 @@ function TasteRadarChart({ dimensions }: { dimensions: Record<string, number> })
   }).join(' ')
 
   return (
-    <svg viewBox="0 0 280 280" className="w-full max-w-[280px] mx-auto">
+    <svg viewBox="-35 0 350 280" className="w-full max-w-[330px] mx-auto overflow-visible">
       {[0.25, 0.5, 0.75, 1.0].map((lvl) => {
         const ring = DIMENSION_LABELS.map((_, i) => {
           const pt = pointAt(i, lvl)
@@ -76,9 +96,10 @@ function TasteRadarChart({ dimensions }: { dimensions: Record<string, number> })
       })}
       {DIMENSION_LABELS.map((d, i) => {
         const outer = pointAt(i, 1.0)
-        const lbl = pointAt(i, 1.24)
+        const lbl = pointAt(i, 1.26)
         return (
           <g key={d.key}>
+            <title>{`${d.label}：${d.description}`}</title>
             <line
               x1={cx}
               y1={cy}
@@ -148,7 +169,7 @@ export function TastePage() {
         `/api/v1/taste/profile?refresh=${refresh}`,
       )
       applyProfile(res)
-      if (refresh) setMsg('已依據最新閱讀停留、追問與推薦回饋重算品味畫像。')
+      if (refresh) setMsg('已根據你最近的閱讀時間、提問與推薦回饋更新口味說明。')
     } catch (err) {
       setError(err instanceof Error ? err.message : '無法讀取品味畫像')
     } finally {
@@ -179,7 +200,7 @@ export function TastePage() {
         }),
       })
       applyProfile(res)
-      setMsg('已保存你手動校正的品味畫像，將立即影響後續推薦與閱讀室類比風格。')
+      setMsg('已儲存你修改的閱讀偏好，接下來的推薦和閱讀室舉例都會照這份設定調整。')
     } catch (err) {
       setError(err instanceof Error ? err.message : '儲存修正失敗')
     } finally {
@@ -191,7 +212,7 @@ export function TastePage() {
     return (
       <div className="flex items-center justify-center py-20 text-sm text-slate-400 gap-2">
         <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
-        正在彙整你的隱性閱讀行為與解題偏好...
+        正在整理你的閱讀習慣與偏好...
       </div>
     )
   }
@@ -204,11 +225,11 @@ export function TastePage() {
         <div>
           <div className="flex items-center gap-2 text-xs font-medium text-indigo-300">
             <Compass className="h-3.5 w-3.5" />
-            <span>可控透明的隱性品味演化引擎</span>
+            <span>閱讀偏好與習慣分析</span>
           </div>
-          <h1 className="text-2xl font-bold text-white mt-1">個人解題品味畫像</h1>
+          <h1 className="text-2xl font-bold text-white mt-1">個人閱讀品味畫像</h1>
           <p className="text-xs text-slate-400 mt-1">
-            系統根據你的停留時長、追問深度、畫線筆記與推薦回饋自動歸納，你也可隨時手動覆寫修正。
+            系統會依照你平常看文章的時間、提問、畫線與推薦回饋自動整理你的閱讀偏好，你也可以直接修改調整。
           </p>
         </div>
 
@@ -239,32 +260,52 @@ export function TastePage() {
         {/* Left: Radar + Signal Stats */}
         <div className="lg:col-span-5 space-y-5">
           <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 space-y-4">
-            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-amber-400" />
-              五維解題美學雷達圖
-            </h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-amber-400" />
+                閱讀偏好五維圖
+              </h2>
+              <span className="text-[11px] text-slate-400">將滑鼠移到各項指標可看說明</span>
+            </div>
             <TasteRadarChart dimensions={dimsDraft} />
+
+            {/* Indicator quick pills with hover floating explanation */}
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {DIMENSION_LABELS.map((d) => (
+                <div key={d.key} className="relative group/pill">
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-950/60 px-2 py-1 text-[11px] text-slate-300 cursor-help hover:border-indigo-500/50 hover:text-white transition">
+                    {d.label}
+                    <HelpCircle className="h-3 w-3 text-slate-400" />
+                  </span>
+                  <div className="pointer-events-none opacity-0 group-hover/pill:opacity-100 transition-opacity duration-150 absolute left-0 bottom-full mb-2 w-64 rounded-xl border border-slate-700 bg-slate-950/95 p-3 text-[11px] text-slate-200 shadow-2xl z-30 leading-relaxed">
+                    <p className="font-semibold text-indigo-300 mb-1">{d.label}</p>
+                    <p className="text-slate-300">{d.description}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-slate-400">累計精讀停留</div>
+                <div className="text-slate-400">累計閱讀時間</div>
                 <div className="text-base font-semibold text-white mt-0.5">
                   {Math.round((stats.total_dwell_seconds || 0) / 60)} 分鐘
                 </div>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-slate-400">深度追問 / 畫線</div>
+                <div className="text-slate-400">提問 / 畫線筆記</div>
                 <div className="text-base font-semibold text-white mt-0.5">
                   {stats.analogy_count || 0} 次 / {stats.highlight_count || 0} 則
                 </div>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-slate-400">探索採納 / 忽略</div>
+                <div className="text-slate-400">推薦收藏 / 略過</div>
                 <div className="text-base font-semibold text-white mt-0.5">
                   {stats.accepted_count || 0} / {stats.dismissed_count || 0}
                 </div>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-slate-400">累計互動事件</div>
+                <div className="text-slate-400">總互動次數</div>
                 <div className="text-base font-semibold text-white mt-0.5">
                   {stats.total_events || 0} 筆
                 </div>
@@ -276,10 +317,10 @@ export function TastePage() {
           <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 space-y-3">
             <h2 className="text-sm font-semibold text-white flex items-center gap-2">
               <History className="h-4 w-4 text-cyan-400" />
-              品味演化歷史
+              偏好變化紀錄
             </h2>
             {!profile?.history || profile.history.length === 0 ? (
-              <p className="text-xs text-slate-400">尚無歷史快照。</p>
+              <p className="text-xs text-slate-400">目前還沒有歷史紀錄。</p>
             ) : (
               <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
                 {[...profile.history].reverse().map((h, i) => (
@@ -290,7 +331,7 @@ export function TastePage() {
                     <div className="flex items-center justify-between text-[11px] text-slate-400">
                       <span>{new Date(h.timestamp).toLocaleString()}</span>
                       <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                        {h.trigger} · {h.event_count} events
+                        {h.trigger} · {h.event_count} 次互動
                       </span>
                     </div>
                     <p className="text-slate-200 leading-relaxed">{h.summary}</p>
@@ -307,7 +348,7 @@ export function TastePage() {
           className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900/75 p-6 space-y-5"
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-white">系統歸納畫像與手動微調</h2>
+            <h2 className="text-sm font-semibold text-white">你的閱讀口味說明與手動調整</h2>
             {profile?.taste_updated_at && (
               <span className="text-[11px] text-slate-400">
                 最後更新：{new Date(profile.taste_updated_at).toLocaleString()}
@@ -317,24 +358,42 @@ export function TastePage() {
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-slate-300">
-              品味描述
+              用白話描述你的閱讀口味（閱讀室在解釋和舉例時，會照這段話來調整語氣）
             </label>
             <textarea
               rows={4}
               value={summaryDraft}
               onChange={(e) => setSummaryDraft(e.target.value)}
+              placeholder="例如：我比較喜歡先看具體例子再看推導，最好用後端系統或生活比喻來解釋..."
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs leading-relaxed text-white focus:border-indigo-500 focus:outline-none"
             />
           </div>
 
           <div className="space-y-3">
-            <div className="text-xs font-medium text-slate-300">各維度權重微調（0% ~ 100%）</div>
+            <div className="text-xs font-medium text-slate-300">
+              五項偏好指標微調（往右拉代表越喜歡，移到問號可看說明）
+            </div>
             {DIMENSION_LABELS.map((d) => {
               const val = Math.round((dimsDraft[d.key] ?? 0.5) * 100)
               return (
                 <div key={d.key} className="space-y-1">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-slate-300">{d.label}</span>
+                  <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-200 font-medium">{d.label}</span>
+                      <div className="relative group/dim">
+                        <button
+                          type="button"
+                          aria-label={`${d.label} 說明`}
+                          className="rounded-full p-0.5 text-slate-400 hover:text-indigo-300 focus:text-indigo-300 transition"
+                        >
+                          <HelpCircle className="h-3.5 w-3.5" />
+                        </button>
+                        <div className="pointer-events-none opacity-0 group-hover/dim:opacity-100 group-focus-within/dim:opacity-100 transition-opacity duration-150 absolute left-0 bottom-full mb-2 w-64 rounded-xl border border-slate-700 bg-slate-950/95 p-3 text-[11px] text-slate-200 shadow-2xl z-30 leading-relaxed">
+                          <p className="font-semibold text-indigo-300 mb-1">{d.label}</p>
+                          <p className="text-slate-300">{d.description}</p>
+                        </div>
+                      </div>
+                    </div>
                     <span className="font-mono text-indigo-300">{val}%</span>
                   </div>
                   <input
@@ -358,13 +417,13 @@ export function TastePage() {
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-slate-300">
-              偏好抽象機制標籤（以逗號分隔）
+              特別有興趣的解法類型標籤（用逗號分隔）
             </label>
             <input
               type="text"
               value={mechsDraft}
               onChange={(e) => setMechsDraft(e.target.value)}
-              placeholder="例如：局部回饋自組織, 稀缺資源拍賣, 邊界韌性"
+              placeholder="例如：先看生活比喻, 不靠中心控制, 資源分配技巧"
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
             />
           </div>
@@ -376,7 +435,7 @@ export function TastePage() {
               className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 transition"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-              儲存手動修正
+              儲存手動調整
             </button>
           </div>
         </form>

@@ -49,9 +49,6 @@ export function Layout() {
                 <Sparkles className="h-4 w-4 text-white" />
               </span>
               <span className="tracking-tight">LEARNING</span>
-              <span className="hidden sm:inline-block rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-300 border border-indigo-500/30">
-                Phase 2
-              </span>
             </Link>
 
             <nav className="flex items-center gap-1.5">
