@@ -90,14 +90,28 @@ def _pick_port(host: str, preferred_port: int) -> int:
         return int(sock.getsockname()[1])
 
 
-def _open_browser_when_ready(url: str) -> None:
-    health_url = f"{url}/health"
+def _notify_when_ready(url: str, port: int, open_browser: bool) -> None:
+    health_url = f"http://127.0.0.1:{port}/health"
     deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
         try:
             with urllib.request.urlopen(health_url, timeout=1.5) as resp:
                 if resp.status == 200:
-                    webbrowser.open(url)
+                    # Wait briefly so Uvicorn's own startup log finishes printing first.
+                    time.sleep(0.15)
+                    print("", flush=True)
+                    print("-" * 60, flush=True)
+                    if open_browser:
+                        print(f"  [就緒] 伺服器已啟動，正在為您開啟瀏覽器：{url}", flush=True)
+                        print("         若未自動彈出視窗，請手動開啟上方網址。", flush=True)
+                        print("-" * 60, flush=True)
+                        webbrowser.open(url)
+                    else:
+                        print("  [就緒] 伺服器已啟動！請手動打開瀏覽器並輸入以下網址：", flush=True)
+                        print(f"         http://localhost:{port}  (或 {url})", flush=True)
+                        print("  [提示] 若在 Docker 內連接主機上的 Ollama，位址請填：", flush=True)
+                        print("         http://host.docker.internal:11434", flush=True)
+                        print("-" * 60, flush=True)
                     return
         except Exception:
             time.sleep(0.3)
@@ -151,12 +165,11 @@ def main() -> None:
     print("  提示：請勿關閉此視窗，關閉視窗即停止伺服器。")
     print("=" * 60)
 
-    if not args.no_browser:
-        threading.Thread(
-            target=_open_browser_when_ready,
-            args=(base_url,),
-            daemon=True,
-        ).start()
+    threading.Thread(
+        target=_notify_when_ready,
+        args=(base_url, port, not args.no_browser),
+        daemon=True,
+    ).start()
 
     uvicorn.run(
         fastapi_app,
