@@ -57,7 +57,7 @@ class DiscoveryProgressRegistry:
             user_id=user_id,
             status="running",
             stage="starting",
-            message="正在啟動雙軌探索任務...",
+            message="正在啟動探索任務...",
             completed_items=0,
             total_items=0,
             percent=5,

@@ -317,7 +317,7 @@ export function TastePage() {
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-slate-300">
-              自然語言品味描述（會自動注入 Phase 1 閱讀室作為類比與語氣校正）
+              品味描述
             </label>
             <textarea
               rows={4}

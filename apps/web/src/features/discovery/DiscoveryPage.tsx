@@ -113,7 +113,7 @@ export function DiscoveryPage() {
             }
           : prev,
       )
-      setStatusMsg(`已將《${rec.catalog_paper.title}》收進「星塵」書庫，並複用既有問題骨架！`)
+      setStatusMsg(`已將《${rec.catalog_paper.title}》收進書庫！`)
     } catch (err) {
       setError(err instanceof Error ? err.message : '收入書庫失敗')
     } finally {
@@ -145,7 +145,7 @@ export function DiscoveryPage() {
       )
       setPreviewCard({ rec, preview })
     } catch (err) {
-      setError(err instanceof Error ? err.message : '生成宏觀預覽失敗')
+      setError(err instanceof Error ? err.message : '生成預覽失敗')
     } finally {
       setPreviewLoadingId(null)
     }
@@ -207,16 +207,16 @@ export function DiscoveryPage() {
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-medium text-amber-300">
               <Sparkles className="h-3.5 w-3.5" />
-              <span>Phase 2 結構同構探索艙</span>
+              <span>底層邏輯相似度探索</span>
               {data && (
                 <span className="rounded-full border border-slate-700 bg-slate-800/70 px-2 py-0.5 text-[11px] text-slate-300">
                   共用探索池 {data.catalog_size} 篇
                 </span>
               )}
             </div>
-            <h1 className="text-2xl font-bold text-white tracking-tight">每日雙軌探索推薦</h1>
+            <h1 className="text-2xl font-bold text-white tracking-tight">每日探索推薦</h1>
             <p className="text-xs text-slate-400">
-              不靠表面關鍵字，直接以去領域化「問題骨架」媒合不同學科的高同構解法，跳脫學術同溫層。
+              不區分領域，以去領域化「邏輯骨架」媒合不同學科。
             </p>
           </div>
 
@@ -255,7 +255,7 @@ export function DiscoveryPage() {
                 </span>
                 <span className="inline-flex items-center gap-1 text-slate-400">
                   <SlidersHorizontal className="h-3 w-3" />
-                  雙軌自由比例滑桿
+                  探索傾向
                 </span>
                 <span className="inline-flex items-center gap-1.5 font-medium text-amber-300">
                   <Sparkles className="h-3.5 w-3.5" />
@@ -275,7 +275,7 @@ export function DiscoveryPage() {
 
             <div className="flex items-center gap-3 shrink-0">
               <label className="flex items-center gap-2 text-xs text-slate-300">
-                每日篇數
+                每次篇數
                 <input
                   type="number"
                   min={1}
@@ -296,13 +296,13 @@ export function DiscoveryPage() {
                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 transition"
               >
                 {isRefreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                套用比例並重抽
+                套用並重抽
               </button>
             </div>
           </div>
 
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            提醒：可自訂 1–5 篇；實際抽出篇數會受限於目前共用探索池的可用論文數與跨界過濾條件，若探索池存量不足可能抽不滿設定篇數。
+            提醒：可自訂 1–5 篇；實際抽出篇數會受限於目前共用探索池的可用論文數與跨界篩選條件，若探索池存量不足可能抽不滿設定篇數。
           </p>
         </div>
       </section>
@@ -314,7 +314,7 @@ export function DiscoveryPage() {
             <div className="flex items-center gap-2.5">
               <Loader2 className="h-4 w-4 animate-spin text-indigo-400 shrink-0" />
               <span className="text-sm font-semibold text-white">
-                {jobStatus.message || '正在執行雙軌結構同構搜尋...'}
+                {jobStatus.message || '正在執行對比搜尋...'}
               </span>
             </div>
             <div className="flex items-center gap-3 text-xs text-slate-300">
@@ -431,7 +431,7 @@ export function DiscoveryPage() {
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-semibold text-amber-200 flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-amber-400" />
-                  跨界驚喜軌（高結構同構 × 低表面領域重疊）
+                  跨界驚喜（高相似度 × 低領域重疊）
                 </h2>
                 <span className="text-xs text-slate-400">{crossRecs.length} 篇跨學科橋樑</span>
               </div>
@@ -452,7 +452,7 @@ export function DiscoveryPage() {
                               `🌉 跨領域橋樑：來自《${cp.primary_discipline}》`}
                           </span>
                           <span className="shrink-0 rounded-md bg-slate-800/90 px-2 py-0.5 text-[11px] font-mono text-amber-300">
-                            同構分 {rec.isomorphic_score.toFixed(2)}
+                            相似度 {rec.isomorphic_score.toFixed(2)}
                           </span>
                         </div>
 
@@ -474,7 +474,7 @@ export function DiscoveryPage() {
                           </div>
                           <div>
                             <span className="font-semibold text-cyan-300">
-                              這篇解法帶來什麼新靈感：
+                              這篇帶來什麼新靈感：
                             </span>
                             <span className="text-slate-200">{reason.new_perspective}</span>
                           </div>
@@ -500,7 +500,7 @@ export function DiscoveryPage() {
                             to={`/papers/${rec.saved_paper_id}`}
                             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition"
                           >
-                            已收入星塵 · 開啟閱讀室
+                            已收入書庫 · 開啟閱覽
                             <ArrowRight className="h-3.5 w-3.5" />
                           </Link>
                         ) : (
@@ -515,7 +515,7 @@ export function DiscoveryPage() {
                             ) : (
                               <BookmarkPlus className="h-3.5 w-3.5" />
                             )}
-                            收進星塵閱讀
+                            收進書庫閱讀
                           </button>
                         )}
 
@@ -530,7 +530,7 @@ export function DiscoveryPage() {
                           ) : (
                             <Eye className="h-3.5 w-3.5 text-cyan-400" />
                           )}
-                          看宏觀預覽
+                          快速預覽
                         </button>
 
                         {rec.feedback_status !== 'saved' && (
@@ -557,7 +557,7 @@ export function DiscoveryPage() {
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-semibold text-indigo-200 flex items-center gap-2">
                   <Target className="h-4 w-4 text-indigo-400" />
-                  核心深耕軌（主關注領域前沿與方法推進）
+                  核心深耕（主關注領域）
                 </h2>
                 <span className="text-xs text-slate-400">{coreRecs.length} 篇精選</span>
               </div>
@@ -588,12 +588,12 @@ export function DiscoveryPage() {
 
                         <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5 text-xs leading-relaxed text-slate-200 space-y-1.5">
                           <div>
-                            <span className="font-semibold text-indigo-300">核心突破點：</span>
+                            <span className="font-semibold text-indigo-300">核心突破：</span>
                             <span>{reason.core_breakthrough || cp.mechanism_pattern}</span>
                           </div>
                           {reason.common_tension && (
                             <div className="text-slate-400">
-                              <span className="font-medium text-slate-300">解決張力：</span>
+                              <span className="font-medium text-slate-300">成果影響力：</span>
                               {reason.common_tension}
                             </div>
                           )}
@@ -606,7 +606,7 @@ export function DiscoveryPage() {
                             to={`/papers/${rec.saved_paper_id}`}
                             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition"
                           >
-                            已收入星塵 · 開啟閱讀室
+                            已收入書庫 · 開啟閱覽
                             <ArrowRight className="h-3.5 w-3.5" />
                           </Link>
                         ) : (
@@ -621,7 +621,7 @@ export function DiscoveryPage() {
                             ) : (
                               <BookmarkPlus className="h-3.5 w-3.5" />
                             )}
-                            收進星塵閱讀
+                            收進書庫閱讀
                           </button>
                         )}
 
@@ -636,7 +636,7 @@ export function DiscoveryPage() {
                           ) : (
                             <Eye className="h-3.5 w-3.5 text-cyan-400" />
                           )}
-                          看宏觀預覽
+                          快速預覽
                         </button>
 
                         {rec.feedback_status !== 'saved' && (
@@ -672,7 +672,7 @@ export function DiscoveryPage() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <span className="text-[11px] font-medium text-cyan-300">
-                  15 秒宏觀預覽（尚未收入個人書庫）· {previewCard.preview.model_used}
+                  快速預覽（尚未收入個人書庫）· {previewCard.preview.model_used}
                 </span>
                 <h3 className="mt-1 text-lg font-bold text-white">
                   {previewCard.rec.catalog_paper.title}
@@ -693,11 +693,11 @@ export function DiscoveryPage() {
                 <div className="text-slate-100">{previewCard.preview.one_line_hook}</div>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
-                <div className="font-semibold text-slate-300 mb-1">痛點故事</div>
+                <div className="font-semibold text-slate-300 mb-1">痛點比喻</div>
                 <div className="text-slate-200">{previewCard.preview.pain_point_story}</div>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
-                <div className="font-semibold text-amber-300 mb-1">核心招式</div>
+                <div className="font-semibold text-amber-300 mb-1">核心方案</div>
                 <div className="text-slate-200">{previewCard.preview.core_trick}</div>
               </div>
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5">
@@ -729,7 +729,7 @@ export function DiscoveryPage() {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
                 >
                   <BookmarkPlus className="h-3.5 w-3.5" />
-                  收進星塵閱讀
+                  收進書庫閱讀
                 </button>
               )}
             </div>
