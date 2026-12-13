@@ -1,0 +1,94 @@
+name: Build and Publish Portable Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.0)"
+        required: true
+        default: "v0.2.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-portable:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install frontend dependencies
+        working-directory: apps/web
+        run: npm ci
+
+      - name: Create backend venv and install dependencies
+        shell: pwsh
+        run: |
+          python -m venv apps/api/.venv
+          .\apps\api\.venv\Scripts\python.exe -m pip install --upgrade pip
+          .\apps\api\.venv\Scripts\python.exe -m pip install -r apps/api/requirements.txt pyinstaller
+
+      - name: Run backend tests
+        working-directory: apps/api
+        run: .\.venv\Scripts\python.exe -m pytest -q
+
+      - name: Build Windows portable bundle
+        shell: pwsh
+        run: .\scripts\build_portable.ps1
+
+      - name: Smoke test portable executable
+        shell: pwsh
+        run: |
+          $testDir = Join-Path $env:RUNNER_TEMP "portable_smoke"
+          Expand-Archive -Path "release/AcademicNebula-win64.zip" -DestinationPath $testDir -Force
+          $proc = Start-Process -FilePath (Join-Path $testDir "AcademicNebula.exe") -ArgumentList "--no-browser","--port","18082" -WorkingDirectory $testDir -PassThru
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 500
+              try {
+                $h = Invoke-RestMethod -Uri "http://127.0.0.1:18082/health" -TimeoutSec 2
+                if ($h.status -eq "ok") { $ready = $true; break }
+              } catch {}
+            }
+            if (-not $ready) { throw "Portable executable healthcheck failed" }
+            $providers = Invoke-RestMethod -Uri "http://127.0.0.1:18082/api/v1/auth/providers"
+            if ($providers.google_enabled -ne $false) { throw "Expected google_enabled=false in portable release" }
+          }
+          finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $zipFile = "release/AcademicNebula-win64.zip"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zipFile --clobber
+          } else {
+            gh release create $tag $zipFile `
+              --title "Academic Nebula $tag (Windows Portable)" `
+              --notes "綠色免安裝版（Windows x64）：下載解壓縮 \`AcademicNebula-win64.zip\` 後直接雙擊 \`AcademicNebula.exe\` 即可使用，無需安裝 Python、Node.js 或資料庫。" `
+              --generate-notes
+          }
