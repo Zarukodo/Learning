@@ -7,12 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.2.0)"
+        description: "Release tag (e.g. v0.2.1)"
         required: true
-        default: "v0.2.0"
+        default: "v0.2.1"
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   build-windows-portable:
@@ -57,8 +58,8 @@ jobs:
         shell: pwsh
         run: |
           $testDir = Join-Path $env:RUNNER_TEMP "portable_smoke"
-          Expand-Archive -Path "release/AcademicNebula-win64.zip" -DestinationPath $testDir -Force
-          $proc = Start-Process -FilePath (Join-Path $testDir "AcademicNebula.exe") -ArgumentList "--no-browser","--port","18082" -WorkingDirectory $testDir -PassThru
+          Expand-Archive -Path "release/DivergentLibrary-win64.zip" -DestinationPath $testDir -Force
+          $proc = Start-Process -FilePath (Join-Path $testDir "DivergentLibrary.exe") -ArgumentList "--no-browser","--port","18082" -WorkingDirectory $testDir -PassThru
           try {
             $ready = $false
             for ($i = 0; $i -lt 40; $i++) {
@@ -82,13 +83,53 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $zipFile = "release/AcademicNebula-win64.zip"
+          $zipFile = "release/DivergentLibrary-win64.zip"
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $zipFile --clobber
           } else {
             gh release create $tag $zipFile `
-              --title "Academic Nebula $tag (Windows Portable)" `
-              --notes "綠色免安裝版（Windows x64）：下載解壓縮 \`AcademicNebula-win64.zip\` 後直接雙擊 \`AcademicNebula.exe\` 即可使用，無需安裝 Python、Node.js 或資料庫。" `
+              --title "發散思維的個人書庫 $tag" `
+              --notes "Windows 綠色免安裝版：下載解壓縮 \`DivergentLibrary-win64.zip\` 後直接雙擊 \`DivergentLibrary.exe\` 即可使用；Mac / Linux / NAS 使用者可使用 GitHub Packages Docker 映像檔。" `
               --generate-notes
           }
+
+  publish-docker:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/divergent-library
+          tags: |
+            type=ref,event=tag
+            type=raw,value=latest
+
+      - name: Build and push multi-arch Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

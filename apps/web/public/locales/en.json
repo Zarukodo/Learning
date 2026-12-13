@@ -1,6 +1,6 @@
 {
   "common": {
-    "appName": "LEARNING",
+    "appName": "Divergent Personal Library",
     "loading": "Loading...",
     "saving": "Saving...",
     "save": "Save",
@@ -28,7 +28,7 @@
     "exportFailed": "Export failed: {message}",
     "logout": "Log out",
     "languageLabel": "Language",
-    "wakingUp": "Waking up your personal research nebula...",
+    "wakingUp": "Loading your personal library...",
     "googleAuthCallback": "Completing Google sign-in..."
   },
   "auth": {

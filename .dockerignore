@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+apps/api/.venv
+apps/api/.env
+apps/api/.pytest_cache
+apps/api/data
+apps/api/build
+apps/api/dist
+apps/web/node_modules
+apps/web/dist
+data
+release
+**/__pycache__
+**/*.pyc
+*.db
+*.sqlite

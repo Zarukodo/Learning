@@ -11,7 +11,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    APP_NAME: str = "Academic Nebula Workbench"
+    APP_NAME: str = "發散思維的個人書庫"
     ENVIRONMENT: str = "development"
     SECRET_KEY: str = "dev-change-this-secret-key-in-production"
     ALGORITHM: str = "HS256"

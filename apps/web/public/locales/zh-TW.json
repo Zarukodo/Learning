@@ -1,6 +1,6 @@
 {
   "common": {
-    "appName": "LEARNING",
+    "appName": "發散思維的個人書庫",
     "loading": "載入中...",
     "saving": "儲存中...",
     "save": "儲存",
@@ -28,7 +28,7 @@
     "exportFailed": "匯出失敗：{message}",
     "logout": "登出",
     "languageLabel": "介面語言",
-    "wakingUp": "正在喚醒個人學術星雲...",
+    "wakingUp": "正在載入發散思維的個人書庫...",
     "googleAuthCallback": "正在完成 Google 帳號驗證..."
   },
   "auth": {
@@ -38,7 +38,7 @@
     "heroDesc": "透過 AI，將你看過的文章、影片、筆記與想法，串成一個跨領域的知識網絡。",
     "feature1Title": "建立底層思維",
     "feature1Desc": "打破領域界線，建立跨領域的思考框架。",
-    "feature2Title": "降維解析",
+    "feature2Title": "白話解析",
     "feature2Desc": "將複雜的專業術語轉換為易於理解的語言。",
     "feature3Title": "知識帶得走",
     "feature3Desc": "筆記可隨時匯出為 Markdown。",

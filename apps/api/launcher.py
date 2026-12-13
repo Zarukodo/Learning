@@ -32,11 +32,13 @@ def _resolve_app_dir() -> Path:
 
 
 def _ensure_portable_env(app_dir: Path) -> dict[str, str]:
-    env_path = app_dir / ".env"
+    custom_env_file = os.environ.get("NEBULA_ENV_FILE")
+    env_path = Path(custom_env_file) if custom_env_file else (app_dir / ".env")
+    env_path.parent.mkdir(parents=True, exist_ok=True)
     if not env_path.exists():
         generated_secret = secrets.token_hex(32)
         default_env = (
-            'APP_NAME="Academic Nebula Workbench"\n'
+            'APP_NAME="發散思維的個人書庫"\n'
             'ENVIRONMENT="production"\n'
             f'SECRET_KEY="{generated_secret}"\n'
             'DATABASE_URL="sqlite+aiosqlite:///./data/academic_nebula.db"\n'
@@ -105,7 +107,7 @@ def main() -> None:
     multiprocessing.freeze_support()
     _configure_console_utf8()
 
-    parser = argparse.ArgumentParser(description="Academic Nebula Portable Launcher")
+    parser = argparse.ArgumentParser(description="發散思維的個人書庫 本機啟動器")
     parser.add_argument("--host", default=os.environ.get("NEBULA_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("NEBULA_PORT", "8000")))
     parser.add_argument(
@@ -119,6 +121,8 @@ def main() -> None:
     os.chdir(app_dir)
 
     env_values = _ensure_portable_env(app_dir)
+    for k, v in env_values.items():
+        os.environ.setdefault(k, v)
     port = _pick_port(args.host, args.port)
 
     browser_host = "127.0.0.1" if args.host in {"0.0.0.0", "::"} else args.host
@@ -141,7 +145,7 @@ def main() -> None:
     from app.main import app as fastapi_app
 
     print("=" * 60)
-    print("  Academic Nebula (跨領域個人學術星雲工作台)")
+    print("  發散思維的個人書庫 (Divergent Personal Library)")
     print(f"  本機網址 / URL : {base_url}")
     print(f"  資料目錄 / Data: {app_dir / 'data'}")
     print("  提示：請勿關閉此視窗，關閉視窗即停止伺服器。")
