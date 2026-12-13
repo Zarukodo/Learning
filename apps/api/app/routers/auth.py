@@ -52,11 +52,11 @@ def _hash_otp(email: str, code: str) -> str:
 
 def _send_otp_email_sync(recipient: str, code: str) -> None:
     msg = EmailMessage()
-    msg["Subject"] = f"【發散思維的個人書庫】您的登入驗證碼：{code}"
+    msg["Subject"] = f"【LearningLibrary】您的登入驗證碼：{code}"
     msg["From"] = settings.SMTP_FROM or settings.SMTP_USER
     msg["To"] = recipient
     msg.set_content(
-        f"您好，\n\n您正在使用 Email 驗證碼登入「發散思維的個人書庫」。\n"
+        f"您好，\n\n您正在使用 Email 驗證碼登入「LearningLibrary」。\n"
         f"您的 6 位數驗證碼為：{code}\n\n"
         "此驗證碼將於 10 分鐘後失效。若非本人操作，請忽略此郵件。"
     )

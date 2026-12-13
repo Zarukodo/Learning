@@ -53,7 +53,7 @@ def _ensure_portable_env(app_dir: Path) -> dict[str, str]:
     if not env_path.exists():
         generated_secret = secrets.token_hex(32)
         default_env = (
-            'APP_NAME="發散思維的個人書庫"\n'
+            'APP_NAME="LearningLibrary"\n'
             'ENVIRONMENT="production"\n'
             f'SECRET_KEY="{generated_secret}"\n'
             'DATABASE_URL="sqlite+aiosqlite:///./data/academic_nebula.db"\n'
@@ -267,7 +267,7 @@ def main() -> None:
     os.chdir(app_dir)
     _configure_output_streams(app_dir)
 
-    parser = argparse.ArgumentParser(description="發散思維的個人書庫 本機啟動器")
+    parser = argparse.ArgumentParser(description="LearningLibrary 本機啟動器")
     parser.add_argument("--host", default=os.environ.get("NEBULA_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("NEBULA_PORT", "8000")))
     parser.add_argument(
@@ -318,7 +318,7 @@ def main() -> None:
     state_file.write_text(json.dumps({"port": port, "pid": os.getpid()}), encoding="utf-8")
 
     print("=" * 60, flush=True)
-    print("  發散思維的個人書庫 (Divergent Personal Library)", flush=True)
+    print("  LearningLibrary — 發散思維的個人書庫", flush=True)
     print(f"  本機網址 / URL : {base_url}", flush=True)
     print(f"  資料目錄 / Data: {app_dir / 'data'}", flush=True)
     print("=" * 60, flush=True)

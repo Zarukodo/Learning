@@ -58,9 +58,9 @@ jobs:
         shell: pwsh
         run: |
           $testDir = Join-Path $env:RUNNER_TEMP "portable_smoke"
-          Expand-Archive -Path "release/DivergentLibrary-win64.zip" -DestinationPath $testDir -Force
-          $appDir = Join-Path $testDir "DivergentLibrary-win64"
-          $proc = Start-Process -FilePath (Join-Path $appDir "DivergentLibrary.exe") -ArgumentList "--no-browser","--port","18082" -WorkingDirectory $appDir -PassThru
+          Expand-Archive -Path "release/LearningLibrary-win64.zip" -DestinationPath $testDir -Force
+          $appDir = Join-Path $testDir "LearningLibrary-win64"
+          $proc = Start-Process -FilePath (Join-Path $appDir "LearningLibrary.exe") -ArgumentList "--no-browser","--port","18082" -WorkingDirectory $appDir -PassThru
           try {
             $ready = $false
             for ($i = 0; $i -lt 40; $i++) {
@@ -84,14 +84,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $zipFile = "release/DivergentLibrary-win64.zip"
+          $zipFile = "release/LearningLibrary-win64.zip"
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $zipFile --clobber
           } else {
             gh release create $tag $zipFile `
-              --title "發散思維的個人書庫 $tag" `
-              --notes "Windows 綠色免安裝版：下載解壓縮 \`DivergentLibrary-win64.zip\` 後直接雙擊 \`DivergentLibrary.exe\` 即可使用；Mac / Linux / NAS 使用者可使用 GitHub Packages Docker 映像檔。" `
+              --title "LearningLibrary $tag" `
+              --notes "Windows 桌面免安裝版：下載解壓縮 \`LearningLibrary-win64.zip\` 後進入資料夾雙擊 \`LearningLibrary.exe\` 即可使用；Mac / Linux / NAS 使用者可使用 GitHub Packages Docker 映像檔。" `
               --generate-notes
           }
 
@@ -119,7 +119,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/divergent-library
+          images: ghcr.io/${{ github.repository_owner }}/learning-library
           tags: |
             type=ref,event=tag
             type=raw,value=latest

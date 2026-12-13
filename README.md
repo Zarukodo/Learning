@@ -1,4 +1,4 @@
-# 發散思維的個人書庫
+# LearningLibrary（發散思維的個人書庫）
 
 這是一個可以架在自己電腦上的論文與資料閱讀工具。你可以把 PDF、Word、EPUB 或網路文章／YouTube 連結匯入進來，用自己設定的 AI 模型（Gemini、OpenAI、Anthropic 或本機 Ollama）幫你用白話整理重點、對照過去讀過的資料、推薦跨領域相關文章，並記錄個人筆記。
 
@@ -13,9 +13,9 @@
 支援 **Windows 10 / 11（64 位元）**，**不需要安裝 Python、Node.js 或資料庫**：
 
 1. **下載與解壓縮**
-   到右側的 [Releases](https://github.com/Zarukodo/Learning/releases) 頁面下載最新的 `DivergentLibrary-win64.zip`，解壓縮後會自動產生一個完整的 `DivergentLibrary-win64` 資料夾（不用擔心檔案散落）。
+   到右側的 [Releases](https://github.com/Zarukodo/Learning/releases) 頁面下載最新的 `LearningLibrary-win64.zip`，解壓縮後會自動產生一個完整的 `LearningLibrary-win64` 資料夾（不用擔心檔案散落）。
 2. **建立捷徑並啟動**
-   進入資料夾，雙擊 `DivergentLibrary.exe`（也可以對它按右鍵建立桌面捷徑，之後直接從桌面點圖示啟動）。
+   進入資料夾，雙擊 `LearningLibrary.exe`（也可以對它按右鍵建立桌面捷徑，之後直接從桌面點圖示啟動）。
    * 如果 Windows 跳出「已保護您的電腦」藍色畫面，點「**其他資訊**」→「**仍要執行**」即可（因為沒有買付費軟體簽章，這是正常現象）。
 3. **開始使用**
    * 啟動後會直接開啟獨立的應用程式視窗（沒有黑色終端機視窗，也沒有瀏覽器網址列），使用完畢直接關掉視窗就會自動停止背景服務。
@@ -29,7 +29,7 @@
 如果電腦已經裝好 **Docker Desktop**（支援 Intel/AMD 與 Apple M 系列晶片），只要執行這一行指令就會自動下載並啟動：
 
 ```bash
-docker run -d --name divergent-library -p 8000:8000 -v ./data:/app/data ghcr.io/zarukodo/divergent-library:latest
+docker run -d --name learning-library -p 8000:8000 -v ./data:/app/data ghcr.io/zarukodo/learning-library:latest
 ```
 
 啟動後**Docker 不會自動幫你開網頁**，請自己打開瀏覽器輸入以下網址進入：
@@ -38,7 +38,7 @@ docker run -d --name divergent-library -p 8000:8000 -v ./data:/app/data ghcr.io/
 http://localhost:8000
 ```
 
-* 想查看啟動狀況或連線網址提示，可執行：`docker logs divergent-library`
+* 想查看啟動狀況或連線網址提示，可執行：`docker logs learning-library`
 * 資料會自動保存在你執行指令當下資料夾裡的 `data/`。
 
 ---
@@ -95,7 +95,7 @@ npm run dev
 ```powershell
 .\scripts\build_portable.ps1
 ```
-打包好的檔案會放在 `release/DivergentLibrary-win64.zip`。
+打包好的檔案會放在 `release/LearningLibrary-win64.zip`。
 
 ### 3. 其他文件與進階設定
 * 使用 Docker Compose 啟動完整資料庫與排程服務可參考 [docker-compose.yml](docker-compose.yml)。

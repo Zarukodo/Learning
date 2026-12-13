@@ -27,7 +27,7 @@ export function Layout() {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = 'divergent-library-vault.zip'
+      a.download = 'learning-library-vault.zip'
       a.click()
       URL.revokeObjectURL(url)
     } finally {

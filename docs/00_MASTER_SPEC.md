@@ -46,7 +46,7 @@
 後續各階段開發**必須嚴格遵守**以下目錄分工，避免檔案散亂或模組循環依賴：
 
 ```text
-divergent-library/
+LearningLibrary/
 ├── docs/                           # 企畫與各階段規格書（本目錄）
 │   ├── 00_MASTER_SPEC.md
 │   ├── PHASE_1_SPEC.md

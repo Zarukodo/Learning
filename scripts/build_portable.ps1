@@ -5,8 +5,8 @@ $WebDir = Join-Path $RepoRoot "apps\web"
 $ApiDir = Join-Path $RepoRoot "apps\api"
 $VenvPython = Join-Path $ApiDir ".venv\Scripts\python.exe"
 $ReleaseRoot = Join-Path $RepoRoot "release"
-$TargetDir = Join-Path $ReleaseRoot "DivergentLibrary-win64"
-$ZipPath = Join-Path $ReleaseRoot "DivergentLibrary-win64.zip"
+$TargetDir = Join-Path $ReleaseRoot "LearningLibrary-win64"
+$ZipPath = Join-Path $ReleaseRoot "LearningLibrary-win64.zip"
 
 Write-Host "[1/4] Building frontend (apps/web)..." -ForegroundColor Cyan
 Push-Location $WebDir
@@ -35,7 +35,7 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "[3/4] Packaging standalone Windows bundle with PyInstaller..." -ForegroundColor Cyan
 Push-Location $ApiDir
 try {
-    & $VenvPython -m PyInstaller --clean --noconfirm (Join-Path $ApiDir "DivergentLibrary.spec")
+    & $VenvPython -m PyInstaller --clean --noconfirm (Join-Path $ApiDir "LearningLibrary.spec")
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed" }
 }
 finally {
@@ -51,14 +51,14 @@ if (Test-Path $ZipPath) {
     Remove-Item -Force $ZipPath
 }
 
-Copy-Item -Recurse -Force (Join-Path $ApiDir "dist\DivergentLibrary") $TargetDir
+Copy-Item -Recurse -Force (Join-Path $ApiDir "dist\LearningLibrary") $TargetDir
 
 $UsageText = @"
-發散思維的個人書庫 桌面免安裝版 (Windows x64)
+LearningLibrary — 發散思維的個人書庫 (Windows x64)
 =========================================
 
 【如何啟動】
-1. 直接雙擊「DivergentLibrary.exe」即可像一般電腦軟體一樣開啟獨立視窗（也可對它按右鍵 -> 傳送到 -> 桌面當作捷徑）。
+1. 直接雙擊「LearningLibrary.exe」即可像一般電腦軟體一樣開啟獨立視窗（也可對它按右鍵 -> 傳送到 -> 桌面當作捷徑）。
 2. 使用完畢直接關閉視窗，背景本機伺服器就會自動跟著關閉。
 
 【資料保存與安全】

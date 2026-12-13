@@ -716,7 +716,7 @@ async def build_markdown_vault_zip(db: AsyncSession, user_id: str) -> bytes:
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        index_lines = ["# 發散思維的個人書庫 匯出筆記\n"]
+        index_lines = ["# LearningLibrary 匯出筆記\n"]
         for p in papers:
             arts_res = await db.execute(
                 select(PaperArtifact)
