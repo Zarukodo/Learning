@@ -6,6 +6,7 @@ import { Languages, Loader2, Microscope, ZoomIn, ZoomOut } from 'lucide-react'
 import { apiDownloadBlob } from '../../api/client'
 import { LanguagePicker } from '../../components/LanguagePicker'
 import { MarkdownMath } from '../../components/MarkdownMath'
+import { useI18nStore } from '../../stores/i18nStore'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl
 
@@ -75,6 +76,7 @@ function PdfPageCanvas({
   onClickHighlight,
   registerPageRef,
 }: PdfPageCanvasProps) {
+  const t = useI18nStore((s) => s.t)
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const textLayerRef = useRef<HTMLDivElement | null>(null)
@@ -202,7 +204,7 @@ function PdfPageCanvas({
     <div ref={(el) => registerPageRef(pageNum, el)} className="space-y-3">
       {/* Per-page header with Translate & Micro AI actions */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <span className="text-xs font-medium text-slate-400">第 {pageNum} 頁</span>
+        <span className="text-xs font-medium text-slate-400">{t('reader.pdfPageLabel', { page: pageNum })}</span>
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -215,7 +217,7 @@ function PdfPageCanvas({
             ) : (
               <Languages className="h-3 w-3" />
             )}
-            {translationItems ? '重新翻譯本頁' : '翻譯本頁'}
+            {translationItems ? t('reader.pdfRetranslatePage') : t('reader.pdfTranslatePage')}
           </button>
 
           <button
@@ -229,7 +231,7 @@ function PdfPageCanvas({
             ) : (
               <Microscope className="h-3 w-3" />
             )}
-            {microMd ? '檢視本頁解析' : '解析本頁'}
+            {microMd ? t('reader.pdfViewPageAnalysis') : t('reader.pdfAnalyzePage')}
           </button>
         </div>
       </div>
@@ -237,9 +239,9 @@ function PdfPageCanvas({
       {(microMd || isStreamingMicro) && (
         <div className="rounded-xl border border-violet-500/30 bg-slate-950/85 p-4">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-violet-300 mb-2">
-            第 {pageNum} 頁解析
+            {t('reader.pdfPageAnalysisTitle', { page: pageNum })}
           </div>
-          <MarkdownMath content={microMd || '正在深度解析本頁...'} />
+          <MarkdownMath content={microMd || t('reader.pdfPageAnalyzing')} />
         </div>
       )}
 
@@ -294,7 +296,7 @@ function PdfPageCanvas({
                 return (
                   <div
                     key={it.block_id}
-                    title={`原文：${it.original}`}
+                    title={`${t('reader.pdfOriginalPrefix')}${it.original}`}
                     style={{
                       left: `${it.norm_bbox.x * 100}%`,
                       top: `${it.norm_bbox.y * 100}%`,
@@ -317,9 +319,9 @@ function PdfPageCanvas({
         <div className="rounded-2xl border border-cyan-500/30 bg-slate-950/90 p-5 space-y-3">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
             <span className="text-xs font-semibold text-cyan-300">
-              🌐 第 {pageNum} 頁雙語對照
+              🌐 {t('reader.pdfBilingualPanelTitle', { page: pageNum })}
             </span>
-            <span className="text-[11px] text-slate-400">可直接在上方切換為「原位覆蓋翻譯」</span>
+            <span className="text-[11px] text-slate-400">{t('reader.pdfBilingualPanelTip')}</span>
           </div>
           <div className="space-y-3">
             {translationItems.map((it) => (
@@ -377,6 +379,7 @@ export function PdfReaderView({
   onSelectText,
   onClickHighlight,
 }: PdfReaderViewProps) {
+  const t = useI18nStore((s) => s.t)
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null)
   const [numPages, setNumPages] = useState(0)
   const [scale, setScale] = useState(1.15)
@@ -403,7 +406,7 @@ export function PdfReaderView({
         }
       } catch (err) {
         if (!cancelled) {
-          setErrMsg(err instanceof Error ? err.message : '文件載入失敗')
+          setErrMsg(err instanceof Error ? err.message : t('reader.pdfLoadError'))
         }
       } finally {
         if (!cancelled) setLoading(false)
@@ -435,7 +438,7 @@ export function PdfReaderView({
     return (
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 py-16 text-center space-y-2">
         <Loader2 className="h-7 w-7 animate-spin text-indigo-400 mx-auto" />
-        <p className="text-xs text-slate-300">正在載入原版文件畫布...</p>
+        <p className="text-xs text-slate-300">{t('reader.pdfLoadingCanvas')}</p>
       </div>
     )
   }
@@ -443,7 +446,7 @@ export function PdfReaderView({
   if (errMsg || !pdfDoc) {
     return (
       <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-6 text-xs text-rose-300">
-        {errMsg || '無法載入 PDF 檔案'}
+        {errMsg || t('reader.pdfLoadError')}
       </div>
     )
   }
@@ -454,12 +457,12 @@ export function PdfReaderView({
       <div className="sticky top-16 z-20 flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-950/92 backdrop-blur-md px-4 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-slate-400 mr-1">翻譯模式：</span>
+            <span className="text-slate-400 mr-1">{t('reader.pdfTranslateMode')}</span>
             {(
               [
-                ['off', '原文'],
-                ['panel', '雙語對照面板'],
-                ['overlay', '原位覆蓋翻譯'],
+                ['off', t('reader.pdfModeOriginal')],
+                ['panel', t('reader.pdfModePanel')],
+                ['overlay', t('reader.pdfModeOverlay')],
               ] as const
             ).map(([m, label]) => (
               <button
@@ -484,7 +487,7 @@ export function PdfReaderView({
               type="button"
               onClick={() => setScale((s) => Math.max(0.75, Number((s - 0.15).toFixed(2))))}
               className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
-              title="縮小"
+              title={t('reader.pdfZoomOut')}
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
@@ -493,7 +496,7 @@ export function PdfReaderView({
               type="button"
               onClick={() => setScale((s) => Math.min(2.0, Number((s + 0.15).toFixed(2))))}
               className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
-              title="放大"
+              title={t('reader.pdfZoomIn')}
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
@@ -508,20 +511,20 @@ export function PdfReaderView({
                 onKeyDown={(e) => e.key === 'Enter' && jumpToPage(Number(jumpInput) || 1)}
                 className="w-12 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-center text-xs text-white"
               />
-              <span className="text-slate-400">/ {numPages} 頁</span>
+              <span className="text-slate-400">{t('reader.pdfPagesTotal', { total: numPages })}</span>
               <button
                 type="button"
                 onClick={() => jumpToPage(Number(jumpInput) || 1)}
                 className="rounded-lg bg-slate-800 px-2 py-1 text-slate-200 hover:bg-slate-700"
               >
-                跳轉
+                {t('reader.pdfJump')}
               </button>
             </div>
           </div>
         </div>
 
         <div className="text-[11px] text-slate-400">
-          反白原文可追問／畫線收藏；點擊各頁「翻譯本頁」後可自由切換雙語對照面板或原位覆蓋（滑鼠移到覆蓋框上可透視原文）。
+          {t('reader.pdfToolbarTip')}
         </div>
       </div>
 

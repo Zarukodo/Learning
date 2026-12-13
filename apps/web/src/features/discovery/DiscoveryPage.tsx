@@ -21,15 +21,16 @@ import {
   DailyRecommendation,
   useDiscoveryStore,
 } from '../../stores/discoveryStore'
+import { useI18nStore } from '../../stores/i18nStore'
 
-const PIPELINE_STEPS: Array<{ key: string; label: string; stages: string[] }> = [
-  { key: 'plan', label: '規劃關鍵字', stages: ['starting', 'planning_queries'] },
-  { key: 'collect', label: '採集雙軌文獻', stages: ['collecting_sources', 'collecting_fallback'] },
-  { key: 'index', label: '書庫種子索引', stages: ['indexing_library'] },
-  { key: 'stage1', label: '領域向量粗篩', stages: ['stage1_domain_filter'] },
-  { key: 'skeleton', label: '抽取問題骨架', stages: ['stage2_skeletons'] },
-  { key: 'struct', label: '結構向量比對', stages: ['stage2_structure_embed'] },
-  { key: 'rerank', label: '撰寫白話橋樑', stages: ['stage3_rerank'] },
+const PIPELINE_STEPS: Array<{ key: string; labelKey: string; stages: string[] }> = [
+  { key: 'plan', labelKey: 'discovery.steps.plan', stages: ['starting', 'planning_queries'] },
+  { key: 'collect', labelKey: 'discovery.steps.collect', stages: ['collecting_sources', 'collecting_fallback'] },
+  { key: 'index', labelKey: 'discovery.steps.index', stages: ['indexing_library'] },
+  { key: 'stage1', labelKey: 'discovery.steps.stage1', stages: ['stage1_domain_filter'] },
+  { key: 'skeleton', labelKey: 'discovery.steps.skeleton', stages: ['stage2_skeletons'] },
+  { key: 'struct', labelKey: 'discovery.steps.struct', stages: ['stage2_structure_embed'] },
+  { key: 'rerank', labelKey: 'discovery.steps.rerank', stages: ['stage3_rerank'] },
 ]
 
 function getStepOrder(stage: string): number {
@@ -55,6 +56,8 @@ export function DiscoveryPage() {
     syncStatus,
     startRefresh,
   } = useDiscoveryStore()
+  const { t, tArray } = useI18nStore()
+  const dismissReasons = tArray('discovery.dismissReasons')
 
   const [busyCardId, setBusyCardId] = useState<string | null>(null)
   const [previewCard, setPreviewCard] = useState<{
@@ -113,9 +116,9 @@ export function DiscoveryPage() {
             }
           : prev,
       )
-      setStatusMsg(`已將《${rec.catalog_paper.title}》收進書庫！`)
+      setStatusMsg(t('discovery.savedToast', { title: rec.catalog_paper.title }))
     } catch (err) {
-      setError(err instanceof Error ? err.message : '收入書庫失敗')
+      setError(err instanceof Error ? err.message : t('discovery.saveError'))
     } finally {
       setBusyCardId(null)
     }
@@ -145,7 +148,7 @@ export function DiscoveryPage() {
       )
       setPreviewCard({ rec, preview })
     } catch (err) {
-      setError(err instanceof Error ? err.message : '生成預覽失敗')
+      setError(err instanceof Error ? err.message : t('discovery.previewError'))
     } finally {
       setPreviewLoadingId(null)
     }
@@ -183,7 +186,7 @@ export function DiscoveryPage() {
       setDismissTarget(null)
       setDismissReason('')
     } catch (err) {
-      setError(err instanceof Error ? err.message : '提交回饋失敗')
+      setError(err instanceof Error ? err.message : t('discovery.dismissError'))
     } finally {
       setBusyCardId(null)
     }
@@ -207,16 +210,16 @@ export function DiscoveryPage() {
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-medium text-amber-300">
               <Sparkles className="h-3.5 w-3.5" />
-              <span>底層邏輯相似度探索</span>
+              <span>{t('discovery.badge')}</span>
               {data && (
                 <span className="rounded-full border border-slate-700 bg-slate-800/70 px-2 py-0.5 text-[11px] text-slate-300">
-                  共用探索池 {data.catalog_size} 篇
+                  {t('discovery.catalogCount', { count: data.catalog_size })}
                 </span>
               )}
             </div>
-            <h1 className="text-2xl font-bold text-white tracking-tight">每日探索推薦</h1>
+            <h1 className="text-2xl font-bold text-white tracking-tight">{t('discovery.title')}</h1>
             <p className="text-xs text-slate-400">
-              不限原領域，找出「解題邏輯相似」但來自不同學科的論文，為你帶來跨界靈感。
+              {t('discovery.subtitle')}
             </p>
           </div>
 
@@ -226,7 +229,7 @@ export function DiscoveryPage() {
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-indigo-500/50 transition"
             >
               <Compass className="h-3.5 w-3.5 text-indigo-400" />
-              檢視個人品味畫像
+              {t('discovery.viewTasteLink')}
             </Link>
             <button
               type="button"
@@ -239,7 +242,7 @@ export function DiscoveryPage() {
               ) : (
                 <RefreshCw className="h-3.5 w-3.5" />
               )}
-              {isRefreshing ? '背景採集運算中...' : '採集新論文並刷新'}
+              {isRefreshing ? t('discovery.collectingBg') : t('discovery.collectAndRefresh')}
             </button>
           </div>
         </div>
@@ -251,15 +254,15 @@ export function DiscoveryPage() {
               <div className="flex items-center justify-between text-xs">
                 <span className="inline-flex items-center gap-1.5 font-medium text-indigo-300">
                   <Target className="h-3.5 w-3.5" />
-                  核心深耕 {corePct}%
+                  {t('discovery.coreLabel', { n: corePct })}
                 </span>
                 <span className="inline-flex items-center gap-1 text-slate-400">
                   <SlidersHorizontal className="h-3 w-3" />
-                  探索傾向
+                  {t('discovery.ratioLabel')}
                 </span>
                 <span className="inline-flex items-center gap-1.5 font-medium text-amber-300">
                   <Sparkles className="h-3.5 w-3.5" />
-                  跨界驚喜 {crossPct}%
+                  {t('discovery.crossLabel', { n: crossPct })}
                 </span>
               </div>
               <input
@@ -275,7 +278,7 @@ export function DiscoveryPage() {
 
             <div className="flex items-center gap-3 shrink-0">
               <label className="flex items-center gap-2 text-xs text-slate-300">
-                每次篇數
+                {t('discovery.countLabel')}
                 <input
                   type="number"
                   min={1}
@@ -287,7 +290,7 @@ export function DiscoveryPage() {
                   }}
                   className="w-16 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white text-center focus:border-indigo-500 focus:outline-none"
                 />
-                <span className="text-slate-400">篇</span>
+                <span className="text-slate-400">{t('discovery.papersUnit')}</span>
               </label>
               <button
                 type="button"
@@ -296,13 +299,13 @@ export function DiscoveryPage() {
                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 transition"
               >
                 {isRefreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                套用並重抽
+                {t('discovery.applyAndRedraw')}
               </button>
             </div>
           </div>
 
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            提醒：可自訂 1–5 篇；實際抽出篇數會受限於目前共用探索池的可用論文數與跨界篩選條件，若探索池存量不足可能抽不滿設定篇數。
+            {t('discovery.limitReminder')}
           </p>
         </div>
       </section>
@@ -314,7 +317,7 @@ export function DiscoveryPage() {
             <div className="flex items-center gap-2.5">
               <Loader2 className="h-4 w-4 animate-spin text-indigo-400 shrink-0" />
               <span className="text-sm font-semibold text-white">
-                {jobStatus.message || '正在執行對比搜尋...'}
+                {jobStatus.message || t('discovery.runningFallbackMsg')}
               </span>
             </div>
             <div className="flex items-center gap-3 text-xs text-slate-300">
@@ -325,7 +328,7 @@ export function DiscoveryPage() {
               )}
               <span className="inline-flex items-center gap-1 font-mono text-slate-300">
                 <Clock className="h-3.5 w-3.5 text-slate-400" />
-                已耗時 {elapsedSeconds}s
+                {t('discovery.elapsedSec', { sec: elapsedSeconds })}
               </span>
               <span className="font-mono font-semibold text-amber-300">{jobStatus.percent}%</span>
             </div>
@@ -360,13 +363,13 @@ export function DiscoveryPage() {
                   ) : (
                     <span className="h-2 w-2 rounded-full bg-slate-700 shrink-0" />
                   )}
-                  <span className="truncate">{step.label}</span>
+                  <span className="truncate">{t(step.labelKey)}</span>
                 </div>
               )
             })}
           </div>
           <p className="text-[11px] text-slate-400">
-            可自由切換至其他頁面閱讀或設定，搜尋會在背景持續執行並自動更新結果。
+            {t('discovery.runningTip')}
           </p>
         </section>
       )}
@@ -385,16 +388,16 @@ export function DiscoveryPage() {
       {loadingDaily && !data ? (
         <div className="flex items-center justify-center py-20 text-sm text-slate-400 gap-2">
           <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
-          正在讀取今日探索狀態...
+          {t('discovery.loadingState')}
         </div>
       ) : visibleRecs.length === 0 && !isRefreshing ? (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-10 text-center space-y-4">
           <div className="space-y-1.5">
             <p className="text-sm font-medium text-slate-200">
-              尚未執行今日探索搜尋（切換到此頁面不會自動消耗 Token）
+              {t('discovery.emptyTitle')}
             </p>
             <p className="text-xs text-slate-400">
-              確認開始後，系統將依你設定的「{corePct}% 核心深耕 / {crossPct}% 跨界驚喜」比例搜尋並生成推薦白話卡。
+              {t('discovery.emptyDesc', { core: corePct, cross: crossPct })}
             </p>
           </div>
           <button
@@ -404,7 +407,7 @@ export function DiscoveryPage() {
             className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            確認開始今日探索搜尋
+            {t('discovery.startNowBtn')}
           </button>
         </div>
       ) : visibleRecs.length === 0 && isRefreshing ? null : (
@@ -412,7 +415,7 @@ export function DiscoveryPage() {
           {data && visibleRecs.length < data.daily_rec_count && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
               <span>
-                本次目標 {data.daily_rec_count} 篇，實際抽出 {visibleRecs.length} 篇（探索池目前僅 {data.catalog_size} 篇或部分候選已被過濾／略過，可能抽不滿目標篇數）。
+                {t('discovery.shortfallMsg', { requested: data.daily_rec_count, actual: visibleRecs.length, catalog: data.catalog_size })}
               </span>
               <button
                 type="button"
@@ -420,7 +423,7 @@ export function DiscoveryPage() {
                 onClick={() => void startRefresh(true)}
                 className="rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
               >
-                採集更多論文補充探索池
+                {t('discovery.collectMoreBtn')}
               </button>
             </div>
           )}
@@ -431,9 +434,9 @@ export function DiscoveryPage() {
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-semibold text-amber-200 flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-amber-400" />
-                  跨界驚喜（高相似度 × 低領域重疊）
+                  {t('discovery.sectionCrossTitle')}
                 </h2>
-                <span className="text-xs text-slate-400">{crossRecs.length} 篇跨領域推薦</span>
+                <span className="text-xs text-slate-400">{t('discovery.sectionCrossCount', { count: crossRecs.length })}</span>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -449,10 +452,10 @@ export function DiscoveryPage() {
                         <div className="flex items-start justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200">
                             {reason.bridge_label ||
-                              `🌉 跨領域橋樑：來自《${cp.primary_discipline}》`}
+                              t('discovery.bridgeDefault', { discipline: cp.primary_discipline })}
                           </span>
                           <span className="shrink-0 rounded-md bg-slate-800/90 px-2 py-0.5 text-[11px] font-mono text-amber-300">
-                            相似度 {rec.isomorphic_score.toFixed(2)}
+                            {t('discovery.scoreLabel', { score: rec.isomorphic_score.toFixed(2) })}
                           </span>
                         </div>
 
@@ -463,18 +466,18 @@ export function DiscoveryPage() {
                           <p className="mt-1 text-[11px] text-slate-400">
                             {cp.primary_discipline} · {cp.venue || cp.source_type}
                             {cp.published_year ? ` · ${cp.published_year}` : ''}
-                            {` · 結構相似度 ${(rec.structure_sim * 100).toFixed(0)}% / 領域重疊 ${(rec.domain_sim * 100).toFixed(0)}%`}
+                            {t('discovery.scoreDetails', { struct: (rec.structure_sim * 100).toFixed(0), domain: (rec.domain_sim * 100).toFixed(0) })}
                           </p>
                         </div>
 
                         <div className="space-y-2 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5 text-xs leading-relaxed">
                           <div>
-                            <span className="font-semibold text-amber-300">共同矛盾是什麼：</span>
+                            <span className="font-semibold text-amber-300">{t('discovery.commonTensionLabel')}</span>
                             <span className="text-slate-200">{reason.common_tension}</span>
                           </div>
                           <div>
                             <span className="font-semibold text-cyan-300">
-                              這篇帶來什麼新靈感：
+                              {t('discovery.newPerspectiveLabel')}
                             </span>
                             <span className="text-slate-200">{reason.new_perspective}</span>
                           </div>
@@ -500,7 +503,7 @@ export function DiscoveryPage() {
                             to={`/papers/${rec.saved_paper_id}`}
                             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition"
                           >
-                            已收入書庫 · 開啟閱覽
+                            {t('discovery.savedAndOpen')}
                             <ArrowRight className="h-3.5 w-3.5" />
                           </Link>
                         ) : (
@@ -515,7 +518,7 @@ export function DiscoveryPage() {
                             ) : (
                               <BookmarkPlus className="h-3.5 w-3.5" />
                             )}
-                            收進書庫閱讀
+                            {t('discovery.saveToLibrary')}
                           </button>
                         )}
 
@@ -530,7 +533,7 @@ export function DiscoveryPage() {
                           ) : (
                             <Eye className="h-3.5 w-3.5 text-cyan-400" />
                           )}
-                          快速預覽
+                          {t('discovery.quickPreview')}
                         </button>
 
                         {rec.feedback_status !== 'saved' && (
@@ -540,7 +543,7 @@ export function DiscoveryPage() {
                             className="ml-auto inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200 transition"
                           >
                             <ThumbsDown className="h-3.5 w-3.5" />
-                            暫不感興趣
+                            {t('discovery.dismissBtn')}
                           </button>
                         )}
                       </div>
@@ -557,9 +560,9 @@ export function DiscoveryPage() {
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-semibold text-indigo-200 flex items-center gap-2">
                   <Target className="h-4 w-4 text-indigo-400" />
-                  核心深耕（主關注領域）
+                  {t('discovery.sectionCoreTitle')}
                 </h2>
-                <span className="text-xs text-slate-400">{coreRecs.length} 篇精選</span>
+                <span className="text-xs text-slate-400">{t('discovery.sectionCoreCount', { count: coreRecs.length })}</span>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -588,12 +591,12 @@ export function DiscoveryPage() {
 
                         <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5 text-xs leading-relaxed text-slate-200 space-y-1.5">
                           <div>
-                            <span className="font-semibold text-indigo-300">核心突破：</span>
+                            <span className="font-semibold text-indigo-300">{t('discovery.coreBreakthroughLabel')}</span>
                             <span>{reason.core_breakthrough || cp.mechanism_pattern}</span>
                           </div>
                           {reason.common_tension && (
                             <div className="text-slate-400">
-                              <span className="font-medium text-slate-300">成果影響力：</span>
+                              <span className="font-medium text-slate-300">{t('discovery.coreImpactLabel')}</span>
                               {reason.common_tension}
                             </div>
                           )}
@@ -606,7 +609,7 @@ export function DiscoveryPage() {
                             to={`/papers/${rec.saved_paper_id}`}
                             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition"
                           >
-                            已收入書庫 · 開啟閱覽
+                            {t('discovery.savedAndOpen')}
                             <ArrowRight className="h-3.5 w-3.5" />
                           </Link>
                         ) : (
@@ -621,7 +624,7 @@ export function DiscoveryPage() {
                             ) : (
                               <BookmarkPlus className="h-3.5 w-3.5" />
                             )}
-                            收進書庫閱讀
+                            {t('discovery.saveToLibrary')}
                           </button>
                         )}
 
@@ -636,7 +639,7 @@ export function DiscoveryPage() {
                           ) : (
                             <Eye className="h-3.5 w-3.5 text-cyan-400" />
                           )}
-                          快速預覽
+                          {t('discovery.quickPreview')}
                         </button>
 
                         {rec.feedback_status !== 'saved' && (
@@ -646,7 +649,7 @@ export function DiscoveryPage() {
                             className="ml-auto inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200 transition"
                           >
                             <ThumbsDown className="h-3.5 w-3.5" />
-                            暫不感興趣
+                            {t('discovery.dismissBtn')}
                           </button>
                         )}
                       </div>
@@ -672,7 +675,7 @@ export function DiscoveryPage() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <span className="text-[11px] font-medium text-cyan-300">
-                  快速預覽（尚未收入個人書庫）· {previewCard.preview.model_used}
+                  {t('discovery.previewMeta', { model: previewCard.preview.model_used })}
                 </span>
                 <h3 className="mt-1 text-lg font-bold text-white">
                   {previewCard.rec.catalog_paper.title}
@@ -689,23 +692,23 @@ export function DiscoveryPage() {
 
             <div className="space-y-3 text-xs leading-relaxed">
               <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-3.5">
-                <div className="font-semibold text-indigo-300 mb-1">一句話看懂</div>
+                <div className="font-semibold text-indigo-300 mb-1">{t('discovery.previewOneLiner')}</div>
                 <div className="text-slate-100">{previewCard.preview.one_line_hook}</div>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
-                <div className="font-semibold text-slate-300 mb-1">痛點比喻</div>
+                <div className="font-semibold text-slate-300 mb-1">{t('discovery.previewPainPoint')}</div>
                 <div className="text-slate-200">{previewCard.preview.pain_point_story}</div>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
-                <div className="font-semibold text-amber-300 mb-1">核心方案</div>
+                <div className="font-semibold text-amber-300 mb-1">{t('discovery.previewCoreTrick')}</div>
                 <div className="text-slate-200">{previewCard.preview.core_trick}</div>
               </div>
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5">
-                <div className="font-semibold text-amber-200 mb-1">以你的熟悉領域類比</div>
+                <div className="font-semibold text-amber-200 mb-1">{t('discovery.previewAnalogy')}</div>
                 <div className="text-slate-100">{previewCard.preview.familiar_analogy}</div>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
-                <div className="font-semibold text-emerald-300 mb-1">誰適合深讀</div>
+                <div className="font-semibold text-emerald-300 mb-1">{t('discovery.previewWorthFor')}</div>
                 <div className="text-slate-200">{previewCard.preview.worth_deep_reading_for}</div>
               </div>
             </div>
@@ -716,7 +719,7 @@ export function DiscoveryPage() {
                 onClick={() => setPreviewCard(null)}
                 className="rounded-xl border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800"
               >
-                先不用
+                {t('discovery.previewClose')}
               </button>
               {previewCard.rec.feedback_status !== 'saved' && (
                 <button
@@ -729,7 +732,7 @@ export function DiscoveryPage() {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
                 >
                   <BookmarkPlus className="h-3.5 w-3.5" />
-                  收進書庫閱讀
+                  {t('discovery.saveToLibrary')}
                 </button>
               )}
             </div>
@@ -747,9 +750,9 @@ export function DiscoveryPage() {
             className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-sm font-semibold text-white">告訴品味引擎為何暫不感興趣（選填）</h3>
+            <h3 className="text-sm font-semibold text-white">{t('discovery.dismissModalTitle')}</h3>
             <div className="flex flex-wrap gap-1.5">
-              {['太偏離目前主題', '已讀過類似機制', '偏純理論推導', '想要更多實作細節'].map((preset) => (
+              {dismissReasons.map((preset) => (
                 <button
                   key={preset}
                   type="button"
@@ -768,7 +771,7 @@ export function DiscoveryPage() {
               type="text"
               value={dismissReason}
               onChange={(e) => setDismissReason(e.target.value)}
-              placeholder="可補充自訂原因..."
+              placeholder={t('discovery.dismissPlaceholder')}
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
             />
             <div className="flex justify-end gap-2">
@@ -777,7 +780,7 @@ export function DiscoveryPage() {
                 onClick={() => setDismissTarget(null)}
                 className="rounded-xl border border-slate-700 px-3.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
               >
-                取消
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -785,7 +788,7 @@ export function DiscoveryPage() {
                 onClick={handleConfirmDismiss}
                 className="rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
               >
-                確認略過並記錄品味
+                {t('discovery.dismissConfirm')}
               </button>
             </div>
           </div>

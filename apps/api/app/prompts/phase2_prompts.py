@@ -1,6 +1,8 @@
 """Centralized, versioned prompts for Phase 2 Discovery, Skeleton Extraction & Taste Evolution."""
 
-PROMPT_VERSION = "v2.0"
+from app.core.i18n import is_english
+
+PROMPT_VERSION = "v2.1"
 
 SKELETON_EXTRACT_SYSTEM_PROMPT = (
     "你是一位專精『跨學科抽象結構抽取（De-domainization）』的科學方法論專家。\n"
@@ -14,8 +16,31 @@ SKELETON_EXTRACT_SYSTEM_PROMPT = (
     "- keywords_de_domainized: 3～6 個去領域化抽象標籤（例如 '局部回饋自組織'、'稀缺資源拍賣'、'雜訊下狀態估測'）"
 )
 
+SKELETON_EXTRACT_SYSTEM_PROMPT_EN = (
+    "You are an expert in cross-disciplinary structural abstraction (de-domainization).\n"
+    "Strip all discipline-specific jargon from the title and abstract (no named algorithms, proteins, financial instruments, or narrow system terms) "
+    "to reveal the transferable underlying problem skeleton.\n"
+    "Return valid JSON only:\n"
+    "- core_tension: One sentence describing the core tension or bottleneck (no source-domain jargon)\n"
+    "- mechanism_pattern: One sentence describing the abstract solution mechanism (no source-domain jargon)\n"
+    "- constraints_and_tradeoffs: Key assumptions and trade-offs in clear English\n"
+    "- abstract_analogy: 2-3 plain-language sentences describing the system dynamics without domain jargon (in English)\n"
+    "- keywords_de_domainized: 3-6 de-domainized abstract tags (e.g., 'local feedback self-organization', 'scarce resource auction')"
+)
 
-def build_skeleton_extract_prompt(title: str, abstract: str, discipline: str) -> str:
+
+def get_skeleton_system_prompt(lang: str | None = "zh-TW") -> str:
+    return SKELETON_EXTRACT_SYSTEM_PROMPT_EN if is_english(lang) else SKELETON_EXTRACT_SYSTEM_PROMPT
+
+
+def build_skeleton_extract_prompt(title: str, abstract: str, discipline: str, lang: str | None = "zh-TW") -> str:
+    if is_english(lang):
+        return (
+            f"Reference discipline: {discipline}\n"
+            f"Title: {title}\n"
+            f"Abstract: {abstract[:3000]}\n\n"
+            "Extract the de-domainized problem skeleton in English (keep core_tension and mechanism_pattern free of discipline jargon)."
+        )
     return (
         f"原學科參考：{discipline}\n"
         f"論文標題：{title}\n"
@@ -31,13 +56,35 @@ ISOMORPHIC_RERANK_SYSTEM_PROMPT = (
     "務必只回傳符合 Schema 的合法 JSON，全部使用繁體中文（必要專有名詞可附英文括號）。"
 )
 
+ISOMORPHIC_RERANK_SYSTEM_PROMPT_EN = (
+    "You are an interdisciplinary research curator. You receive a researcher's background, focus seed papers, "
+    "and candidate papers pre-filtered by dual-vector scores (both core focus and cross-domain sparks).\n"
+    "Filter out superficial matches and write crisp, plain-language recommendation cards explaining why each selected paper clicks.\n"
+    "Return valid JSON matching the schema ONLY, written entirely in natural, clear English."
+)
+
+
+def get_rerank_system_prompt(lang: str | None = "zh-TW") -> str:
+    return ISOMORPHIC_RERANK_SYSTEM_PROMPT_EN if is_english(lang) else ISOMORPHIC_RERANK_SYSTEM_PROMPT
+
 
 def build_isomorphic_rerank_prompt(
     *,
     user_context: str,
     seed_digest: str,
     candidates_digest: str,
+    lang: str | None = "zh-TW",
 ) -> str:
+    if is_english(lang):
+        return (
+            f"[Researcher Background & Taste]\n{user_context}\n\n"
+            f"[Seed Interests]\n{seed_digest}\n\n"
+            f"[Candidate Papers]\n{candidates_digest}\n\n"
+            "Evaluate each catalog_id:\n"
+            "1. For cross_domain_isomorphic, identify which seed/problem it bridges, explain the shared contradiction (common_tension) and fresh insight (new_perspective) in plain English.\n"
+            "2. For core_deep_dive, explain its core_breakthrough and how it advances the user's current focus.\n"
+            "3. If forced or irrelevant, set is_valid_match to false."
+        )
     return (
         f"【研究者背景與品味】\n{user_context}\n\n"
         f"【研究者的需求種子】\n{seed_digest}\n\n"
@@ -61,6 +108,20 @@ TASTE_EVOLUTION_SYSTEM_PROMPT = (
     "以及 top_mechanism_preferences（3～5 個直白好懂的偏好標籤，例：'喜歡具體實例'、'偏好生活化比喻'、'自動平衡做法'）。"
 )
 
+TASTE_EVOLUTION_SYSTEM_PROMPT_EN = (
+    "You are a friendly personal reading coach who summarizes reading habits in plain, everyday English.\n"
+    "Based on reading dwell time, questions asked, highlights, library saves, and recommendation skips/saves, "
+    "summarize how the user likes to read and what kinds of ideas appeal to them.\n"
+    "Style requirement: Use direct, conversational English. Avoid academic buzzwords.\n"
+    "Return valid JSON only: taste_summary_md (2-3 plain English sentences), "
+    "dimensions (5 floats 0.0-1.0: theoretical_rigor, systems_engineering, mathematical_formalism, cross_domain_curiosity, decentralized_emergence), "
+    "and top_mechanism_preferences (3-5 plain preference tags like 'concrete examples', 'everyday analogies', 'self-balancing feedback')."
+)
+
+
+def get_taste_evolution_system_prompt(lang: str | None = "zh-TW") -> str:
+    return TASTE_EVOLUTION_SYSTEM_PROMPT_EN if is_english(lang) else TASTE_EVOLUTION_SYSTEM_PROMPT
+
 
 def build_taste_evolution_prompt(
     *,
@@ -68,7 +129,16 @@ def build_taste_evolution_prompt(
     familiar_domains: list[str],
     signals_digest: str,
     current_summary: str,
+    lang: str | None = "zh-TW",
 ) -> str:
+    if is_english(lang):
+        return (
+            f"Interests: {', '.join(interest_domains) or 'Not set'}\n"
+            f"Familiar domains: {', '.join(familiar_domains) or 'Not set'}\n"
+            f"Previous taste summary: {current_summary or 'None yet'}\n\n"
+            f"Recent reading & feedback signals:\n{signals_digest}\n\n"
+            "Update and return the latest taste profile in plain English."
+        )
     return (
         f"興趣領域：{', '.join(interest_domains) or '未設定'}\n"
         f"熟悉背景：{', '.join(familiar_domains) or '未設定'}\n"
@@ -84,6 +154,16 @@ CATALOG_PREVIEW_SYSTEM_PROMPT = (
     "請只回傳合法 JSON（繁體中文）。"
 )
 
+CATALOG_PREVIEW_SYSTEM_PROMPT_EN = (
+    "You are an interdisciplinary reading coach specializing in crisp 15-second paper previews.\n"
+    "Using the paper's abstract and structural skeleton plus the researcher's familiar domains, craft a clear analogy to help them decide whether to read it.\n"
+    "Return valid JSON only, in clear English."
+)
+
+
+def get_catalog_preview_system_prompt(lang: str | None = "zh-TW") -> str:
+    return CATALOG_PREVIEW_SYSTEM_PROMPT_EN if is_english(lang) else CATALOG_PREVIEW_SYSTEM_PROMPT
+
 
 def build_catalog_preview_prompt(
     *,
@@ -93,7 +173,17 @@ def build_catalog_preview_prompt(
     abstract: str,
     core_tension: str,
     mechanism_pattern: str,
+    lang: str | None = "zh-TW",
 ) -> str:
+    if is_english(lang):
+        return (
+            f"{user_context}\n\n"
+            f"Candidate Paper: \"{title}\" (Discipline: {discipline})\n"
+            f"Abstract: {abstract[:2500]}\n"
+            f"Core Tension: {core_tension}\n"
+            f"Mechanism: {mechanism_pattern}\n\n"
+            "Output a concise 15-second preview JSON in English."
+        )
     return (
         f"{user_context}\n\n"
         f"候選論文：《{title}》（學科：{discipline}）\n"

@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { apiFetch } from '../../api/client'
+import { useI18nStore } from '../../stores/i18nStore'
 
 type ProtocolType = 'gemini' | 'openai_compatible' | 'anthropic' | 'ollama'
 
@@ -90,6 +91,7 @@ interface TestState {
 }
 
 export function ModelSettingsPage() {
+  const { locale, t } = useI18nStore()
   const [data, setData] = useState<ModelSettingsResponse | null>(null)
   const [providers, setProviders] = useState<ProviderProfile[]>([])
   const [pendingKeys, setPendingKeys] = useState<Record<string, string>>({})
@@ -132,7 +134,7 @@ export function ModelSettingsPage() {
     const keyToUse = options?.apiKeyOverride ?? pendingKeys[p.id]
     if (p.protocol !== 'ollama' && !p.has_api_key && !keyToUse?.trim()) {
       if (!options?.silent) {
-        setError(`請先填入 ${p.name} API Key 再抓取可用模型清單`)
+        setError(t('settings.needKeyForModels', { name: p.name }))
       }
       return
     }
@@ -154,20 +156,22 @@ export function ModelSettingsPage() {
       setModelsByProvider((prev) => ({ ...prev, [p.id]: res.models || [] }))
       if (!options?.silent) {
         setError('')
-        setStatusMsg(`已從 ${p.name} 抓取到 ${(res.models || []).length} 個可用模型`)
+        setStatusMsg(t('settings.fetchedModelsMsg', { name: p.name, count: (res.models || []).length }))
       }
     } catch (err) {
       if (!options?.silent) {
-        setError(err instanceof Error ? err.message : `無法從 ${p.name} 抓取模型清單`)
+        setError(err instanceof Error ? err.message : t('settings.fetchModelsError', { name: p.name }))
       }
     } finally {
       setFetchingModels((prev) => ({ ...prev, [p.id]: false }))
     }
   }
 
-  const loadSettings = async () => {
+  const loadSettings = async (targetLocale = locale) => {
     try {
-      const res = await apiFetch<ModelSettingsResponse>('/api/v1/settings/models')
+      const res = await apiFetch<ModelSettingsResponse>(
+        `/api/v1/settings/models?lang=${encodeURIComponent(targetLocale)}`,
+      )
       setData(res)
       setProviders(res.providers)
       setTaskConfigs(res.task_configs)
@@ -180,13 +184,13 @@ export function ModelSettingsPage() {
         }
       })
     } catch (err) {
-      setError(err instanceof Error ? err.message : '無法讀取設定')
+      setError(err instanceof Error ? err.message : t('settings.loadSettingsError'))
     }
   }
 
   useEffect(() => {
-    loadSettings()
-  }, [])
+    void loadSettings(locale)
+  }, [locale])
 
   const updateProviderField = (id: string, patch: Partial<ProviderProfile>) => {
     setProviders((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)))
@@ -225,7 +229,7 @@ export function ModelSettingsPage() {
     setNewDefaultModel('')
     setNewApiKey('')
     setShowAddCustom(false)
-    setStatusMsg(`已加入「${added.name}」，請點擊「儲存所有設定」生效。`)
+    setStatusMsg(t('settings.customAddedMsg', { name: added.name }))
   }
 
   const handleDeleteCustom = (id: string) => {
@@ -276,19 +280,19 @@ export function ModelSettingsPage() {
             method: 'POST',
             body: JSON.stringify({ space: spaceParam, background: true }),
           })
-          setStatusMsg(`設定已儲存！${reRes.message}`)
+          setStatusMsg(t('settings.saveAndReindexMsg', { msg: reRes.message }))
         } catch {
-          setStatusMsg('全平台 API 設定已儲存並生效！')
+          setStatusMsg(t('settings.saveSuccessMsg'))
         }
       } else {
-        setStatusMsg('全平台 API 設定已成功儲存並生效！')
+        setStatusMsg(t('settings.saveSuccessMsg'))
       }
       setTimeout(() => {
         setSaveState((curr) => (curr === 'saved' ? 'idle' : curr))
       }, 3000)
     } catch (err) {
       setSaveState('error')
-      setError(err instanceof Error ? err.message : '儲存失敗')
+      setError(err instanceof Error ? err.message : t('settings.saveError'))
     }
   }
 
@@ -319,15 +323,22 @@ export function ModelSettingsPage() {
           message: res.sample,
         },
       }))
-      setStatusMsg(`連線成功 (${p.name} / ${p.default_model})，延遲 ${res.latency_ms}ms · ${res.sample}`)
+      setStatusMsg(
+        t('settings.testSuccessMsg', {
+          name: p.name,
+          model: p.default_model,
+          ms: res.latency_ms,
+          sample: res.sample,
+        }),
+      )
       fetchProviderModels(p, { silent: true })
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '連線測試失敗'
+      const msg = err instanceof Error ? err.message : t('settings.testFailedMsg')
       setTestStates((prev) => ({
         ...prev,
         [p.id]: { status: 'error', message: msg },
       }))
-      setError(`${p.name} 測試失敗：${msg}`)
+      setError(t('settings.testFailedNamedMsg', { name: p.name, msg }))
     }
   }
 
@@ -341,7 +352,7 @@ export function ModelSettingsPage() {
       })
       setStatusMsg(res.message)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '重建向量索引失敗')
+      setError(err instanceof Error ? err.message : t('settings.reindexError'))
     } finally {
       setReindexingSpace(null)
     }
@@ -437,7 +448,7 @@ export function ModelSettingsPage() {
               onClick={() => onChange(draftVal.trim())}
               className="shrink-0 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
             >
-              套用
+              {t('settings.applyBtn')}
             </button>
           )}
           <button
@@ -453,9 +464,9 @@ export function ModelSettingsPage() {
               }
             }}
             className="shrink-0 rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"
-            title="切回自動抓取選單"
+            title={t('settings.switchToDropdownTooltip')}
           >
-            {fetched.length > 0 ? '選單' : '取消'}
+            {fetched.length > 0 ? t('settings.dropdownLabel') : t('common.cancel')}
           </button>
         </div>
       )
@@ -482,13 +493,13 @@ export function ModelSettingsPage() {
             {m}
           </option>
         ))}
-        <option value="__custom__">✎ 手動輸入模型名稱...</option>
+        <option value="__custom__">{t('settings.manualModelOption')}</option>
       </select>
     )
   }
 
   if (!data) {
-    return <div className="p-12 text-center text-sm text-slate-400">載入 AI...</div>
+    return <div className="p-12 text-center text-sm text-slate-400">{t('settings.loadingAi')}</div>
   }
 
   const totalTokens =
@@ -513,20 +524,20 @@ export function ModelSettingsPage() {
       {saveState === 'saving' ? (
         <>
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          儲存中...
+          {t('settings.saving')}
         </>
       ) : saveState === 'saved' ? (
         <>
           <Check className="h-3.5 w-3.5 animate-bounce" />
-          已儲存生效！
+          {t('settings.savedSuccessBtn')}
         </>
       ) : saveState === 'error' ? (
         <>
           <XCircle className="h-3.5 w-3.5" />
-          儲存失敗，請重試
+          {t('settings.saveFailBtn')}
         </>
       ) : (
-        '儲存所有設定'
+        t('settings.saveAllBtn')
       )}
     </button>
   )
@@ -535,28 +546,30 @@ export function ModelSettingsPage() {
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white">AI 設定</h1>
+          <h1 className="text-2xl font-bold text-white">{t('settings.title')}</h1>
           <p className="mt-1 text-sm text-slate-400">
-            支援任意雲端 API 平台（Gemini、OpenAI、Anthropic、OpenRouter、DeepSeek、Groq、xAI、Qwen 及任何自訂 OpenAI/Anthropic 相容端點）與本地 Ollama。
+            {t('settings.subtitle')}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2.5 text-xs shrink-0">
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2 whitespace-nowrap">
-            <span className="text-slate-400">文獻數：</span>
-            <span className="font-semibold text-white tabular-nums">{data.usage_summary.paper_count} 篇</span>
+            <span className="text-slate-400">{t('settings.papersLabel')}</span>
+            <span className="font-semibold text-white tabular-nums">
+              {t('settings.papersCount', { count: data.usage_summary.paper_count })}
+            </span>
           </div>
 
           {/* 依 API 平台分類之累計 Token 浮窗 */}
           <div className="group relative">
             <div className="cursor-help rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2 inline-flex items-center gap-1.5 hover:border-indigo-500/50 transition whitespace-nowrap">
-              <span className="text-slate-400">API 用量：</span>
+              <span className="text-slate-400">{t('settings.apiUsageLabel')}</span>
               <span className="font-semibold text-indigo-300 tabular-nums">
                 {formatCompactTokens(totalTokens)}
               </span>
               {byProvider.length > 0 && (
                 <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                  {byProvider.length} 平台
+                  {t('settings.providersCount', { count: byProvider.length })}
                 </span>
               )}
               <HelpCircle className="h-3.5 w-3.5 text-slate-400 group-hover:text-indigo-300 transition" />
@@ -564,18 +577,18 @@ export function ModelSettingsPage() {
 
             <div className="pointer-events-none opacity-0 group-hover:opacity-100 group-hover:pointer-events-auto transition-all duration-200 absolute right-0 top-full mt-2 z-40 w-96 max-w-[90vw] rounded-2xl border border-indigo-500/30 bg-slate-950/95 p-4 shadow-2xl backdrop-blur-xl space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-white">各平台 API Token 用量追蹤</span>
+                <span className="text-xs font-semibold text-white">{t('settings.tokenPopoverTitle')}</span>
                 <span className="text-[11px] font-mono text-indigo-300 tabular-nums">
-                  總計 {totalTokens.toLocaleString()}
+                  {t('settings.tokenPopoverTotal', { total: totalTokens.toLocaleString() })}
                 </span>
               </div>
               <p className="text-[11px] leading-relaxed text-slate-400">
-                Token 為 AI 計量單位。以下依不同平台分別累計，方便核對各家帳單：
+                {t('settings.tokenPopoverDesc')}
               </p>
 
               {byProvider.length === 0 ? (
                 <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-center text-[11px] text-slate-400">
-                  目前尚未產生 AI API 呼叫紀錄
+                  {t('settings.usageEmpty')}
                 </div>
               ) : (
                 <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
@@ -596,7 +609,7 @@ export function ModelSettingsPage() {
                                 : 'bg-cyan-500/15 text-cyan-300'
                             }`}
                           >
-                            {u.deployment === 'local' ? '本地免計費' : '雲端'}
+                            {u.deployment === 'local' ? t('settings.deploymentLocalFree') : t('settings.deploymentCloudShort')}
                           </span>
                         </div>
                         <span className="font-mono font-semibold text-indigo-300 tabular-nums shrink-0">
@@ -604,9 +617,12 @@ export function ModelSettingsPage() {
                         </span>
                       </div>
                       <div className="flex justify-between text-[10px] text-slate-400 tabular-nums">
-                        <span>呼叫 {u.calls} 次</span>
+                        <span>{t('settings.usageCalls', { calls: u.calls })}</span>
                         <span>
-                          輸入 {u.input_tokens.toLocaleString()} · 輸出 {u.output_tokens.toLocaleString()}
+                          {t('settings.usageInOut', {
+                            inTok: u.input_tokens.toLocaleString(),
+                            outTok: u.output_tokens.toLocaleString(),
+                          })}
                         </span>
                       </div>
                     </div>
@@ -623,7 +639,7 @@ export function ModelSettingsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Key className="h-4 w-4 text-indigo-400" />
-            全平台 API 設定
+            {t('settings.providersTitle')}
           </div>
           <div className="flex gap-2">
             <button
@@ -631,7 +647,7 @@ export function ModelSettingsPage() {
               onClick={() => setShowAddCustom((v) => !v)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3 py-2 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
             >
-              <Plus className="h-3.5 w-3.5" /> 新增自訂雲端平台
+              <Plus className="h-3.5 w-3.5" /> {t('settings.addCustomBtn')}
             </button>
             {renderSaveButton()}
           </div>
@@ -643,7 +659,7 @@ export function ModelSettingsPage() {
             className="rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-4 space-y-3"
           >
             <div className="text-xs font-semibold text-indigo-200">
-              接入任何自訂雲端平台（支援 OpenAI / Anthropic / Gemini 相容協定）
+              {t('settings.customFormTitle')}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <input
@@ -651,7 +667,7 @@ export function ModelSettingsPage() {
                 required
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="平台名稱（如 SiliconFlow / Azure）"
+                placeholder={t('settings.customNamePlaceholder')}
                 className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
               />
               <select
@@ -659,17 +675,17 @@ export function ModelSettingsPage() {
                 onChange={(e) => setNewProtocol(e.target.value as ProtocolType)}
                 className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
               >
-                <option value="openai_compatible">OpenAI 相容協定 (/chat/completions)</option>
-                <option value="anthropic">Anthropic 相容協定 (/messages)</option>
-                <option value="gemini">Google Gemini 相容協定</option>
-                <option value="ollama">本地 Ollama 協定</option>
+                <option value="openai_compatible">{t('settings.protoOpenai')}</option>
+                <option value="anthropic">{t('settings.protoAnthropic')}</option>
+                <option value="gemini">{t('settings.protoGemini')}</option>
+                <option value="ollama">{t('settings.protoOllama')}</option>
               </select>
               <input
                 type="text"
                 required
                 value={newBaseUrl}
                 onChange={(e) => setNewBaseUrl(e.target.value)}
-                placeholder="Base URL (例: https://api.siliconflow.cn/v1)"
+                placeholder={t('settings.customBaseUrlPlaceholder')}
                 className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
               />
               <input
@@ -677,7 +693,7 @@ export function ModelSettingsPage() {
                 required
                 value={newDefaultModel}
                 onChange={(e) => setNewDefaultModel(e.target.value)}
-                placeholder="模型 ID"
+                placeholder={t('settings.customModelIdPlaceholder')}
                 className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
               />
             </div>
@@ -686,14 +702,14 @@ export function ModelSettingsPage() {
                 type="password"
                 value={newApiKey}
                 onChange={(e) => setNewApiKey(e.target.value)}
-                placeholder="填入 API Key（本地端可留空）"
+                placeholder={t('settings.customKeyPlaceholder')}
                 className="flex-1 min-w-[220px] rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
               />
               <button
                 type="submit"
                 className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
               >
-                加入清單
+                {t('settings.addToListBtn')}
               </button>
             </div>
           </form>
@@ -723,15 +739,22 @@ export function ModelSettingsPage() {
                     </span>
                     {hasKey && (
                       <span className="text-emerald-400 inline-flex items-center gap-0.5 text-[10px] shrink-0">
-                        <CheckCircle2 className="h-3 w-3" /> 已設定
+                        <CheckCircle2 className="h-3 w-3" /> {t('settings.configuredBadge')}
                       </span>
                     )}
                     {pUsage && (
                       <span
-                        title={`累計呼叫 ${pUsage.calls} 次（輸入 ${pUsage.input_tokens.toLocaleString()} / 輸出 ${pUsage.output_tokens.toLocaleString()}）`}
+                        title={t('settings.providerUsageTitle', {
+                          calls: pUsage.calls,
+                          inTok: pUsage.input_tokens.toLocaleString(),
+                          outTok: pUsage.output_tokens.toLocaleString(),
+                        })}
                         className="rounded bg-indigo-500/15 border border-indigo-500/30 px-1.5 py-0.5 text-[10px] text-indigo-300 tabular-nums shrink-0"
                       >
-                        {formatCompactTokens(pUsage.total_tokens)} tok · {pUsage.calls}次
+                        {t('settings.providerUsageCompact', {
+                          tokens: formatCompactTokens(pUsage.total_tokens),
+                          calls: pUsage.calls,
+                        })}
                       </span>
                     )}
                   </div>
@@ -751,20 +774,20 @@ export function ModelSettingsPage() {
                       {tState.status === 'testing' ? (
                         <>
                           <Loader2 className="h-3 w-3 animate-spin" />
-                          測試中...
+                          {t('settings.testing')}
                         </>
                       ) : tState.status === 'ok' ? (
                         <>
                           <Check className="h-3 w-3 animate-bounce" />
-                          連線成功 ({tState.latencyMs}ms)
+                          {t('settings.testSuccessShort', { ms: tState.latencyMs ?? 0 })}
                         </>
                       ) : tState.status === 'error' ? (
                         <>
                           <XCircle className="h-3 w-3" />
-                          連線失敗
+                          {t('settings.testFailShort')}
                         </>
                       ) : (
-                        '測試連線'
+                        t('settings.testBtn')
                       )}
                     </button>
                     {p.is_custom && (
@@ -772,7 +795,7 @@ export function ModelSettingsPage() {
                         type="button"
                         onClick={() => handleDeleteCustom(p.id)}
                         className="text-slate-500 hover:text-rose-400"
-                        title="移除自訂平台"
+                        title={t('settings.removeCustomTooltip')}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -793,7 +816,7 @@ export function ModelSettingsPage() {
                           fetchProviderModels(p, { silent: true, apiKeyOverride: e.target.value })
                         }
                       }}
-                      placeholder="填入 API Key"
+                      placeholder={t('settings.apiKeyPlaceholder')}
                       className="rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
                     />
                   )}
@@ -804,7 +827,7 @@ export function ModelSettingsPage() {
                         p.id,
                         p.default_model,
                         (val) => updateProviderField(p.id, { default_model: val }),
-                        '模型名稱',
+                        t('settings.modelNamePlaceholder'),
                       )}
                     </div>
                     <button
@@ -812,7 +835,7 @@ export function ModelSettingsPage() {
                       disabled={Boolean(fetchingModels[p.id])}
                       onClick={() => fetchProviderModels(p)}
                       className="shrink-0 rounded-lg border border-slate-800 bg-slate-900/90 p-1.5 text-slate-400 hover:border-indigo-500/40 hover:text-indigo-300 disabled:opacity-50 transition"
-                      title="自動抓取此平台可用模型清單"
+                      title={t('settings.fetchModelsTooltip')}
                     >
                       <RefreshCw
                         className={`h-3.5 w-3.5 ${fetchingModels[p.id] ? 'animate-spin text-indigo-400' : ''}`}
@@ -833,17 +856,17 @@ export function ModelSettingsPage() {
                     <div className="relative group/baseurl shrink-0">
                       <button
                         type="button"
-                        aria-label="什麼是 API 端點連結"
+                        aria-label={t('settings.baseUrlHelpAria')}
                         className="rounded-lg border border-slate-800/80 bg-slate-900/60 p-1 text-slate-400 hover:text-indigo-300 transition"
                       >
                         <HelpCircle className="h-3.5 w-3.5" />
                       </button>
                       <div className="pointer-events-none opacity-0 group-hover/baseurl:opacity-100 group-focus-within/baseurl:opacity-100 transition-opacity duration-200 absolute right-0 bottom-full mb-2 w-72 rounded-xl border border-slate-700 bg-slate-950/95 p-3 text-[11px] text-slate-300 shadow-2xl z-30 leading-relaxed">
-                        <p className="font-semibold text-white mb-1">什麼是 API 端點連結（Base URL）？</p>
-                        <p>這是接收 AI 請求的伺服器根網址：</p>
+                        <p className="font-semibold text-white mb-1">{t('settings.baseUrlHelpTitle')}</p>
+                        <p>{t('settings.baseUrlHelpIntro')}</p>
                         <ul className="mt-1 space-y-0.5 text-slate-400 list-disc pl-3.5">
-                          <li>使用官方平台時，保留系統顯示的網址即可。</li>
-                          <li>若改用自架代理、中轉站、OpenRouter 或本地 Ollama / vLLM 相容端點，可在此替換為該服務的完整網址。</li>
+                          <li>{t('settings.baseUrlHelpItem1')}</li>
+                          <li>{t('settings.baseUrlHelpItem2')}</li>
                         </ul>
                       </div>
                     </div>
@@ -877,7 +900,7 @@ export function ModelSettingsPage() {
         <div className="flex items-center justify-between">
           <h2 className="text-base font-semibold text-white flex items-center gap-2">
             <Cpu className="h-4 w-4 text-violet-400" />
-            細分任務指派AI
+            {t('settings.tasksTitle')}
           </h2>
           {renderSaveButton()}
         </div>
@@ -920,7 +943,7 @@ export function ModelSettingsPage() {
                   >
                     {providers.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.deployment === 'local' ? '本地' : '雲端'} · {p.name}
+                        {p.deployment === 'local' ? t('settings.deploymentLocalShort') : t('settings.deploymentCloudShort')} · {p.name}
                       </option>
                     ))}
                   </select>
@@ -931,7 +954,7 @@ export function ModelSettingsPage() {
                       cfg.provider,
                       cfg.model,
                       (val) => requestTaskUpdate(item, { model: val }, `task:${item.task_type}`),
-                      '模型名稱',
+                      t('settings.modelNamePlaceholder'),
                       'rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none',
                       isEmbedding,
                     )}
@@ -948,9 +971,9 @@ export function ModelSettingsPage() {
                         })
                       }
                       className="rounded-xl border border-slate-700 px-2.5 py-2 text-[11px] text-slate-300 hover:bg-slate-800 whitespace-nowrap"
-                      title="套用本地候選模型"
+                      title={t('settings.tryLocalTooltip')}
                     >
-                      試切本地
+                      {t('settings.tryLocalBtn')}
                     </button>
                   )}
                 </div>
@@ -960,7 +983,7 @@ export function ModelSettingsPage() {
                     <div className="flex items-start gap-2">
                       <ShieldAlert className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
                       <span>
-                        提醒：此欄位對應獨立向量空間，切換模型儲存時將自動於背景重建個人書庫索引（兩項 Embedding 欄位無需使用相同模型）。
+                        {t('settings.embeddingReminder')}
                       </span>
                     </div>
                     <button
@@ -979,7 +1002,7 @@ export function ModelSettingsPage() {
                       ) : (
                         <RefreshCw className="h-3 w-3" />
                       )}
-                      立即重建此空間索引
+                      {t('settings.reindexNowBtn')}
                     </button>
                   </div>
                 )}
@@ -1004,15 +1027,15 @@ export function ModelSettingsPage() {
               </div>
               <div className="space-y-1.5 min-w-0">
                 <h3 className="text-base font-semibold text-white">
-                  確定要變更「{pendingEmbeddingChange.label}」的模型嗎？
+                  {t('settings.confirmEmbedTitle', { label: pendingEmbeddingChange.label })}
                 </h3>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  目前：<span className="font-mono text-slate-200">{pendingEmbeddingChange.prevProvider} / {pendingEmbeddingChange.prevModel}</span>
+                  {t('settings.confirmEmbedCurrent')}<span className="font-mono text-slate-200">{pendingEmbeddingChange.prevProvider} / {pendingEmbeddingChange.prevModel}</span>
                   <br />
-                  改為：<span className="font-mono text-amber-300">{pendingEmbeddingChange.nextProvider} / {pendingEmbeddingChange.nextModel}</span>
+                  {t('settings.confirmEmbedNext')}<span className="font-mono text-amber-300">{pendingEmbeddingChange.nextProvider} / {pendingEmbeddingChange.nextModel}</span>
                 </p>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  若切換此欄位使用的 Embedding 模型，請記得重新建立這個欄位的文獻索引，以免新舊模型維度或向量空間衝突。
+                  {t('settings.confirmEmbedDesc')}
                 </p>
               </div>
             </div>
@@ -1022,7 +1045,7 @@ export function ModelSettingsPage() {
                 onClick={() => setPendingEmbeddingChange(null)}
                 className="rounded-xl border border-slate-700 bg-slate-800/80 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
               >
-                取消
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -1046,7 +1069,7 @@ export function ModelSettingsPage() {
                 }}
                 className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500"
               >
-                確認切換
+                {t('settings.confirmSwitchBtn')}
               </button>
             </div>
           </div>

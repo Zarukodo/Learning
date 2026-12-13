@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,13 +43,14 @@ async def _get_or_create_profile(db: AsyncSession, user_id: str) -> UserProfile:
 
 @router.get("/models", response_model=ModelSettingsResponse)
 async def get_model_settings(
+    lang: str = Query(default="zh-TW"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     profile = await _get_or_create_profile(db, current_user.id)
     prefs = get_effective_model_prefs(profile)
     advisories, usage_summary = await ModelAdvisoryService.build_advisories(
-        db, current_user.id, prefs
+        db, current_user.id, prefs, lang=lang
     )
     providers_out = build_provider_list_out(prefs)
     api_keys_configured = {p.id: p.has_api_key for p in providers_out}
@@ -128,7 +129,7 @@ async def update_model_settings(
     await db.commit()
     await db.refresh(profile)
 
-    return await get_model_settings(current_user=current_user, db=db)
+    return await get_model_settings(lang="zh-TW", current_user=current_user, db=db)
 
 
 @router.post("/models/test")

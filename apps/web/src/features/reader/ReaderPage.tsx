@@ -20,6 +20,7 @@ import { apiFetch, streamSsePost } from '../../api/client'
 import { MarkdownMath } from '../../components/MarkdownMath'
 import { MermaidDiagram } from '../../components/MermaidDiagram'
 import { useAuthStore } from '../../stores/authStore'
+import { useI18nStore } from '../../stores/i18nStore'
 import {
   NormalizedRect,
   PdfHighlightItem,
@@ -105,6 +106,7 @@ export function ReaderPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { user } = useAuthStore()
+  const { locale, t } = useI18nStore()
 
   const [paper, setPaper] = useState<PaperDetail | null>(null)
   const [loading, setLoading] = useState(true)
@@ -129,7 +131,7 @@ export function ReaderPage() {
   const [webTranslationMode, setWebTranslationMode] = useState<WebTranslationMode>('off')
   const [videoTranslationMode, setVideoTranslationMode] = useState<VideoTranslationMode>('off')
   const [activeWebScopeKey, setActiveWebScopeKey] = useState<string>('')
-  const [targetLanguage, setTargetLanguage] = useState('繁體中文')
+  const [targetLanguage, setTargetLanguage] = useState(locale === 'en' ? 'English' : '繁體中文')
 
   // Selection bubble & Analogy Chat
   const [selectionBubble, setSelectionBubble] = useState<SelectionBubbleState | null>(null)
@@ -174,7 +176,7 @@ export function ReaderPage() {
         triggerMacro(false, data.id)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '無法載入內容')
+      setError(err instanceof Error ? err.message : t('reader.loadContentError'))
     } finally {
       setLoading(false)
     }
@@ -246,7 +248,7 @@ export function ReaderPage() {
       )
       setMacroArtifact(art)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '解析失敗')
+      setError(err instanceof Error ? err.message : t('reader.macroError'))
     } finally {
       setMacroLoading(false)
     }
@@ -262,7 +264,7 @@ export function ReaderPage() {
       })
       setAnchorArtifact(art)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '網絡掃描失敗')
+      setError(err instanceof Error ? err.message : t('reader.anchorsError'))
     } finally {
       setAnchorLoading(false)
     }
@@ -313,7 +315,7 @@ export function ReaderPage() {
         }))
       })
     } catch (err) {
-      setError(err instanceof Error ? err.message : '解析失敗')
+      setError(err instanceof Error ? err.message : t('reader.microError'))
     } finally {
       setMicroStreamingKey(null)
     }
@@ -335,7 +337,7 @@ export function ReaderPage() {
         setTranslationMode('panel')
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '翻譯本頁失敗')
+      setError(err instanceof Error ? err.message : t('reader.translatePageError'))
     } finally {
       setTranslatingPageNum(null)
     }
@@ -368,7 +370,7 @@ export function ReaderPage() {
         setVideoTranslationMode('bilingual')
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '翻譯失敗')
+      setError(err instanceof Error ? err.message : t('reader.translateError'))
     } finally {
       setTranslatingScope(false)
     }
@@ -411,7 +413,7 @@ export function ReaderPage() {
         },
       )
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '追問失敗'
+      const msg = err instanceof Error ? err.message : t('reader.askError')
       setChatHistory((curr) => {
         const copy = [...curr]
         copy[copy.length - 1] = { role: 'assistant', content: `⚠️ ${msg}` }
@@ -548,10 +550,10 @@ export function ReaderPage() {
   }, [translationsByKey, targetLanguage, activeWebScopeKey])
 
   if (loading) {
-    return <div className="p-12 text-center text-sm text-slate-400">載入閱讀室...</div>
+    return <div className="p-12 text-center text-sm text-slate-400">{t('reader.loadingDoc')}</div>
   }
   if (!paper) {
-    return <div className="p-12 text-center text-sm text-rose-300">{error || '找不到內容'}</div>
+    return <div className="p-12 text-center text-sm text-rose-300">{error || t('reader.notFound')}</div>
   }
 
   if (paper.parse_status === 'processing' || paper.parse_status === 'pending') {
@@ -566,7 +568,7 @@ export function ReaderPage() {
 
           <div className="space-y-2">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 px-3 py-1 text-xs text-indigo-300">
-              正在分析
+              {t('reader.parsingBadge')}
             </div>
             <h2 className="text-xl font-bold text-white">{paper.title}</h2>
             {paper.source_url && (
@@ -577,15 +579,15 @@ export function ReaderPage() {
           <div className="mx-auto max-w-md space-y-2 text-left text-xs text-slate-300 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
             <div className="flex items-center gap-2">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400 shrink-0" />
-              <span>1. 正在連線擷取目標內容（PDF / 網頁圖文 / 影片字幕或 AI 轉錄）</span>
+              <span>{t('reader.parsingStep1')}</span>
             </div>
             <div className="flex items-center gap-2 text-slate-400">
               <span className="h-3.5 w-3.5 inline-flex items-center justify-center">○</span>
-              <span>2. 解析中</span>
+              <span>{t('reader.parsingStep2')}</span>
             </div>
             <div className="flex items-center gap-2 text-slate-400">
               <span className="h-3.5 w-3.5 inline-flex items-center justify-center">○</span>
-              <span>3. 以「{user?.familiar_domains?.[0] || '你的熟悉領域'}」準備解析</span>
+              <span>{t('reader.parsingStep3', { domain: user?.familiar_domains?.[0] || t('reader.yourFamiliarDomain') })}</span>
             </div>
           </div>
 
@@ -593,7 +595,7 @@ export function ReaderPage() {
             to="/library"
             className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> 先回書庫逛逛（分析會在背景繼續完成）
+            <ArrowLeft className="h-3.5 w-3.5" /> {t('reader.backWhileParsing')}
           </Link>
         </div>
       </div>
@@ -607,13 +609,13 @@ export function ReaderPage() {
           <div className="flex items-start gap-3">
             <AlertTriangle className="h-6 w-6 text-amber-400 shrink-0 mt-0.5" />
             <div className="space-y-1.5">
-              <h2 className="text-lg font-bold text-white">無法自動讀取這個連結的內容</h2>
+              <h2 className="text-lg font-bold text-white">{t('reader.failedTitle')}</h2>
               <p className="text-xs text-slate-400 break-all">{paper.source_url}</p>
             </div>
           </div>
 
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100 leading-relaxed">
-            {paper.parse_error || '目標網站阻擋了自動讀取或內容格式不支援。'}
+            {paper.parse_error || t('reader.failedFallbackError')}
           </div>
 
           <div className="flex flex-wrap gap-3 justify-end pt-2">
@@ -621,7 +623,7 @@ export function ReaderPage() {
               to="/library"
               className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
             >
-              返回書庫
+              {t('reader.backToLibrary')}
             </Link>
             <button
               type="button"
@@ -631,7 +633,7 @@ export function ReaderPage() {
               }}
               className="rounded-xl bg-rose-600/80 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500"
             >
-              刪除此筆並重試其他連結
+              {t('reader.deleteAndRetry')}
             </button>
           </div>
         </div>
@@ -666,7 +668,7 @@ export function ReaderPage() {
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-3 text-xs text-slate-400">
             <Link to="/library" className="inline-flex items-center gap-1 hover:text-white">
-              <ArrowLeft className="h-3.5 w-3.5" /> 返回書庫
+              <ArrowLeft className="h-3.5 w-3.5" /> {t('reader.backToLibrary')}
             </Link>
             <span>·</span>
             <span className="rounded bg-slate-800 px-2 py-0.5 text-indigo-300">
@@ -680,9 +682,9 @@ export function ReaderPage() {
           <div className="flex rounded-xl bg-slate-950/80 p-1 border border-slate-800 text-xs">
             {(
               [
-                ['stardust', '待探索'],
-                ['star', '正在研讀'],
-                ['transformed', '已學會'],
+                ['stardust', t('reader.stageStardust')],
+                ['star', t('reader.stageStar')],
+                ['transformed', t('reader.stageTransformed')],
               ] as const
             ).map(([stageKey, label]) => (
               <button
@@ -706,7 +708,7 @@ export function ReaderPage() {
               rel="noreferrer"
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
             >
-              開啟原始連結 ↗
+              {t('reader.openSourceUrl')}
             </a>
           )}
         </div>
@@ -716,7 +718,7 @@ export function ReaderPage() {
         <div className="mb-4 flex items-center justify-between rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
           <span>⚠️ {error}</span>
           <Link to="/settings/models" className="underline font-semibold ml-3">
-            前往設定 API Key →
+            {t('reader.gotoApiSettings')}
           </Link>
         </div>
       )}
@@ -735,7 +737,7 @@ export function ReaderPage() {
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Sparkles className="h-4 w-4" /> 1. 解析
+              <Sparkles className="h-4 w-4" /> {t('reader.tabMacro')}
             </button>
             <button
               onClick={() => switchLayer('anchors')}
@@ -745,7 +747,7 @@ export function ReaderPage() {
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Anchor className="h-4 w-4" /> 2. 跨領域網絡
+              <Anchor className="h-4 w-4" /> {t('reader.tabAnchors')}
             </button>
             <button
               onClick={() => switchLayer('micro')}
@@ -757,10 +759,10 @@ export function ReaderPage() {
             >
               <Microscope className="h-4 w-4" />
               {paper.has_pdf
-                ? '3. 原文筆記'
+                ? t('reader.tabOriginal')
                 : isVideo
-                ? '3. 影片與逐字稿'
-                : '3. 原文筆記'}
+                ? t('reader.tabVideo')
+                : t('reader.tabOriginal')}
             </button>
           </div>
 
@@ -769,7 +771,7 @@ export function ReaderPage() {
             <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-indigo-300 flex items-center gap-1.5">
-                  <Layers className="h-3.5 w-3.5" /> 解析總覽
+                  <Layers className="h-3.5 w-3.5" /> {t('reader.macroTitle')}
                 </span>
                 <button
                   onClick={() => triggerMacro(true)}
@@ -777,7 +779,7 @@ export function ReaderPage() {
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:text-white disabled:opacity-40"
                 >
                   <RefreshCw className={`h-3 w-3 ${macroLoading ? 'animate-spin' : ''}`} />
-                  重新解析
+                  {t('reader.macroRegenerate')}
                 </button>
               </div>
 
@@ -785,7 +787,7 @@ export function ReaderPage() {
                 <div className="py-12 text-center space-y-3">
                   <Loader2 className="h-7 w-7 animate-spin text-indigo-400 mx-auto" />
                   <p className="text-sm text-slate-300">
-                    正在用「{user?.familiar_domains?.join('、') || '你的熟悉領域'}」的語言為你解析...
+                    {t('reader.macroGenerating', { domains: user?.familiar_domains?.join(locale === 'en' ? ', ' : '、') || t('reader.yourFamiliarDomain') })}
                   </p>
                 </div>
               ) : macroArtifact ? (
@@ -793,7 +795,7 @@ export function ReaderPage() {
                   {macroJson.one_line_hook && (
                     <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-4">
                       <div className="text-[11px] uppercase tracking-wider text-indigo-300 mb-1">
-                        一句話看懂這篇在幹嘛
+                        {t('reader.macroOneLiner')}
                       </div>
                       <div className="text-base font-semibold text-white leading-relaxed">
                         {macroJson.one_line_hook}
@@ -804,7 +806,7 @@ export function ReaderPage() {
                   {macroJson.familiar_analogy && (
                     <div className="rounded-xl border border-violet-500/30 bg-violet-500/10 p-4">
                       <div className="text-[11px] uppercase tracking-wider text-violet-300 mb-1">
-                        用你的認知母語解釋（{user?.familiar_domains?.join(' / ')}）
+                        {t('reader.macroAnalogyTarget', { domains: user?.familiar_domains?.join(' / ') || '' })}
                       </div>
                       <p className="text-sm text-slate-200 leading-relaxed">
                         {macroJson.familiar_analogy}
@@ -815,7 +817,7 @@ export function ReaderPage() {
                   <div className="grid sm:grid-cols-2 gap-4">
                     {macroJson.pain_point_story && (
                       <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-                        <div className="text-xs font-semibold text-slate-200 mb-1.5">核心結論</div>
+                        <div className="text-xs font-semibold text-slate-200 mb-1.5">{t('reader.macroContributions')}</div>
                         <p className="text-xs text-slate-300 leading-relaxed">
                           {macroJson.pain_point_story}
                         </p>
@@ -823,7 +825,7 @@ export function ReaderPage() {
                     )}
                     {macroJson.core_trick && (
                       <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-                        <div className="text-xs font-semibold text-slate-200 mb-1.5">關鍵研究</div>
+                        <div className="text-xs font-semibold text-slate-200 mb-1.5">{t('reader.macroGaps')}</div>
                         <p className="text-xs text-slate-300 leading-relaxed">
                           {macroJson.core_trick}
                         </p>
@@ -833,20 +835,20 @@ export function ReaderPage() {
 
                   {macroJson.mermaid_diagram && (
                     <div>
-                      <div className="text-xs font-medium text-slate-400 mb-2">直覺理解流程圖</div>
+                      <div className="text-xs font-medium text-slate-400 mb-2">{t('reader.macroFlowchart')}</div>
                       <MermaidDiagram chart={macroJson.mermaid_diagram} />
                     </div>
                   )}
 
                   {macroJson.worth_deep_reading_for && (
                     <div className="rounded-xl border border-emerald-500/20 bg-emerald-950/20 px-4 py-3 text-xs text-emerald-200">
-                      🎯 <strong>誰適合花時間深讀：</strong> {macroJson.worth_deep_reading_for}
+                      🎯 <strong>{t('reader.macroWorthFor')}</strong> {macroJson.worth_deep_reading_for}
                     </div>
                   )}
                 </div>
               ) : (
                 <div className="py-10 text-center text-xs text-slate-400">
-                  尚未產生解析，請確認 API Key 設定後點擊「重新解析」。
+                  {t('reader.macroEmptyHint')}
                 </div>
               )}
             </div>
@@ -857,9 +859,9 @@ export function ReaderPage() {
             <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-sm font-semibold text-white">書庫歷史錨點比對</h2>
+                  <h2 className="text-sm font-semibold text-white">{t('reader.anchorsTitle')}</h2>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    自動檢索你過去匯入或研讀的文獻，建立跨領域網絡。
+                    {t('reader.anchorsDesc')}
                   </p>
                 </div>
                 <button
@@ -868,14 +870,14 @@ export function ReaderPage() {
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
                 >
                   <RefreshCw className={`h-3 w-3 ${anchorLoading ? 'animate-spin' : ''}`} />
-                  重新比對
+                  {t('reader.anchorsRegenerate')}
                 </button>
               </div>
 
               {anchorLoading ? (
                 <div className="py-10 text-center text-sm text-slate-400">
                   <Loader2 className="h-6 w-6 animate-spin text-indigo-400 mx-auto mb-2" />
-                  正在對照個人書庫...
+                  {t('reader.anchorsGenerating')}
                 </div>
               ) : anchorArtifact?.content_json?.anchors?.length ? (
                 <div className="space-y-3">
@@ -892,7 +894,7 @@ export function ReaderPage() {
                           to={`/papers/${anc.related_paper_id}`}
                           className="text-xs text-indigo-400 hover:underline"
                         >
-                          跳轉對照文獻 →
+                          {t('reader.anchorsJump')}
                         </Link>
                       </div>
                       <div className="text-sm font-semibold text-white">{anc.related_title}</div>
@@ -902,7 +904,7 @@ export function ReaderPage() {
                 </div>
               ) : (
                 <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-5 text-xs text-slate-300 leading-relaxed">
-                  {anchorArtifact?.content_md || '多匯入幾篇跨領域文獻後，這裡就會自動長出新舊知識的網絡錨點！'}
+                  {anchorArtifact?.content_md || t('reader.anchorsEmpty')}
                 </div>
               )}
             </div>
@@ -1024,10 +1026,10 @@ export function ReaderPage() {
             <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <MessageSquarePlus className="h-4 w-4 text-violet-400" />
-                <span className="text-sm font-semibold text-white">追問</span>
+                <span className="text-sm font-semibold text-white">{t('reader.sidebarTitle')}</span>
               </div>
               <span className="text-[11px] text-slate-400">
-                認知母語：{user?.familiar_domains?.[0] || '未設定'}
+                {t('reader.sidebarFamiliar', { domain: user?.familiar_domains?.[0] || t('reader.sidebarUnset') })}
               </span>
             </div>
 
@@ -1043,7 +1045,7 @@ export function ReaderPage() {
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
-                <div className="text-[10px] text-indigo-300 mb-1">已鎖定引文段落：</div>
+                <div className="text-[10px] text-indigo-300 mb-1">{t('reader.chatQuoteLabel')}</div>
                 <div className="line-clamp-3 pr-4 italic">"{activeQuote}"</div>
               </div>
             )}
@@ -1052,9 +1054,7 @@ export function ReaderPage() {
               {chatHistory.length === 0 ? (
                 <div className="py-8 text-center space-y-2 text-xs text-slate-400">
                   <Sparkles className="h-6 w-6 text-violet-400/60 mx-auto" />
-                  <p>
-                    <strong>反白原版文件、圖文網頁或影片逐字稿</strong>，就能立即解析並留下螢光筆記號！
-                  </p>
+                  <p>{t('reader.chatEmptyRich')}</p>
                 </div>
               ) : (
                 chatHistory.map((m, idx) => (
@@ -1077,7 +1077,7 @@ export function ReaderPage() {
                               }
                               className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200"
                             >
-                              <Bookmark className="h-3 w-3" /> 釘選為個人筆記
+                              <Bookmark className="h-3 w-3" /> {t('reader.saveReplyAsNote')}
                             </button>
                           </div>
                         )}
@@ -1094,7 +1094,7 @@ export function ReaderPage() {
                 <div className="pt-3 border-t border-slate-800 space-y-2">
                   <div className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
                     <Bookmark className="h-3.5 w-3.5 text-amber-400" />
-                    已保存筆記與畫線 ({savedNotes.length})
+                    {t('reader.savedNotesHeading', { count: savedNotes.length })}
                   </div>
                   {savedNotes.map((n) => (
                     <div
@@ -1108,22 +1108,22 @@ export function ReaderPage() {
                           className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200"
                         >
                           {n.content_json?.pdf_highlight?.page ? (
-                            <>定位至 PDF 第 {n.content_json.pdf_highlight.page} 頁 →</>
+                            <>{t('reader.jumpPdfPage', { page: n.content_json.pdf_highlight.page })}</>
                           ) : typeof n.content_json?.start_sec === 'number' ? (
                             <>
-                              <Play className="h-3 w-3" /> 跳至影片{' '}
+                              <Play className="h-3 w-3" /> {t('reader.jumpVideoTime')}{' '}
                               {Math.floor(n.content_json.start_sec / 60)}:
                               {String(Math.floor(n.content_json.start_sec % 60)).padStart(2, '0')}
                             </>
                           ) : (
-                            <>定位至原文段落 →</>
+                            <>{t('reader.jumpWebQuote')}</>
                           )}
                         </button>
                         <button
                           type="button"
                           onClick={() => deleteNote(n.id)}
                           className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 transition"
-                          title="刪除筆記/畫線"
+                          title={t('reader.deleteNoteTooltip')}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -1141,7 +1141,7 @@ export function ReaderPage() {
                 value={questionInput}
                 onChange={(e) => setQuestionInput(e.target.value)}
                 disabled={chatStreaming}
-                placeholder="輸入問題深入研讀..."
+                placeholder={t('reader.chatPlaceholder')}
                 className="flex-1 rounded-xl border border-slate-700 bg-slate-950/80 px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
               />
               <button
@@ -1170,13 +1170,13 @@ export function ReaderPage() {
               askWithQuote(
                 selectionBubble.text,
                 selectionBubble.blockId,
-                '請用我最熟悉的領域，白話解釋這段話在解決什麼問題？',
+                t('reader.selectionExplainPrompt'),
                 meta,
               )
             }}
             className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
           >
-            ✨ 用我熟悉的用語解釋
+            {t('reader.selectionExplainBtn')}
           </button>
           {matchingHighlight ? (
             <button
@@ -1186,7 +1186,7 @@ export function ReaderPage() {
               }}
               className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200 hover:bg-rose-500/20 hover:border-rose-500/40 hover:text-rose-200 transition"
             >
-              🧹 清除畫線記號
+              {t('reader.selectionClearHighlight')}
             </button>
           ) : (
             <button
@@ -1198,7 +1198,7 @@ export function ReaderPage() {
               }}
               className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800"
             >
-              🖍️ 畫線收藏
+              {t('reader.selectionSaveHighlight')}
             </button>
           )}
         </div>

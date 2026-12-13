@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Coins, Globe, HelpCircle, Search } from 'lucide-react'
+import { useI18nStore } from '../stores/i18nStore'
 
 export interface LanguageOption {
   value: string
@@ -71,6 +72,7 @@ interface LanguagePickerProps {
 }
 
 export function LanguagePicker({ value, onChange, showCostHint = true }: LanguagePickerProps) {
+  const t = useI18nStore((s) => s.t)
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const wrapRef = useRef<HTMLDivElement | null>(null)
@@ -106,7 +108,7 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
           type="button"
           onClick={() => setOpen((v) => !v)}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 hover:border-cyan-500/50 hover:text-white transition"
-          title="選擇解析目標語言（支援 50+ 國語言與自訂輸入）"
+          title={t('reader.langPickerTooltip')}
         >
           <Globe className="h-3.5 w-3.5 text-cyan-400" />
           <span className="max-w-[120px] truncate">{selectedLabel}</span>
@@ -131,7 +133,7 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
                     setSearch('')
                   }
                 }}
-                placeholder="搜尋語言或輸入任意語言..."
+                placeholder={t('reader.langPickerSearchPlaceholder')}
                 className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
               />
             </div>
@@ -170,7 +172,7 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
                   }}
                   className="w-full rounded-lg border border-dashed border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-left text-xs text-cyan-300 hover:bg-cyan-500/20"
                 >
-                  使用自訂語言：「{search.trim()}」
+                  {t('reader.langPickerUseCustom', { lang: search.trim() })}
                 </button>
               )}
             </div>
@@ -182,7 +184,7 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
         <div className="group relative inline-flex items-center">
           <button
             type="button"
-            aria-label="解析 API 消耗說明"
+            aria-label={t('reader.langPickerCostAria')}
             className="rounded-full p-1 text-amber-300/80 hover:bg-amber-500/15 hover:text-amber-200 transition cursor-help"
           >
             <HelpCircle className="h-3.5 w-3.5" />
@@ -191,13 +193,13 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
           <div className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 absolute left-0 top-full mt-2 z-50 w-72 rounded-xl border border-amber-500/35 bg-slate-950/98 p-3.5 shadow-2xl backdrop-blur-xl space-y-1.5">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
               <Coins className="h-3.5 w-3.5 shrink-0" />
-              <span>解析會消耗 AI 模型 API 額度</span>
+              <span>{t('reader.langPickerCostTitle')}</span>
             </div>
             <p className="text-[11px] leading-relaxed text-slate-300">
-              執行解析時會呼叫你在「AI 模型顧問」設定的模型 API 並計算 Token 用量（每批最多 25 段）。
+              {t('reader.langPickerCostDesc')}
             </p>
             <p className="text-[10px] leading-relaxed text-slate-400">
-              💡 解析結果會依語言自動快取在本機資料庫中，重複開啟或切換回已翻過的語言<strong>不會重複扣款</strong>；若需零雲端費用，可於設定改用本地 Ollama。
+              💡 {t('reader.langPickerCostTip')}
             </p>
           </div>
         </div>

@@ -9,10 +9,12 @@ import { OnboardingPage } from './features/onboarding/OnboardingPage'
 import { ReaderPage } from './features/reader/ReaderPage'
 import { ModelSettingsPage } from './features/settings/ModelSettingsPage'
 import { useAuthStore } from './stores/authStore'
+import { useI18nStore } from './stores/i18nStore'
 
 function AuthCallbackPage() {
   const [params] = useSearchParams()
   const { setToken, fetchMe } = useAuthStore()
+  const t = useI18nStore((s) => s.t)
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -30,13 +32,14 @@ function AuthCallbackPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center text-sm text-slate-300">
-      正在完成 Google 帳號驗證...
+      {t('nav.googleAuthCallback')}
     </div>
   )
 }
 
 function ProtectedApp() {
   const { token, user, loading, fetchMe } = useAuthStore()
+  const { t, syncWithProfile } = useI18nStore()
   const location = useLocation()
 
   useEffect(() => {
@@ -45,13 +48,20 @@ function ProtectedApp() {
     }
   }, [token, user, fetchMe])
 
+  useEffect(() => {
+    const profileLang = (user?.reading_preferences as { language?: string } | undefined)?.language
+    if (user && profileLang) {
+      void syncWithProfile(profileLang)
+    }
+  }, [user, syncWithProfile])
+
   if (!token) {
     return <Navigate to="/auth" replace />
   }
   if (loading || !user) {
     return (
       <div className="min-h-screen flex items-center justify-center text-sm text-slate-400">
-        正在喚醒個人學術星雲...
+        {t('nav.wakingUp')}
       </div>
     )
   }
@@ -68,6 +78,11 @@ function ProtectedApp() {
 
 export default function App() {
   const { token, user } = useAuthStore()
+  const initialized = useI18nStore((s) => s.initialized)
+
+  if (!initialized) {
+    return <div className="min-h-screen bg-slate-950" />
+  }
 
   return (
     <BrowserRouter>

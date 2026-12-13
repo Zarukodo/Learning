@@ -2,7 +2,9 @@ import { FormEvent, useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Sparkles, Compass, Layers, Share2, Mail, KeyRound } from 'lucide-react'
 import { apiFetch } from '../../api/client'
+import { LocaleSwitcher } from '../../components/LocaleSwitcher'
 import { useAuthStore } from '../../stores/authStore'
+import { useI18nStore } from '../../stores/i18nStore'
 
 interface AuthProviders {
   password_enabled: boolean
@@ -28,17 +30,18 @@ export function AuthPage() {
 
   const [searchParams] = useSearchParams()
   const { setToken, fetchMe } = useAuthStore()
+  const t = useI18nStore((s) => s.t)
   const navigate = useNavigate()
 
   useEffect(() => {
     const oauthErr = searchParams.get('error')
     if (oauthErr) {
-      setError(`Google 登入未完成：${oauthErr}`)
+      setError(t('auth.googleIncomplete', { error: oauthErr }))
     }
     apiFetch<AuthProviders>('/api/v1/auth/providers')
       .then(setProviders)
       .catch(() => {})
-  }, [searchParams])
+  }, [searchParams, t])
 
   const handlePasswordOrRegister = async (e: FormEvent) => {
     e.preventDefault()
@@ -59,7 +62,7 @@ export function AuthPage() {
       await fetchMe()
       navigate(res.onboarding_completed ? '/library' : '/onboarding')
     } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失敗')
+      setError(err instanceof Error ? err.message : t('auth.actionFailed'))
     } finally {
       setSubmitting(false)
     }
@@ -67,7 +70,7 @@ export function AuthPage() {
 
   const handleRequestOtp = async () => {
     if (!email.trim()) {
-      setError('請先輸入 Email 地址')
+      setError(t('auth.needEmail'))
       return
     }
     setError('')
@@ -81,7 +84,7 @@ export function AuthPage() {
       setOtpSent(true)
       setInfoMsg(res.message)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '寄送驗證碼失敗')
+      setError(err instanceof Error ? err.message : t('auth.sendOtpFailed'))
     } finally {
       setSubmitting(false)
     }
@@ -107,7 +110,7 @@ export function AuthPage() {
       await fetchMe()
       navigate(res.onboarding_completed ? '/library' : '/onboarding')
     } catch (err) {
-      setError(err instanceof Error ? err.message : '驗證失敗')
+      setError(err instanceof Error ? err.message : t('auth.verifyFailed'))
     } finally {
       setSubmitting(false)
     }
@@ -115,46 +118,49 @@ export function AuthPage() {
 
   const handleGoogleLogin = () => {
     if (!providers.google_enabled) {
-      setError('目前伺服器尚未設定 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET，設定後即可一鍵以 Google 帳號登入。')
+      setError(t('auth.googleOauthMissing'))
       return
     }
     window.location.href = '/api/v1/auth/google/login'
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 sm:p-8">
+    <div className="relative min-h-screen flex items-center justify-center p-4 sm:p-8">
+      <div className="absolute top-4 right-4 sm:top-6 sm:right-8">
+        <LocaleSwitcher />
+      </div>
       <div className="grid w-full max-w-5xl grid-cols-1 lg:grid-cols-12 gap-8 items-center">
         {/* Left Vision Showcase */}
         <div className="lg:col-span-7 space-y-6 pr-2">
           <div className="inline-flex items-center gap-2 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">
             <Sparkles className="h-3.5 w-3.5" />
-            專屬你的跨領域知識網絡
+            {t('auth.badge')}
           </div>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white leading-tight">
-            連結所有看過的文章或影片，<br />
+            {t('auth.heroTitleLine1')}<br />
             <span className="bg-gradient-to-r from-indigo-400 via-violet-300 to-cyan-300 bg-clip-text text-transparent">
-              長出你自己的知識網絡
+              {t('auth.heroTitleHighlight')}
             </span>
           </h1>
           <p className="text-slate-300 leading-relaxed max-w-xl">
-            透過 AI，將你看過的文章、影片、筆記與想法，串成一個跨領域的知識網絡。<br />
+            {t('auth.heroDesc')}<br />
           </p>
 
           <div className="grid sm:grid-cols-3 gap-4 pt-2">
             <div className="rounded-xl border border-slate-800/80 bg-slate-900/50 p-4">
               <Compass className="h-5 w-5 text-indigo-400 mb-2" />
-              <div className="text-sm font-semibold text-slate-100">建立底層思維</div>
-              <p className="mt-1 text-xs text-slate-400">打破領域界線，建立跨領域的思考框架。</p>
+              <div className="text-sm font-semibold text-slate-100">{t('auth.feature1Title')}</div>
+              <p className="mt-1 text-xs text-slate-400">{t('auth.feature1Desc')}</p>
             </div>
             <div className="rounded-xl border border-slate-800/80 bg-slate-900/50 p-4">
               <Layers className="h-5 w-5 text-violet-400 mb-2" />
-              <div className="text-sm font-semibold text-slate-100">降維打擊</div>
-              <p className="mt-1 text-xs text-slate-400">將複雜的專業術語轉換為易於理解的語言。</p>
+              <div className="text-sm font-semibold text-slate-100">{t('auth.feature2Title')}</div>
+              <p className="mt-1 text-xs text-slate-400">{t('auth.feature2Desc')}</p>
             </div>
             <div className="rounded-xl border border-slate-800/80 bg-slate-900/50 p-4">
               <Share2 className="h-5 w-5 text-cyan-400 mb-2" />
-              <div className="text-sm font-semibold text-slate-100">知識帶得走</div>
-              <p className="mt-1 text-xs text-slate-400">筆記可隨時匯出為 Markdown。</p>
+              <div className="text-sm font-semibold text-slate-100">{t('auth.feature3Title')}</div>
+              <p className="mt-1 text-xs text-slate-400">{t('auth.feature3Desc')}</p>
             </div>
           </div>
         </div>
@@ -186,15 +192,15 @@ export function AuthPage() {
                   d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
                 />
               </svg>
-              使用 Google 帳號繼續
+              {t('auth.googleLogin')}
               {!providers.google_enabled && (
-                <span className="text-[10px] font-normal text-slate-500">(待設定 OAuth)</span>
+                <span className="text-[10px] font-normal text-slate-500">{t('auth.googlePendingOauth')}</span>
               )}
             </button>
 
             <div className="relative flex items-center py-1">
               <div className="flex-grow border-t border-slate-800" />
-              <span className="mx-3 shrink text-[11px] text-slate-500">或使用 Email</span>
+              <span className="mx-3 shrink text-[11px] text-slate-500">{t('auth.orEmail')}</span>
               <div className="flex-grow border-t border-slate-800" />
             </div>
 
@@ -210,7 +216,7 @@ export function AuthPage() {
                   mode === 'login' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                密碼登入
+                {t('auth.tabPassword')}
               </button>
               <button
                 type="button"
@@ -223,7 +229,7 @@ export function AuthPage() {
                   mode === 'otp' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                驗證碼登入
+                {t('auth.tabOtp')}
               </button>
               <button
                 type="button"
@@ -236,21 +242,21 @@ export function AuthPage() {
                   mode === 'register' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                註冊帳號
+                {t('auth.tabRegister')}
               </button>
             </div>
 
             {mode === 'otp' ? (
               <form onSubmit={handleVerifyOtp} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">Email 信箱</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">{t('auth.emailLabel')}</label>
                   <div className="flex gap-2">
                     <input
                       type="email"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
+                      placeholder={t('auth.emailPlaceholder')}
                       className="flex-1 rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
                     />
                     <button
@@ -260,7 +266,7 @@ export function AuthPage() {
                       className="inline-flex items-center gap-1 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3 py-2 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25 whitespace-nowrap"
                     >
                       <Mail className="h-3.5 w-3.5" />
-                      {otpSent ? '重寄' : '寄送驗證碼'}
+                      {otpSent ? t('auth.resendOtp') : t('auth.sendOtp')}
                     </button>
                   </div>
                 </div>
@@ -269,26 +275,26 @@ export function AuthPage() {
                   <>
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                        6 位數驗證碼
+                        {t('auth.otpLabel')}
                       </label>
                       <input
                         type="text"
                         required
                         value={otpCode}
                         onChange={(e) => setOtpCode(e.target.value)}
-                        placeholder="輸入信箱收到的驗證碼"
+                        placeholder={t('auth.otpPlaceholder')}
                         className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none tracking-widest"
                       />
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                        顯示名稱（首次登入選填）
+                        {t('auth.displayNameOptionalLabel')}
                       </label>
                       <input
                         type="text"
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
-                        placeholder="例如：Alex"
+                        placeholder={t('auth.displayNamePlaceholder')}
                         className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
                       />
                     </div>
@@ -313,7 +319,7 @@ export function AuthPage() {
                     className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 hover:from-indigo-500 hover:to-violet-500 transition disabled:opacity-50"
                   >
                     <KeyRound className="h-4 w-4" />
-                    {submitting ? '驗證中...' : '驗證並登入'}
+                    {submitting ? t('auth.verifying') : t('auth.verifyOtpLogin')}
                   </button>
                 )}
               </form>
@@ -322,40 +328,40 @@ export function AuthPage() {
                 {mode === 'register' && (
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                      帳號名稱
+                      {t('auth.displayNameLabel')}
                     </label>
                     <input
                       type="text"
                       required
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="例如：Alex"
+                      placeholder={t('auth.displayNamePlaceholder')}
                       className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
                     />
                   </div>
                 )}
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">Email</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">{t('auth.emailSimpleLabel')}</label>
                   <input
                     type="email"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
+                    placeholder={t('auth.emailPlaceholder')}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">密碼</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">{t('auth.passwordLabel')}</label>
                   <input
                     type="password"
                     required
                     minLength={6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="至少 6 個字元"
+                    placeholder={t('auth.passwordMinHint')}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
@@ -371,7 +377,7 @@ export function AuthPage() {
                   disabled={submitting}
                   className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 hover:from-indigo-500 hover:to-violet-500 transition disabled:opacity-50"
                 >
-                  {submitting ? '處理中...' : mode === 'login' ? '進入書庫' : '註冊'}
+                  {submitting ? t('auth.processing') : mode === 'login' ? t('auth.loginButton') : t('auth.registerButton')}
                 </button>
               </form>
             )}

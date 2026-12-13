@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { apiFetch, getStoredToken } from '../api/client'
+import { useI18nStore } from './i18nStore'
 
 export interface CatalogPaperSummary {
   id: string
@@ -149,7 +150,7 @@ export const useDiscoveryStore = create<DiscoveryStoreState>((set, get) => {
       } catch (err) {
         set({
           loadingDaily: false,
-          error: err instanceof Error ? err.message : '無法載入每日探索推薦',
+          error: err instanceof Error ? err.message : useI18nStore.getState().t('discovery.loadError'),
         })
       }
     },
@@ -171,11 +172,11 @@ export const useDiscoveryStore = create<DiscoveryStoreState>((set, get) => {
           if (prevStatus === 'running' && st.status === 'completed') {
             await get().fetchDaily()
             set({
-              statusMsg: st.message || `探索完成，已更新 ${st.result_count} 篇推薦。`,
+              statusMsg: st.message || useI18nStore.getState().t('discovery.completedMsg', { count: st.result_count }),
               error: '',
             })
           } else if (prevStatus === 'running' && st.status === 'failed') {
-            set({ error: st.error || '探索失敗，請檢查 AI 金鑰或網路連線。' })
+            set({ error: st.error || useI18nStore.getState().t('discovery.failedMsg') })
           }
         }
       } catch {
@@ -212,7 +213,7 @@ export const useDiscoveryStore = create<DiscoveryStoreState>((set, get) => {
           set({ statusMsg: st.message })
         }
       } catch (err) {
-        set({ error: err instanceof Error ? err.message : '啟動探索失敗' })
+        set({ error: err instanceof Error ? err.message : useI18nStore.getState().t('discovery.startFailedMsg') })
       }
     },
 

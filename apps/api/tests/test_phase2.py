@@ -1027,6 +1027,69 @@ async def test_async_refresh_status_and_delete_isolation(monkeypatch):
         assert len(b_cat_ids) >= 3
 
 
+@pytest.mark.asyncio
+async def test_ui_language_persistence_and_ai_sync(monkeypatch):
+    seen_prompts: list[dict] = []
+    fake_complete, fake_embed, _ = _make_mock_handlers()
 
+    async def spy_complete(**kwargs):
+        seen_prompts.append(
+            {
+                "prompt": kwargs.get("prompt", ""),
+                "system_prompt": kwargs.get("system_prompt", ""),
+            }
+        )
+        return await fake_complete(**kwargs)
 
+    monkeypatch.setattr(model_router, "complete", spy_complete)
+    monkeypatch.setattr(model_router, "embed", fake_embed)
+    _install_mock_http(monkeypatch)
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r_reg = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "lang_en@example.com", "password": "password123", "display_name": "LangTester"},
+        )
+        headers = {"Authorization": f"Bearer {r_reg.json()['access_token']}"}
+
+        # Switch UI language to English
+        r_lang = await client.put(
+            "/api/v1/profile/language",
+            headers=headers,
+            json={"language": "en"},
+        )
+        assert r_lang.status_code == 200
+        assert r_lang.json()["language"] == "en"
+        assert r_lang.json()["reading_preferences"]["language"] == "en"
+
+        # Verify persisted via /auth/me
+        r_me = await client.get("/api/v1/auth/me", headers=headers)
+        assert r_me.status_code == 200
+        assert r_me.json()["reading_preferences"]["language"] == "en"
+
+        # Verify English advisories in /settings/models?lang=en
+        r_adv = await client.get("/api/v1/settings/models?lang=en", headers=headers)
+        assert r_adv.status_code == 200
+        labels = {a["task_type"]: a["label"] for a in r_adv.json()["advisories"]}
+        assert labels["macro_overview"] == "15s Macro Overview"
+
+        # Taste refresh uses English prompts
+        seen_prompts.clear()
+        r_taste = await client.get("/api/v1/taste/profile?refresh=true", headers=headers)
+        assert r_taste.status_code == 200
+        assert "primarily explore" in r_taste.json()["taste_summary_md"]
+
+        # Paper macro overview uses English prompt when language=en
+        r_imp = await client.post(
+            "/api/v1/papers/import",
+            headers=headers,
+            files={"file": ("swarm.md", b"# Swarm Routing\nDecentralized nodes coordinate locally.", "text/markdown")},
+        )
+        assert r_imp.status_code in (200, 201)
+        pid = r_imp.json()["id"]
+        seen_prompts.clear()
+        r_macro = await client.post(f"/api/v1/papers/{pid}/macro", headers=headers)
+        assert r_macro.status_code == 200
+        assert any("natural English" in p["system_prompt"] for p in seen_prompts)
 

@@ -9,16 +9,17 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.i18n import is_english, resolve_user_lang
 from app.core.model_router import ModelConfigError, get_effective_model_prefs, model_router
 from app.models.discovery import DailyRecommendation, PublicCatalogPaper
 from app.models.event import InteractionEvent
 from app.models.paper import Paper, PaperBlock, PaperSkeleton
 from app.models.user import UserProfile
 from app.prompts.phase2_prompts import (
-    CATALOG_PREVIEW_SYSTEM_PROMPT,
-    ISOMORPHIC_RERANK_SYSTEM_PROMPT,
     build_catalog_preview_prompt,
     build_isomorphic_rerank_prompt,
+    get_catalog_preview_system_prompt,
+    get_rerank_system_prompt,
 )
 from app.services.isomorphism.embedding_service import (
     cosine_similarity,
@@ -575,6 +576,7 @@ async def generate_daily_recommendations_for_user(
             len(combined),
             len(combined),
         )
+    lang = resolve_user_lang(profile)
     llm_cards: dict[str, dict[str, Any]] = {}
     try:
         seed_digest = "\n".join(f"- 《{s['title']}》({s['discipline']})" for s in seeds[:4])
@@ -590,11 +592,12 @@ async def generate_daily_recommendations_for_user(
             user_context=_build_user_context_str(profile),
             seed_digest=seed_digest,
             candidates_digest=cand_digest,
+            lang=lang,
         )
         res = await model_router.complete(
             task_type="macro_overview",
             prompt=prompt,
-            system_prompt=ISOMORPHIC_RERANK_SYSTEM_PROMPT,
+            system_prompt=get_rerank_system_prompt(lang),
             prefs=prefs,
             response_schema=RerankBatchSchema.model_json_schema(),
             db=db,
@@ -722,15 +725,17 @@ async def generate_catalog_preview(
     rec: DailyRecommendation,
 ) -> dict[str, Any]:
     """Generate and cache macro preview for a recommendation card without importing into papers."""
-    if rec.preview_json:
-        return rec.preview_json
-
     cp = (
         await db.execute(select(PublicCatalogPaper).where(PublicCatalogPaper.id == rec.catalog_paper_id))
     ).scalar_one()
     profile = (
         await db.execute(select(UserProfile).where(UserProfile.user_id == user_id))
     ).scalar_one_or_none()
+    lang = resolve_user_lang(profile)
+    use_en = is_english(lang)
+    if rec.preview_json and (rec.preview_json.get("_lang") or "zh-TW") == lang:
+        return rec.preview_json
+
     prefs = get_effective_model_prefs(profile)
 
     preview_data: dict[str, Any]
@@ -743,11 +748,12 @@ async def generate_catalog_preview(
             abstract=cp.abstract,
             core_tension=cp.core_tension,
             mechanism_pattern=cp.mechanism_pattern,
+            lang=lang,
         )
         res = await model_router.complete(
             task_type="macro_overview",
             prompt=prompt,
-            system_prompt=CATALOG_PREVIEW_SYSTEM_PROMPT,
+            system_prompt=get_catalog_preview_system_prompt(lang),
             prefs=prefs,
             response_schema=CatalogPreviewSchema.model_json_schema(),
             db=db,
@@ -764,15 +770,32 @@ async def generate_catalog_preview(
             "familiar_analogy": str(parsed.get("familiar_analogy") or ""),
             "worth_deep_reading_for": str(parsed.get("worth_deep_reading_for") or ""),
             "model_used": f"{res.provider}/{res.model}",
+            "_lang": lang,
         }
     except ModelConfigError:
         preview_data = {
             "one_line_hook": cp.core_tension or cp.title,
-            "pain_point_story": cp.abstract[:320] or "這篇論文探討一個跨領域結構性瓶頸。",
-            "core_trick": cp.mechanism_pattern or "以去領域化機制重組系統動態。",
+            "pain_point_story": cp.abstract[:320]
+            or (
+                "This paper addresses a structural bottleneck across domains."
+                if use_en
+                else "這篇論文探討一個跨領域結構性瓶頸。"
+            ),
+            "core_trick": cp.mechanism_pattern
+            or (
+                "Reorganizes system dynamics using a transferable mechanism."
+                if use_en
+                else "以去領域化機制重組系統動態。"
+            ),
             "familiar_analogy": cp.abstract_analogy or (rec.plain_reason_json or {}).get("new_perspective", ""),
-            "worth_deep_reading_for": cp.constraints_and_tradeoffs or "適合希望從跨領域解法獲得架構靈感的研究者。",
+            "worth_deep_reading_for": cp.constraints_and_tradeoffs
+            or (
+                "Helpful for researchers seeking structural inspiration from other fields."
+                if use_en
+                else "適合希望從跨領域解法獲得架構靈感的研究者。"
+            ),
             "model_used": model_used,
+            "_lang": lang,
         }
     except Exception as exc:
         logger.warning("Preview generation fallback for rec %s: %s", rec.id, exc)

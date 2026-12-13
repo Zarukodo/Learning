@@ -50,7 +50,7 @@ export async function apiDownloadBlob(path: string): Promise<Blob> {
   }
   const res = await fetch(path, { headers })
   if (!res.ok) {
-    throw new Error(`下載失敗 (HTTP ${res.status})`)
+    throw new Error(`Download failed (HTTP ${res.status})`)
   }
   return res.blob()
 }

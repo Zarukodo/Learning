@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { apiFetch } from '../../api/client'
 import { useAuthStore } from '../../stores/authStore'
+import { useI18nStore } from '../../stores/i18nStore'
 
 export interface PaperListItem {
   id: string
@@ -38,23 +39,24 @@ export interface PaperListItem {
 
 const STAGE_META = {
   stardust: {
-    label: '待探索',
+    labelKey: 'library.stageStardust',
     icon: Sparkles,
     badge: 'bg-slate-800 text-slate-300 border-slate-700',
   },
   star: {
-    label: '正在研讀',
+    labelKey: 'library.stageStar',
     icon: Star,
     badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
   },
   transformed: {
-    label: '已學會',
+    labelKey: 'library.stageTransformed',
     icon: Zap,
     badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
   },
 } as const
 
 function SourceBadge({ sourceType }: { sourceType: string }) {
+  const t = useI18nStore((s) => s.t)
   if (sourceType === 'youtube') {
     return (
       <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-300 border border-rose-500/30">
@@ -72,7 +74,7 @@ function SourceBadge({ sourceType }: { sourceType: string }) {
   if (sourceType === 'web_article') {
     return (
       <span className="inline-flex items-center gap-1 rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] text-cyan-300 border border-cyan-500/30">
-        <Globe className="h-3 w-3" /> 網頁文章
+        <Globe className="h-3 w-3" /> {t('library.sourceWebArticle')}
       </span>
     )
   }
@@ -92,6 +94,7 @@ function SourceBadge({ sourceType }: { sourceType: string }) {
 
 export function LibraryPage() {
   const { user } = useAuthStore()
+  const { locale, t } = useI18nStore()
   const navigate = useNavigate()
 
   const [papers, setPapers] = useState<PaperListItem[]>([])
@@ -114,7 +117,7 @@ export function LibraryPage() {
       const list = await apiFetch<PaperListItem[]>(`/api/v1/papers?${params.toString()}`)
       setPapers(list)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '載入文獻失敗')
+      setError(err instanceof Error ? err.message : t('library.loadError'))
     } finally {
       setLoading(false)
     }
@@ -136,7 +139,7 @@ export function LibraryPage() {
       })
       navigate(`/papers/${created.id}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '檔案匯入失敗')
+      setError(err instanceof Error ? err.message : t('library.fileImportError'))
     } finally {
       setImporting(false)
     }
@@ -155,7 +158,7 @@ export function LibraryPage() {
     if (f && allowed.some((ext) => f.name.toLowerCase().endsWith(ext))) {
       uploadDocumentFile(f)
     } else if (f) {
-      setError('目前支援上傳 PDF、Markdown (.md)、TXT、Word (.docx) 與電子書 (.epub)')
+      setError(t('library.unsupportedFileError'))
     }
   }
 
@@ -172,7 +175,7 @@ export function LibraryPage() {
       setUrlInput('')
       navigate(`/papers/${created.id}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '無法讀取此連結內容')
+      setError(err instanceof Error ? err.message : t('library.urlImportError'))
     } finally {
       setImporting(false)
     }
@@ -185,7 +188,7 @@ export function LibraryPage() {
       setPapers((prev) => prev.filter((p) => p.id !== id))
       setConfirmDeletePaper(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '刪除失敗')
+      setError(err instanceof Error ? err.message : t('library.deleteError'))
     } finally {
       setDeleting(false)
     }
@@ -196,16 +199,16 @@ export function LibraryPage() {
       {/* Header & Onboarding Context Pill */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">我的書庫</h1>
+          <h1 className="text-2xl font-bold text-white tracking-tight">{t('library.title')}</h1>
           <p className="mt-1 text-sm text-slate-400">
-            認知母語：
+            {t('library.familiarPrefix')}
             <span className="text-violet-300 font-medium">
-              {user?.familiar_domains?.join('、') || '尚未設定'}
+              {user?.familiar_domains?.join(locale === 'en' ? ', ' : '、') || t('library.unset')}
             </span>
             <span className="mx-2 text-slate-700">|</span>
-            興趣探索：
+            {t('library.interestPrefix')}
             <span className="text-indigo-300">
-              {user?.interest_domains?.slice(0, 3).join('、') || '尚未設定'}
+              {user?.interest_domains?.slice(0, 3).join(locale === 'en' ? ', ' : '、') || t('library.unset')}
             </span>
           </p>
         </div>
@@ -213,7 +216,7 @@ export function LibraryPage() {
           to="/settings/models"
           className="text-xs text-slate-400 hover:text-indigo-300 transition underline underline-offset-4"
         >
-          AI 設定 →
+          {t('library.aiSettingsLink')}
         </Link>
       </div>
 
@@ -237,9 +240,9 @@ export function LibraryPage() {
               <FileUp className="h-5 w-5 text-indigo-300 shrink-0" />
               <div>
                 <div className="text-sm font-semibold text-white">
-                  {importing ? '正在擷取並解析...' : '上傳或拖曳文件／電子書'}
+                  {importing ? t('library.uploading') : t('library.uploadTitle')}
                 </div>
-                <div className="text-xs text-indigo-200/70">支援 PDF、MD、TXT、DOCX、EPUB</div>
+                <div className="text-xs text-indigo-200/70">{t('library.uploadHint')}</div>
               </div>
               <input
                 type="file"
@@ -260,7 +263,7 @@ export function LibraryPage() {
                   value={urlInput}
                   onChange={(e) => setUrlInput(e.target.value)}
                   disabled={importing}
-                  placeholder="貼上任何連結：YouTube 影片、網頁文章、部落格、PDF 或 arXiv..."
+                  placeholder={t('library.urlPlaceholder')}
                   className="w-full rounded-xl border border-slate-700 bg-slate-950/70 pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
@@ -269,11 +272,11 @@ export function LibraryPage() {
                 disabled={importing || !urlInput.trim()}
                 className="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-500 transition disabled:opacity-40 whitespace-nowrap"
               >
-                {importing ? '讀取中...' : '讀取並匯入'}
+                {importing ? t('library.importing') : t('library.importButton')}
               </button>
             </form>
             <p className="text-[11px] text-slate-500 pl-1">
-              支援 YouTube／Bilibili（無字幕會自動啟用 AI 聽音轉錄）、網頁文章／部落格、PDF 網址與 arXiv；點擊「讀取並匯入」後會立刻跳轉至閱讀頁。
+              {t('library.urlHint')}
             </p>
           </div>
         </div>
@@ -290,10 +293,10 @@ export function LibraryPage() {
       <div className="flex flex-col sm:flex-row gap-3 justify-between items-stretch sm:items-center">
         <div className="flex flex-wrap gap-1.5">
           {[
-            { id: 'all', label: '全部' },
-            { id: 'stardust', label: '待探索' },
-            { id: 'star', label: '正在研讀' },
-            { id: 'transformed', label: '已學會' },
+            { id: 'all', label: t('library.filterAll') },
+            { id: 'stardust', label: t('library.filterStardust') },
+            { id: 'star', label: t('library.filterStar') },
+            { id: 'transformed', label: t('library.filterTransformed') },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -317,7 +320,7 @@ export function LibraryPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && loadPapers()}
-              placeholder="搜尋標題、摘要或領域..."
+              placeholder={t('library.searchPlaceholder')}
               className="rounded-lg border border-slate-800 bg-slate-900/70 pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none w-56"
             />
           </div>
@@ -325,19 +328,19 @@ export function LibraryPage() {
             onClick={loadPapers}
             className="rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
           >
-            搜尋
+            {t('library.searchButton')}
           </button>
         </div>
       </div>
 
       {/* Paper Cards */}
       {loading ? (
-        <div className="py-16 text-center text-sm text-slate-400">正在掃描書庫...</div>
+        <div className="py-16 text-center text-sm text-slate-400">{t('library.loading')}</div>
       ) : papers.length === 0 ? (
         <div className="rounded-2xl border border-slate-800/80 bg-slate-900/30 py-16 text-center space-y-2">
           <Sparkles className="h-8 w-8 text-indigo-400/60 mx-auto" />
-          <div className="text-sm font-medium text-slate-200">書庫中還沒有內容</div>
-          <p className="text-xs text-slate-400">拖曳 PDF 或貼上任何文章／YouTube 連結開始解析。</p>
+          <div className="text-sm font-medium text-slate-200">{t('library.emptyTitle')}</div>
+          <p className="text-xs text-slate-400">{t('library.emptyHint')}</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -356,7 +359,7 @@ export function LibraryPage() {
                         className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${stage.badge}`}
                       >
                         <StageIcon className="h-3 w-3" />
-                        {stage.label}
+                        {t(stage.labelKey)}
                       </span>
                       <SourceBadge sourceType={paper.source_type} />
                     </div>
@@ -367,7 +370,7 @@ export function LibraryPage() {
                       <button
                         onClick={() => setConfirmDeletePaper(paper)}
                         className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 transition"
-                        title="刪除內容"
+                        title={t('library.deleteBtnTooltip')}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -387,20 +390,20 @@ export function LibraryPage() {
                     </p>
                   ) : (
                     <p className="mt-2 text-xs text-slate-400 line-clamp-3 leading-relaxed">
-                      {paper.abstract || '點擊進入閱讀室，立即開始解析...'}
+                      {paper.abstract || t('library.abstractFallback')}
                     </p>
                   )}
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-500">
                   <span className="truncate max-w-[220px]">
-                    {paper.venue || paper.published_year || 'Local Upload'}
+                    {paper.venue || paper.published_year || t('library.localUpload')}
                   </span>
                   <Link
                     to={`/papers/${paper.id}`}
                     className="inline-flex items-center gap-1 font-medium text-indigo-400 hover:text-indigo-300 shrink-0"
                   >
-                    進入閱讀室 <ArrowUpRight className="h-3.5 w-3.5" />
+                    {t('library.openReader')} <ArrowUpRight className="h-3.5 w-3.5" />
                   </Link>
                 </div>
               </div>
@@ -423,12 +426,12 @@ export function LibraryPage() {
                 <AlertTriangle className="h-5 w-5" />
               </div>
               <div className="space-y-1 min-w-0">
-                <h3 className="text-base font-semibold text-white">確定要刪除這筆文獻嗎？</h3>
+                <h3 className="text-base font-semibold text-white">{t('library.deleteModalTitle')}</h3>
                 <p className="text-xs text-slate-300 leading-relaxed break-words">
                   「{confirmDeletePaper.title}」
                 </p>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  刪除後將一併移除此文獻的解析紀錄、畫線收藏與問答筆記，且無法復原。
+                  {t('library.deleteModalDesc')}
                 </p>
               </div>
             </div>
@@ -439,7 +442,7 @@ export function LibraryPage() {
                 onClick={() => setConfirmDeletePaper(null)}
                 className="rounded-xl border border-slate-700 bg-slate-800/80 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
               >
-                取消
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -447,7 +450,7 @@ export function LibraryPage() {
                 onClick={() => handleDelete(confirmDeletePaper.id)}
                 className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
               >
-                {deleting ? '刪除中...' : '確認刪除'}
+                {deleting ? t('common.deleting') : t('library.confirmDelete')}
               </button>
             </div>
           </div>

@@ -4,11 +4,14 @@ import { useState } from 'react'
 import { apiDownloadBlob } from '../api/client'
 import { useAuthStore } from '../stores/authStore'
 import { useDiscoveryStore } from '../stores/discoveryStore'
+import { useI18nStore } from '../stores/i18nStore'
+import { LocaleSwitcher } from './LocaleSwitcher'
 
 export function Layout() {
   const { user, logout } = useAuthStore()
   const discoveryRunning = useDiscoveryStore((s) => s.jobStatus?.status === 'running')
   const resetDiscovery = useDiscoveryStore((s) => s.reset)
+  const t = useI18nStore((s) => s.t)
   const location = useLocation()
   const [exporting, setExporting] = useState(false)
 
@@ -48,13 +51,13 @@ export function Layout() {
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 shadow-lg shadow-indigo-500/25">
                 <Sparkles className="h-4 w-4 text-white" />
               </span>
-              <span className="tracking-tight">LEARNING</span>
+              <span className="tracking-tight">{t('common.appName')}</span>
             </Link>
 
             <nav className="flex items-center gap-1.5">
               <Link to="/library" className={navLinkClass(location.pathname.startsWith('/library') || location.pathname.startsWith('/papers'))}>
                 <BookOpen className="h-4 w-4" />
-                我的書庫
+                {t('nav.library')}
               </Link>
               <Link to="/discovery" className={navLinkClass(location.pathname.startsWith('/discovery'))}>
                 {discoveryRunning ? (
@@ -62,37 +65,39 @@ export function Layout() {
                 ) : (
                   <Sparkles className="h-4 w-4" />
                 )}
-                每日探索
+                {t('nav.discovery')}
                 {discoveryRunning && (
                   <span className="ml-0.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200 border border-amber-400/35">
-                    搜尋中
+                    {t('nav.searching')}
                   </span>
                 )}
               </Link>
               <Link to="/taste" className={navLinkClass(location.pathname.startsWith('/taste'))}>
                 <Compass className="h-4 w-4" />
-                品味畫像
+                {t('nav.taste')}
               </Link>
               <Link to="/onboarding" className={navLinkClass(location.pathname === '/onboarding')}>
                 <Compass className="h-4 w-4" />
-                興趣與背景
+                {t('nav.interests')}
               </Link>
               <Link to="/settings/models" className={navLinkClass(location.pathname.startsWith('/settings'))}>
                 <Cpu className="h-4 w-4" />
-                AI 設定
+                {t('nav.aiSettings')}
               </Link>
             </nav>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <LocaleSwitcher compact />
+
             <button
               onClick={handleExport}
               disabled={exporting}
               className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-indigo-500/50 hover:text-white transition disabled:opacity-50"
-              title="將所有文章摘要與個人筆記匯出為Markdown，將知識帶出網站"
+              title={t('nav.exportTooltip')}
             >
               <Download className="h-3.5 w-3.5 text-indigo-400" />
-              {exporting ? '打包中...' : '匯出 Markdown'}
+              {exporting ? t('nav.exporting') : t('nav.exportMd')}
             </button>
 
             <div className="flex items-center gap-2 pl-2 border-l border-slate-800">
@@ -100,7 +105,7 @@ export function Layout() {
               <button
                 onClick={handleLogout}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 transition"
-                title="登出"
+                title={t('nav.logout')}
               >
                 <LogOut className="h-4 w-4" />
               </button>

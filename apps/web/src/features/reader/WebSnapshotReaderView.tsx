@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Languages, Loader2, Microscope } from 'lucide-react'
 import { LanguagePicker } from '../../components/LanguagePicker'
 import { MarkdownMath } from '../../components/MarkdownMath'
+import { useI18nStore } from '../../stores/i18nStore'
 import { TranslatedBlockItem } from './PdfReaderView'
 
 export interface WebHighlightQuote {
@@ -57,6 +58,7 @@ export function WebSnapshotReaderView({
   onSelectText,
   onClickHighlight,
 }: WebSnapshotReaderViewProps) {
+  const t = useI18nStore((s) => s.t)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [selectedSection, setSelectedSection] = useState<string>('__ALL__')
 
@@ -64,14 +66,14 @@ export function WebSnapshotReaderView({
     const seen = new Set<string>()
     const list: string[] = []
     for (const b of blocks) {
-      const sec = b.section_path || '文章主體'
+      const sec = b.section_path || t('reader.webMainSection')
       if (!seen.has(sec)) {
         seen.add(sec)
         list.push(sec)
       }
     }
     return list
-  }, [blocks])
+  }, [blocks, t])
 
   const translationMap = useMemo(() => {
     const m: Record<string, TranslatedBlockItem> = {}
@@ -191,15 +193,15 @@ export function WebSnapshotReaderView({
       {/* Sticky Universal Translation Toolbar */}
       <div className="sticky top-16 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/92 backdrop-blur-md px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="text-slate-400 mr-0.5">翻譯：</span>
+          <span className="text-slate-400 mr-0.5">{t('reader.webTranslateLabel')}</span>
           <LanguagePicker value={targetLanguage} onChange={onChangeTargetLanguage} />
 
           <div className="flex rounded-lg bg-slate-900 p-0.5 border border-slate-800 ml-1">
             {(
               [
-                ['off', '原文'],
-                ['panel', '雙語對照面板'],
-                ['inline', '逐段原位雙語'],
+                ['off', t('reader.pdfModeOriginal')],
+                ['panel', t('reader.pdfModePanel')],
+                ['inline', t('reader.webModeInline')],
               ] as const
             ).map(([m, label]) => (
               <button
@@ -225,10 +227,10 @@ export function WebSnapshotReaderView({
               onChange={(e) => setSelectedSection(e.target.value)}
               className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 max-w-[150px]"
             >
-              <option value="__ALL__">全文 ({blocks.length} 段)</option>
+              <option value="__ALL__">{t('reader.webAllSections', { count: blocks.length })}</option>
               {sections.map((sec) => (
                 <option key={sec} value={sec}>
-                  章節：{sec}
+                  {t('reader.webSectionOption', { sec })}
                 </option>
               ))}
             </select>
@@ -250,12 +252,12 @@ export function WebSnapshotReaderView({
               <Languages className="h-3.5 w-3.5" />
             )}
             {translating
-              ? '解析中...'
+              ? t('reader.webTranslating')
               : translationItems && translationItems.length > 0
-              ? '重新解析'
+              ? t('reader.webRetranslate')
               : selectedSection === '__ALL__'
-              ? '翻譯全文'
-              : '翻譯此章節'}
+              ? t('reader.webTranslateAll')
+              : t('reader.webTranslateSection')}
           </button>
         </div>
       </div>
@@ -265,9 +267,9 @@ export function WebSnapshotReaderView({
         <div className="rounded-2xl border border-cyan-500/30 bg-slate-950/90 p-5 space-y-3">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
             <span className="text-xs font-semibold text-cyan-300">
-              🌐 雙語對照翻譯面板（目標語言：{targetLanguage}）
+              🌐 {t('reader.webBilingualTitle', { lang: targetLanguage })}
             </span>
-            <span className="text-[11px] text-slate-400">可切換為「逐段原位雙語」直接嵌在原文下方</span>
+            <span className="text-[11px] text-slate-400">{t('reader.webBilingualTip')}</span>
           </div>
           <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
             {translationItems.map((it) => (
@@ -291,7 +293,7 @@ export function WebSnapshotReaderView({
       {sections.length > 0 && (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
           <div className="text-xs font-medium text-indigo-300">
-            🔍 依章節快速追問（或直接反白下方原文任意段落）
+            🔍 {t('reader.webSectionAnalysisTitle')}
           </div>
           <div className="flex flex-wrap gap-1.5">
             {sections.slice(0, 14).map((sec) => (
@@ -319,9 +321,9 @@ export function WebSnapshotReaderView({
                 className="rounded-xl border border-violet-500/30 bg-slate-950/85 p-4"
               >
                 <div className="text-[11px] font-semibold text-violet-300 mb-2">
-                  深度解析：{sec}
+                  {t('reader.webDeepAnalysis', { sec })}
                 </div>
-                <MarkdownMath content={md || '正在分析此章節論證與盲點...'} />
+                <MarkdownMath content={md || t('reader.webAnalyzingSec')} />
               </div>
             ) : null,
           )}

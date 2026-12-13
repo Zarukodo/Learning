@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Languages, Loader2, Microscope, Play } from 'lucide-react'
 import { LanguagePicker } from '../../components/LanguagePicker'
 import { MarkdownMath } from '../../components/MarkdownMath'
+import { useI18nStore } from '../../stores/i18nStore'
 import { TranslatedBlockItem } from './PdfReaderView'
 
 interface TranscriptBlock {
@@ -68,6 +69,7 @@ export function VideoTranscriptView({
   onAnalyzeTranscript,
   onSelectText,
 }: VideoTranscriptViewProps) {
+  const t = useI18nStore((s) => s.t)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const [activeSec, setActiveSec] = useState<number>(0)
   const [biliSeekSec, setBiliSeekSec] = useState<number>(0)
@@ -149,10 +151,10 @@ export function VideoTranscriptView({
           </div>
         ) : (
           <div className="p-6 text-xs text-slate-400">
-            無法嵌入播放器，請點擊右上角
+            {t('reader.videoEmbedError')}
             {sourceUrl && (
               <a href={sourceUrl} target="_blank" rel="noreferrer" className="text-indigo-400 underline ml-1">
-                開啟原始影片連結 ↗
+                {t('reader.videoOpenOriginal')}
               </a>
             )}
           </div>
@@ -164,15 +166,15 @@ export function VideoTranscriptView({
         {/* Translation & Micro Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-slate-400">逐字稿解析：</span>
+            <span className="text-slate-400">{t('reader.videoBarLabel')}</span>
             <LanguagePicker value={targetLanguage} onChange={onChangeTargetLanguage} />
 
             <div className="flex rounded-lg bg-slate-950 p-0.5 border border-slate-800 ml-1">
               {(
                 [
-                  ['off', '原文'],
-                  ['bilingual', '雙語對照'],
-                  ['translated_only', '僅看譯文'],
+                  ['off', t('reader.videoModeOriginal')],
+                  ['bilingual', t('reader.videoModeBilingual')],
+                  ['translated_only', t('reader.videoModeTranslatedOnly')],
                 ] as const
               ).map(([m, label]) => (
                 <button
@@ -203,7 +205,11 @@ export function VideoTranscriptView({
               ) : (
                 <Languages className="h-3.5 w-3.5" />
               )}
-              {translating ? '解析中...' : translationItems?.length ? '重新解析' : '解析逐字稿'}
+              {translating
+                ? t('reader.videoTranslating')
+                : translationItems?.length
+                ? t('reader.videoRetranslate')
+                : t('reader.videoTranslate')}
             </button>
 
             <button
@@ -217,21 +223,21 @@ export function VideoTranscriptView({
               ) : (
                 <Microscope className="h-3.5 w-3.5" />
               )}
-              {microMd ? '檢視解析' : '解析影片重點與盲點'}
+              {microMd ? t('reader.videoViewAnalysis') : t('reader.videoAnalyze')}
             </button>
           </div>
         </div>
 
         <div className="text-xs text-indigo-200">
-          💡 點擊時間戳可跳轉影片；<strong>反白逐字稿段落</strong>可召喚解析或收藏含時間戳的筆記
+          💡 {t('reader.videoTip')}
         </div>
 
         {(microMd || isStreamingMicro) && (
           <div className="rounded-xl border border-violet-500/30 bg-slate-950/85 p-4">
             <div className="text-[11px] font-semibold text-violet-300 mb-2">
-              影片內容解析
+              {t('reader.videoAnalysisTitle')}
             </div>
-            <MarkdownMath content={microMd || '正在解析影片邏輯與潛在盲點...'} />
+            <MarkdownMath content={microMd || t('reader.videoAnalyzing')} />
           </div>
         )}
 
@@ -255,7 +261,7 @@ export function VideoTranscriptView({
                   type="button"
                   onClick={() => seekTo(start)}
                   className="shrink-0 h-7 inline-flex items-center gap-1 rounded-lg bg-indigo-600/20 border border-indigo-500/30 px-2 text-[11px] font-mono text-indigo-300 hover:bg-indigo-600 hover:text-white transition"
-                  title="跳轉至此時間點播放"
+                  title={t('reader.videoSeekTip')}
                 >
                   <Play className="h-2.5 w-2.5" />
                   {formatTime(start)}

@@ -7,14 +7,15 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.i18n import is_english, resolve_user_lang
 from app.core.model_router import ModelConfigError, get_effective_model_prefs, model_router
 from app.models.discovery import DailyRecommendation, PublicCatalogPaper
 from app.models.event import InteractionEvent
 from app.models.paper import Paper, PaperSkeleton
 from app.models.user import UserProfile
 from app.prompts.phase2_prompts import (
-    TASTE_EVOLUTION_SYSTEM_PROMPT,
     build_taste_evolution_prompt,
+    get_taste_evolution_system_prompt,
 )
 
 logger = logging.getLogger(__name__)
@@ -278,17 +279,24 @@ async def evolve_user_taste(
             signal_lines.append(f"- 近期不感興趣原因：{'; '.join(dismiss_reasons[-5:])}")
 
         prefs = get_effective_model_prefs(profile)
+        lang = resolve_user_lang(profile)
         try:
             prompt = build_taste_evolution_prompt(
                 interest_domains=profile.interest_domains or [],
                 familiar_domains=profile.familiar_domains or [],
-                signals_digest="\n".join(signal_lines) or "尚無具體事件，請依興趣與熟悉背景推估初始輪廓。",
+                signals_digest="\n".join(signal_lines)
+                or (
+                    "No explicit events yet; infer an initial profile from interests and background."
+                    if is_english(lang)
+                    else "尚無具體事件，請依興趣與熟悉背景推估初始輪廓。"
+                ),
                 current_summary=summary_md,
+                lang=lang,
             )
             res = await model_router.complete(
                 task_type="macro_overview",
                 prompt=prompt,
-                system_prompt=TASTE_EVOLUTION_SYSTEM_PROMPT,
+                system_prompt=get_taste_evolution_system_prompt(lang),
                 prefs=prefs,
                 response_schema=TasteEvolutionSchema.model_json_schema(),
                 db=db,
@@ -312,13 +320,23 @@ async def evolve_user_taste(
             logger.warning("LLM taste evolution fallback used: %s", exc)
 
     if not summary_md.strip():
-        dom_str = "、".join(profile.interest_domains or ["各領域新知"])
-        fam_str = "、".join(profile.familiar_domains or ["日常與工程實例"])
-        mech_str = f"；特別喜歡看「{('、'.join(top_mechs[:3]))}」這類做法" if top_mechs else ""
-        summary_md = (
-            f"你平常主要對「{dom_str}」感興趣，遇到不熟的新主題時，最容易用「{fam_str}」的例子來聽懂{mech_str}。"
-            f"（目前已累積閱讀 {round(total_dwell_seconds / 60, 1)} 分鐘、提問 {analogy_count} 次、畫線筆記 {highlight_count} 則）"
-        )
+        lang = resolve_user_lang(profile)
+        if is_english(lang):
+            dom_str = ", ".join(profile.interest_domains or ["cross-domain topics"])
+            fam_str = ", ".join(profile.familiar_domains or ["everyday & engineering examples"])
+            mech_str = f"; especially interested in {', '.join(top_mechs[:3])}" if top_mechs else ""
+            summary_md = (
+                f"You primarily explore {dom_str} and grasp unfamiliar concepts best through analogies grounded in {fam_str}{mech_str}. "
+                f"(Tracked {round(total_dwell_seconds / 60, 1)} min reading, {analogy_count} questions, and {highlight_count} highlights)"
+            )
+        else:
+            dom_str = "、".join(profile.interest_domains or ["各領域新知"])
+            fam_str = "、".join(profile.familiar_domains or ["日常與工程實例"])
+            mech_str = f"；特別喜歡看「{('、'.join(top_mechs[:3]))}」這類做法" if top_mechs else ""
+            summary_md = (
+                f"你平常主要對「{dom_str}」感興趣，遇到不熟的新主題時，最容易用「{fam_str}」的例子來聽懂{mech_str}。"
+                f"（目前已累積閱讀 {round(total_dwell_seconds / 60, 1)} 分鐘、提問 {analogy_count} 次、畫線筆記 {highlight_count} 則）"
+            )
 
     # Respect manual override if user explicitly locked a custom note in weights
     history = list(prev_weights.get("history") or [])

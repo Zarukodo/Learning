@@ -1,14 +1,25 @@
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.i18n import normalize_lang
 from app.core.model_router import DEFAULT_TASK_CONFIGS
 from app.core.security import get_current_user
 from app.models.user import User, UserProfile
 from app.schemas.onboarding import OnboardingPayload, OnboardingResponse
 
 router = APIRouter(prefix="/api/v1/profile", tags=["profile"])
+
+
+class LanguageUpdateRequest(BaseModel):
+    language: str = Field(..., min_length=1, max_length=32)
+
+
+class LanguageUpdateResponse(BaseModel):
+    language: str
+    reading_preferences: dict
 
 
 @router.get("/onboarding", response_model=OnboardingResponse)
@@ -67,3 +78,28 @@ async def save_onboarding(
         familiar_background_note=profile.familiar_background_note,
         reading_preferences=profile.reading_preferences,
     )
+
+
+@router.put("/language", response_model=LanguageUpdateResponse)
+async def update_ui_language(
+    payload: LanguageUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    clean_lang = normalize_lang(payload.language)
+    profile = (
+        await db.execute(select(UserProfile).where(UserProfile.user_id == current_user.id))
+    ).scalar_one_or_none()
+    if not profile:
+        profile = UserProfile(
+            user_id=current_user.id,
+            model_preferences={"task_configs": DEFAULT_TASK_CONFIGS, "api_keys": {}, "endpoints": {}},
+        )
+        db.add(profile)
+
+    prefs = dict(profile.reading_preferences or {})
+    prefs["language"] = clean_lang
+    profile.reading_preferences = prefs
+    await db.commit()
+    await db.refresh(profile)
+    return LanguageUpdateResponse(language=clean_lang, reading_preferences=profile.reading_preferences or {})

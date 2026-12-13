@@ -3,65 +3,15 @@ import { useNavigate } from 'react-router-dom'
 import { ArrowRight, Check, Cloud, Compass, Cpu, Plus, Sparkles, X } from 'lucide-react'
 import { apiFetch } from '../../api/client'
 import { useAuthStore } from '../../stores/authStore'
-
-const PRESET_INTERESTS = [
-  '數學',
-  '物理',
-  '化學',
-  '生物',
-  '醫學',
-  '統計學',
-  '人工智慧',
-  '教育',
-  '哲學',
-  '商學與管理',
-  '資訊工程',
-  '經濟學',
-  '心理學',
-  '政治學',
-  '文學',
-  '歷史',
-  '社會學',
-  '藝術與設計',
-  '音樂',
-  '語言學',
-  '地理學',
-  '環境科學',
-  '法律',
-  '天文學',
-]
-
-const PRESET_FAMILIAR = [
-  '數學',
-  '物理',
-  '化學',
-  '生物',
-  '醫學',
-  '統計學',
-  '人工智慧',
-  '教育',
-  '哲學',
-  '商學與管理',
-  '資訊工程',
-  '經濟學',
-  '心理學',
-  '政治學',
-  '文學',
-  '歷史',
-  '社會學',
-  '藝術與設計',
-  '音樂',
-  '語言學',
-  '地理學',
-  '環境科學',
-  '法律',
-  '天文學',
-  '日常生活',
-]
+import { useI18nStore } from '../../stores/i18nStore'
 
 export function OnboardingPage() {
   const { user, fetchMe } = useAuthStore()
+  const { locale, t, tArray } = useI18nStore()
   const navigate = useNavigate()
+
+  const presetInterests = tArray('onboarding.presetInterests')
+  const presetFamiliar = tArray('onboarding.presetFamiliar')
 
   const [step, setStep] = useState(1)
   const [interests, setInterests] = useState<string[]>([])
@@ -105,12 +55,12 @@ export function OnboardingPage() {
   const handleComplete = async () => {
     if (interests.length === 0) {
       setStep(1)
-      setError('請至少選擇或輸入 1 個想探索的興趣領域')
+      setError(t('onboarding.needInterestError'))
       return
     }
     if (familiar.length === 0) {
       setStep(2)
-      setError('請至少選擇或輸入 1 個熟悉背景領域，供跨領域解析使用')
+      setError(t('onboarding.needFamiliarError'))
       return
     }
     setSaving(true)
@@ -124,7 +74,7 @@ export function OnboardingPage() {
           familiar_background_note: bgNote,
           reading_preferences: {
             style,
-            language: 'zh-TW',
+            language: locale,
             preserve_english_terms: true,
           },
           model_mode: 'cloud_default',
@@ -133,7 +83,7 @@ export function OnboardingPage() {
       await fetchMe()
       navigate('/library')
     } catch (err) {
-      setError(err instanceof Error ? err.message : '儲存失敗')
+      setError(err instanceof Error ? err.message : t('onboarding.saveError'))
     } finally {
       setSaving(false)
     }
@@ -144,11 +94,11 @@ export function OnboardingPage() {
       <div className="mb-8 text-center">
         <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs text-indigo-300 mb-3">
           <Sparkles className="h-3.5 w-3.5" />
-          知識網絡設定 ({step} / 3)
+          {t('onboarding.badge', { step })}
         </div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-white">校準你的跨界解析與探索雷達</h1>
+        <h1 className="text-2xl sm:text-3xl font-bold text-white">{t('onboarding.title')}</h1>
         <p className="mt-2 text-sm text-slate-400">
-          這些設定會決定系統用什麼「認知母語」幫你讀懂陌生領域，也會作為後續跨領域推薦的根基。
+          {t('onboarding.subtitle')}
         </p>
       </div>
 
@@ -172,15 +122,15 @@ export function OnboardingPage() {
             <div className="flex items-start gap-3">
               <Compass className="h-6 w-6 text-indigo-400 shrink-0 mt-0.5" />
               <div>
-                <h2 className="text-lg font-semibold text-white">Step 1：你想探索哪些領域？</h2>
+                <h2 className="text-lg font-semibold text-white">{t('onboarding.step1Title')}</h2>
                 <p className="text-xs text-slate-400 mt-1">
-                  可複選多個你目前關注或好奇的主題。
+                  {t('onboarding.step1Hint')}
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap gap-2">
-              {PRESET_INTERESTS.map((tag) => {
+              {presetInterests.map((tag) => {
                 const active = interests.includes(tag)
                 return (
                   <button
@@ -199,7 +149,7 @@ export function OnboardingPage() {
                 )
               })}
               {interests
-                .filter((t) => !PRESET_INTERESTS.includes(t))
+                .filter((item) => !presetInterests.includes(item))
                 .map((tag) => (
                   <span
                     key={tag}
@@ -228,7 +178,7 @@ export function OnboardingPage() {
                     addCustomTag(customInterest, setCustomInterest, interests, setInterests)
                   }
                 }}
-                placeholder="輸入自訂領域或關鍵字後，按 Enter"
+                placeholder={t('onboarding.customInterestPlaceholder')}
                 className="flex-1 rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
               />
               <button
@@ -236,7 +186,7 @@ export function OnboardingPage() {
                 onClick={() => addCustomTag(customInterest, setCustomInterest, interests, setInterests)}
                 className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-sm text-slate-200 hover:bg-slate-700"
               >
-                <Plus className="h-4 w-4" /> 新增
+                <Plus className="h-4 w-4" /> {t('onboarding.add')}
               </button>
             </div>
           </div>
@@ -247,15 +197,15 @@ export function OnboardingPage() {
             <div className="flex items-start gap-3">
               <Sparkles className="h-6 w-6 text-violet-400 shrink-0 mt-0.5" />
               <div>
-                <h2 className="text-lg font-semibold text-white">Step 2：你最熟悉哪一個領域的運作邏輯？</h2>
+                <h2 className="text-lg font-semibold text-white">{t('onboarding.step2Title')}</h2>
                 <p className="text-xs text-slate-400 mt-1">
-                  這是「跨領域解析」的基礎，請至少選擇或輸入 1 個熟悉領域，供系統在解析陌生領域時參考。
+                  {t('onboarding.step2Hint')}
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap gap-2">
-              {PRESET_FAMILIAR.map((tag) => {
+              {presetFamiliar.map((tag) => {
                 const active = familiar.includes(tag)
                 return (
                   <button
@@ -274,7 +224,7 @@ export function OnboardingPage() {
                 )
               })}
               {familiar
-                .filter((t) => !PRESET_FAMILIAR.includes(t))
+                .filter((item) => !presetFamiliar.includes(item))
                 .map((tag) => (
                   <span
                     key={tag}
@@ -302,7 +252,7 @@ export function OnboardingPage() {
                     addCustomTag(customFamiliar, setCustomFamiliar, familiar, setFamiliar)
                   }
                 }}
-                placeholder="輸入其他熟悉背景領域或關鍵字後，按 Enter"
+                placeholder={t('onboarding.customFamiliarPlaceholder')}
                 className="flex-1 rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
               />
               <button
@@ -310,19 +260,19 @@ export function OnboardingPage() {
                 onClick={() => addCustomTag(customFamiliar, setCustomFamiliar, familiar, setFamiliar)}
                 className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-sm text-slate-200 hover:bg-slate-700"
               >
-                <Plus className="h-4 w-4" /> 新增
+                <Plus className="h-4 w-4" /> {t('onboarding.add')}
               </button>
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                補充背景描述（選填，讓解析更精準）
+                {t('onboarding.bgNoteLabel')}
               </label>
               <textarea
                 rows={2}
                 value={bgNote}
                 onChange={(e) => setBgNote(e.target.value)}
-                placeholder="例如：有 10 年追劇經驗，不擅長讀書。(開玩笑的，請認真描述你熟悉與不熟悉的領域)"
+                placeholder={t('onboarding.bgNotePlaceholder')}
                 className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
               />
             </div>
@@ -332,9 +282,9 @@ export function OnboardingPage() {
         {step === 3 && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-lg font-semibold text-white">Step 3：閱讀節奏 與 AI設定提醒</h2>
+              <h2 className="text-lg font-semibold text-white">{t('onboarding.step3Title')}</h2>
               <p className="text-xs text-slate-400 mt-1">
-                這些設定會影響系統在跨領域解析時的「解釋方式」與「閱讀節奏」，請依照你想要的學習方式選擇。
+                {t('onboarding.step3Hint')}
               </p>
             </div>
 
@@ -348,9 +298,9 @@ export function OnboardingPage() {
                     : 'border-slate-800 bg-slate-950/50 hover:border-slate-700'
                 }`}
               >
-                <div className="text-sm font-semibold text-white">直覺意象優先</div>
+                <div className="text-sm font-semibold text-white">{t('onboarding.styleIntuitionTitle')}</div>
                 <p className="mt-1 text-xs text-slate-400">
-                  先聽白話解說與生活比喻，抓到核心概念再決定要不要深入研讀。
+                  {t('onboarding.styleIntuitionDesc')}
                 </p>
               </button>
               <button
@@ -362,9 +312,9 @@ export function OnboardingPage() {
                     : 'border-slate-800 bg-slate-950/50 hover:border-slate-700'
                 }`}
               >
-                <div className="text-sm font-semibold text-white">形式定義與推導優先</div>
+                <div className="text-sm font-semibold text-white">{t('onboarding.styleRigorTitle')}</div>
                 <p className="mt-1 text-xs text-slate-400">
-                  快速點出核心假設、符號定義與推導過程，減少過多比喻鋪陳。
+                  {t('onboarding.styleRigorDesc')}
                 </p>
               </button>
             </div>
@@ -372,15 +322,15 @@ export function OnboardingPage() {
             <div className="rounded-xl border border-cyan-500/25 bg-cyan-950/20 p-4 space-y-2.5">
               <div className="flex items-center gap-2 text-sm font-medium text-cyan-200">
                 <Cloud className="h-4 w-4 text-cyan-400" />
-                AI設定提醒
+                {t('onboarding.aiReminderTitle')}
               </div>
               <p className="text-xs text-slate-300 leading-relaxed">
-                系統預設採用雲端模型，請在「AI設定」先填入 AI 模型的 API Key。
+                {t('onboarding.aiReminderDesc')}
               </p>
               <div className="flex items-center gap-2 text-xs text-slate-400 pt-1">
                 <Cpu className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                 <span>
-                  提示：所有功能都需要串接 AI 模型才能使用，雲端API 和 本地端模型皆可選擇。
+                  {t('onboarding.aiReminderHint')}
                 </span>
               </div>
             </div>
@@ -400,7 +350,7 @@ export function OnboardingPage() {
             onClick={() => setStep((s) => Math.max(1, s - 1))}
             className="rounded-xl px-4 py-2 text-sm text-slate-400 hover:text-white disabled:opacity-30"
           >
-            上一步
+            {t('onboarding.prevStep')}
           </button>
 
           {step < 3 ? (
@@ -412,7 +362,7 @@ export function OnboardingPage() {
               }}
               className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 transition"
             >
-              下一步 <ArrowRight className="h-4 w-4" />
+              {t('onboarding.nextStep')} <ArrowRight className="h-4 w-4" />
             </button>
           ) : (
             <button
@@ -421,7 +371,7 @@ export function OnboardingPage() {
               onClick={handleComplete}
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 hover:from-indigo-500 hover:to-violet-500 transition disabled:opacity-50"
             >
-              {saving ? '儲存設定中...' : '完成設定'}
+              {saving ? t('onboarding.savingButton') : t('onboarding.saveButton')}
             </button>
           )}
         </div>

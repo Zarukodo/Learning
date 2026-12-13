@@ -374,12 +374,56 @@ class ModelAdvisoryService:
         },
     ]
 
+    EN_OVERRIDES = {
+        "macro_overview": {
+            "label": "15s Macro Overview",
+            "recommendation_badge": "Cloud API Recommended",
+            "rationale": "Fast 15-second overviews work best with low-latency Cloud models and strong metaphor quality; switch to local only for sensitive unpublished drafts.",
+        },
+        "micro_rigor": {
+            "label": "Deep Rigor & Critical Review",
+            "recommendation_badge": "Flagship Cloud Model Recommended",
+            "rationale": "Involves formal math derivations and experimental blind-spot analysis where small local models may hallucinate.",
+        },
+        "analogy_chat": {
+            "label": "Analogy Tutor Q&A",
+            "recommendation_badge": "Cloud API Recommended",
+            "rationale": "Must bridge both unfamiliar research jargon and your familiar domains simultaneously, relying on broad world knowledge.",
+        },
+        "skeleton_extract": {
+            "label": "Problem Skeleton Extraction",
+            "recommendation_badge": "Cloud Structured Model Recommended",
+            "rationale": "Core step for cross-domain recommendation accuracy; requires reliable de-domainized structural abstraction.",
+        },
+        "embedding_domain": {
+            "label": "Domain Semantic Embedding",
+            "recommendation_badge": "Cloud for small libraries; Local at scale",
+            "rationale": "Cloud is ultra-cheap for small libraries; once you exceed 200 papers or batch-index daily, switching to local Ollama saves cost.",
+        },
+        "embedding_structure": {
+            "label": "Structural Logic Embedding",
+            "recommendation_badge": "Cloud for small libraries; Local at scale",
+            "rationale": "Indexes abstract problem skeletons; switching to local Ollama (bge-m3) gives high cost-efficiency at larger scale.",
+        },
+        "collision_synthesis": {
+            "label": "Dual-Paper Collision Synthesis",
+            "recommendation_badge": "Flagship Cloud Model Recommended",
+            "rationale": "Requires deep cross-paper reasoning; keep your strongest reasoning model here.",
+        },
+        "academic_brain_mcp": {
+            "label": "MCP Collaboration",
+            "recommendation_badge": "Depends on Client Agent",
+            "rationale": "Scenario A (weaker external agent): Use a strong Cloud model as an external reasoning brain.\nScenario B (strong external agent): A lighter model can act purely as retrieval/organization.",
+        },
+    }
+
     @classmethod
     async def build_advisories(
         cls,
         db: AsyncSession,
         user_id: str,
         prefs: dict[str, Any],
+        lang: str = "zh-TW",
     ) -> tuple[list[ModelAdvisoryItem], dict[str, Any]]:
         paper_count_res = await db.execute(
             select(func.count(Paper.id)).where(Paper.user_id == user_id)
@@ -446,37 +490,52 @@ class ModelAdvisoryService:
                 }
             )
 
+        use_en = (lang if isinstance(lang, str) else "").strip().lower().startswith("en")
         task_configs = prefs["task_configs"]
         advisories: list[ModelAdvisoryItem] = []
         for entry in cls.CATALOG:
             tt = entry["task_type"]
             cfg = TaskModelConfig(**task_configs.get(tt, DEFAULT_TASK_CONFIGS[tt]))
+            en_entry = cls.EN_OVERRIDES.get(tt, {}) if use_en else {}
+            label = en_entry.get("label", entry["label"])
             rec_dep = entry["recommended_deployment"]
-            badge = entry["recommendation_badge"]
-            rationale = entry["rationale"]
+            badge = en_entry.get("recommendation_badge", entry["recommendation_badge"])
+            rationale = en_entry.get("rationale", entry["rationale"])
 
             if tt in ("embedding_domain", "embedding_structure") and (
                 paper_count >= 200 or catalog_count >= 300 or embed_tokens >= 200_000
             ):
                 rec_dep = "local"
-                if paper_count >= 200:
-                    badge = f"書庫已達 {paper_count} 篇：推薦切換本地 Ollama (bge-m3)"
-                elif catalog_count >= 300:
-                    badge = f"探索池已累積 {catalog_count} 篇：建議評估本地 Embedding"
+                if use_en:
+                    if paper_count >= 200:
+                        badge = f"{paper_count} library papers: consider local Ollama (bge-m3)"
+                    elif catalog_count >= 300:
+                        badge = f"{catalog_count} pool papers: consider local Embedding"
+                    else:
+                        badge = "High Embedding usage: consider local Ollama (bge-m3)"
+                    rationale = (
+                        f"{rationale} (Library: {paper_count} / Pool: {catalog_count}; "
+                        "switching models automatically triggers background reindexing for your library.)"
+                    )
                 else:
-                    badge = "Embedding 用量偏高：建議評估切換本地 Ollama (bge-m3)"
-                rationale = (
-                    f"{entry['rationale']}（目前個人書庫 {paper_count} 篇 / 共用探索池 {catalog_count} 篇；"
-                    "若切換至本地模型，系統會自動為你的私人書庫背景重建該空間向量索引。）"
-                )
+                    if paper_count >= 200:
+                        badge = f"書庫已達 {paper_count} 篇：推薦切換本地 Ollama (bge-m3)"
+                    elif catalog_count >= 300:
+                        badge = f"探索池已累積 {catalog_count} 篇：建議評估本地 Embedding"
+                    else:
+                        badge = "Embedding 用量偏高：建議評估切換本地 Ollama (bge-m3)"
+                    rationale = (
+                        f"{entry['rationale']}（目前個人書庫 {paper_count} 篇 / 共用探索池 {catalog_count} 篇；"
+                        "若切換至本地模型，系統會自動為你的私人書庫背景重建該空間向量索引。）"
+                    )
             elif tt == "skeleton_extract":
                 rec_dep = "cloud"
-                badge = "建議維持雲端 API（推薦品質核心）"
+                badge = en_entry.get("recommendation_badge", "建議維持雲端 API（推薦品質核心）")
 
             advisories.append(
                 ModelAdvisoryItem(
                     task_type=tt,
-                    label=entry["label"],
+                    label=label,
                     phase=entry["phase"],
                     current_config=cfg,
                     recommended_deployment=rec_dep,

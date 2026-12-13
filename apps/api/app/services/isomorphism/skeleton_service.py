@@ -4,13 +4,14 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.i18n import resolve_user_lang
 from app.core.model_router import ModelConfigError, get_effective_model_prefs, model_router
 from app.models.discovery import PublicCatalogPaper
 from app.models.paper import Paper, PaperBlock, PaperSkeleton
 from app.models.user import UserProfile
 from app.prompts.phase2_prompts import (
-    SKELETON_EXTRACT_SYSTEM_PROMPT,
     build_skeleton_extract_prompt,
+    get_skeleton_system_prompt,
 )
 
 logger = logging.getLogger(__name__)
@@ -39,12 +40,13 @@ async def extract_skeleton_for_text(
     discipline: str,
     prefs: dict,
     user_id: str | None = None,
+    lang: str | None = "zh-TW",
 ) -> tuple[dict, str]:
-    prompt = build_skeleton_extract_prompt(title, abstract or title, discipline)
+    prompt = build_skeleton_extract_prompt(title, abstract or title, discipline, lang=lang)
     result = await model_router.complete(
         task_type="skeleton_extract",
         prompt=prompt,
-        system_prompt=SKELETON_EXTRACT_SYSTEM_PROMPT,
+        system_prompt=get_skeleton_system_prompt(lang),
         prefs=prefs,
         response_schema=SkeletonSchema.model_json_schema(),
         db=db,
@@ -105,6 +107,7 @@ async def ensure_paper_skeleton(
         abstract_text = "\n".join(b.content_md for b in blocks)[:2500] or paper.title
 
     prefs = get_effective_model_prefs(profile)
+    lang = resolve_user_lang(profile)
     try:
         data, _model_used = await extract_skeleton_for_text(
             db,
@@ -113,6 +116,7 @@ async def ensure_paper_skeleton(
             discipline=paper.primary_discipline,
             prefs=prefs,
             user_id=paper.user_id,
+            lang=lang,
         )
     except ModelConfigError as exc:
         logger.info("Skipping skeleton extraction for paper %s: %s", paper.id, exc)
