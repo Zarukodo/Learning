@@ -54,32 +54,23 @@ if (Test-Path $ZipPath) {
 Copy-Item -Recurse -Force (Join-Path $ApiDir "dist\DivergentLibrary") $TargetDir
 
 $UsageText = @"
-發散思維的個人書庫 綠色免安裝版 (Windows x64)
+發散思維的個人書庫 桌面免安裝版 (Windows x64)
 =========================================
 
 【如何啟動】
-1. 直接雙擊「DivergentLibrary.exe」即可啟動本機伺服器並自動開啟瀏覽器。
-   （若預設 8000 埠已被佔用，程式會自動改用下一個可用埠號。）
-2. 啟動後的黑色終端機視窗請保持開啟；關閉該視窗即代表停止伺服器。
+1. 直接雙擊「DivergentLibrary.exe」即可像一般電腦軟體一樣開啟獨立視窗（也可對它按右鍵 -> 傳送到 -> 桌面當作捷徑）。
+2. 使用完畢直接關閉視窗，背景本機伺服器就會自動跟著關閉。
 
 【資料保存與安全】
 - 首次啟動會在同目錄自動建立「.env」（含自動產生的隨機 SECRET_KEY）與「data\」資料夾。
-- 您的資料庫（data\academic_nebula.db）與上傳的檔案（data\storage\）皆只存在您自己的電腦中。
+- 您的資料庫（data\academic_nebula.db）、上傳檔案（data\storage\）與瀏覽器登入狀態皆只存在您自己的電腦中。
 - 未來更新版本時，只要保留原本的「data\」與「.env」即可延續全部資料。
 
 【AI 模型設定】
-- 開啟網頁並註冊/登入本機帳號後，可於「設定 -> AI 設定」填入您自己的 Gemini / OpenAI / Anthropic API Key，
+- 開啟軟體並註冊/登入本機帳號後，可於「AI 設定」填入您自己的 Gemini / OpenAI / Anthropic API Key，
   或連接您電腦上本機執行的 Ollama（預設 http://localhost:11434）。
 "@
 Set-Content -Path (Join-Path $TargetDir "使用說明_README.txt") -Value $UsageText -Encoding UTF8
-
-$BatContent = @"
-@echo off
-chcp 65001 >nul
-cd /d "%~dp0"
-start "" "%~dp0DivergentLibrary.exe"
-"@
-Set-Content -Path (Join-Path $TargetDir "一鍵啟動_發散思維的個人書庫.bat") -Value $BatContent -Encoding ASCII
 
 Compress-Archive -Path (Join-Path $TargetDir "*") -DestinationPath $ZipPath -CompressionLevel Optimal
 

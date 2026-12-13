@@ -3,22 +3,37 @@ import json
 import multiprocessing
 import os
 import secrets
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
 import urllib.request
 import webbrowser
 from pathlib import Path
+from typing import Any
 
 from dotenv import dotenv_values
 
 DEV_PLACEHOLDER_SECRET = "dev-change-this-secret-key-in-production"
 
 
-def _configure_console_utf8() -> None:
+def _configure_output_streams(app_dir: Path) -> None:
+    # When built with PyInstaller console=False on Windows, stdout/stderr are None.
+    # Redirect them to data/app.log so uvicorn logging never crashes on NoneType.
+    if sys.stdout is None or sys.stderr is None:
+        log_dir = app_dir / "data"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_file = open(log_dir / "app.log", "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = log_file
+        if sys.stderr is None:
+            sys.stderr = log_file
+        return
+
     for stream in (sys.stdout, sys.stderr):
-        if stream is not None and hasattr(stream, "reconfigure"):
+        if hasattr(stream, "reconfigure"):
             try:
                 stream.reconfigure(encoding="utf-8", errors="replace")
             except Exception:
@@ -90,36 +105,124 @@ def _pick_port(host: str, preferred_port: int) -> int:
         return int(sock.getsockname()[1])
 
 
-def _notify_when_ready(url: str, port: int, open_browser: bool) -> None:
-    health_url = f"http://127.0.0.1:{port}/health"
+def _find_app_browser() -> Path | None:
+    """Locate Edge or Chrome binary for standalone --app desktop window mode."""
+    candidates: list[Path] = []
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    prog_x86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    prog_x64 = os.environ.get("ProgramFiles", r"C:\Program Files")
+
+    if sys.platform == "win32":
+        candidates.extend(
+            [
+                Path(prog_x86) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+                Path(prog_x64) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+                Path(local_app) / "Microsoft" / "Edge" / "Application" / "msedge.exe" if local_app else Path(),
+                Path(prog_x64) / "Google" / "Chrome" / "Application" / "chrome.exe",
+                Path(prog_x86) / "Google" / "Chrome" / "Application" / "chrome.exe",
+                Path(local_app) / "Google" / "Chrome" / "Application" / "chrome.exe" if local_app else Path(),
+            ]
+        )
+
+    for candidate in candidates:
+        if str(candidate) and candidate.is_file():
+            return candidate
+
+    for cmd in ("msedge", "microsoft-edge", "chrome", "google-chrome", "chromium"):
+        found = shutil.which(cmd)
+        if found:
+            return Path(found)
+    return None
+
+
+def _is_health_ok(port: int, timeout: float = 1.0) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def _check_existing_instance(app_dir: Path) -> int | None:
+    state_file = app_dir / "data" / "running.json"
+    if not state_file.is_file():
+        return None
+    try:
+        info = json.loads(state_file.read_text(encoding="utf-8"))
+        port = int(info.get("port", 0))
+        if port > 0 and _is_health_ok(port, timeout=0.8):
+            return port
+    except Exception:
+        pass
+    return None
+
+
+def _launch_app_window(browser: Path, url: str, app_dir: Path) -> subprocess.Popen[bytes]:
+    profile_dir = app_dir / "data" / "browser_profile"
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    return subprocess.Popen(
+        [
+            str(browser),
+            f"--app={url}",
+            f"--user-data-dir={profile_dir}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--window-size=1280,860",
+        ]
+    )
+
+
+def _notify_and_manage_window(
+    url: str,
+    port: int,
+    app_dir: Path,
+    no_browser: bool,
+    server: Any,
+) -> None:
     deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(health_url, timeout=1.5) as resp:
-                if resp.status == 200:
-                    # Wait briefly so Uvicorn's own startup log finishes printing first.
-                    time.sleep(0.15)
-                    print("", flush=True)
-                    print("-" * 60, flush=True)
-                    if open_browser:
-                        print(f"  [就緒] 伺服器已啟動，正在為您開啟瀏覽器：{url}", flush=True)
-                        print("         若未自動彈出視窗，請手動開啟上方網址。", flush=True)
-                        print("-" * 60, flush=True)
-                        webbrowser.open(url)
-                    else:
-                        print("  [就緒] 伺服器已啟動！請手動打開瀏覽器並輸入以下網址：", flush=True)
-                        print(f"         http://localhost:{port}  (或 {url})", flush=True)
-                        print("  [提示] 若在 Docker 內連接主機上的 Ollama，位址請填：", flush=True)
-                        print("         http://host.docker.internal:11434", flush=True)
-                        print("-" * 60, flush=True)
-                    return
-        except Exception:
-            time.sleep(0.3)
+        if _is_health_ok(port, timeout=1.5):
+            break
+        time.sleep(0.25)
+    else:
+        return
+
+    time.sleep(0.15)
+    print("", flush=True)
+    print("-" * 60, flush=True)
+
+    if no_browser:
+        print("  [就緒] 伺服器已啟動！請手動打開瀏覽器並輸入以下網址：", flush=True)
+        print(f"         http://localhost:{port}  (或 {url})", flush=True)
+        print("  [提示] 若在 Docker 內連接主機上的 Ollama，位址請填：", flush=True)
+        print("         http://host.docker.internal:11434", flush=True)
+        print("-" * 60, flush=True)
+        return
+
+    browser = _find_app_browser()
+    if browser is not None:
+        print(f"  [就緒] 正在啟動桌面視窗 ({browser.name})：{url}", flush=True)
+        print("         關閉應用程式視窗後，本機伺服器將自動結束。", flush=True)
+        print("-" * 60, flush=True)
+        proc = _launch_app_window(browser, url, app_dir)
+        started_at = time.monotonic()
+        proc.wait()
+        # Only stop server if this process actually owned the app window lifecycle.
+        if time.monotonic() - started_at >= 1.5:
+            server.should_exit = True
+        return
+
+    # Fallback when neither Edge nor Chrome is available on the system.
+    print(f"  [就緒] 伺服器已啟動，正在以預設瀏覽器開啟：{url}", flush=True)
+    print("-" * 60, flush=True)
+    webbrowser.open(url)
 
 
 def main() -> None:
     multiprocessing.freeze_support()
-    _configure_console_utf8()
+    app_dir = _resolve_app_dir()
+    os.chdir(app_dir)
+    _configure_output_streams(app_dir)
 
     parser = argparse.ArgumentParser(description="發散思維的個人書庫 本機啟動器")
     parser.add_argument("--host", default=os.environ.get("NEBULA_HOST", "127.0.0.1"))
@@ -131,8 +234,17 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    app_dir = _resolve_app_dir()
-    os.chdir(app_dir)
+    # If the desktop app is already running, open a window pointing to it and exit.
+    if not args.no_browser:
+        existing_port = _check_existing_instance(app_dir)
+        if existing_port is not None:
+            existing_url = f"http://127.0.0.1:{existing_port}"
+            browser = _find_app_browser()
+            if browser is not None:
+                _launch_app_window(browser, existing_url, app_dir)
+            else:
+                webbrowser.open(existing_url)
+            return
 
     env_values = _ensure_portable_env(app_dir)
     for k, v in env_values.items():
@@ -158,25 +270,39 @@ def main() -> None:
     import uvicorn
     from app.main import app as fastapi_app
 
-    print("=" * 60)
-    print("  發散思維的個人書庫 (Divergent Personal Library)")
-    print(f"  本機網址 / URL : {base_url}")
-    print(f"  資料目錄 / Data: {app_dir / 'data'}")
-    print("  提示：請勿關閉此視窗，關閉視窗即停止伺服器。")
-    print("=" * 60)
+    state_file = app_dir / "data" / "running.json"
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(json.dumps({"port": port, "pid": os.getpid()}), encoding="utf-8")
+
+    print("=" * 60, flush=True)
+    print("  發散思維的個人書庫 (Divergent Personal Library)", flush=True)
+    print(f"  本機網址 / URL : {base_url}", flush=True)
+    print(f"  資料目錄 / Data: {app_dir / 'data'}", flush=True)
+    print("=" * 60, flush=True)
+
+    server = uvicorn.Server(
+        uvicorn.Config(
+            fastapi_app,
+            host=args.host,
+            port=port,
+            log_level="info",
+        )
+    )
 
     threading.Thread(
-        target=_notify_when_ready,
-        args=(base_url, port, not args.no_browser),
+        target=_notify_and_manage_window,
+        args=(base_url, port, app_dir, args.no_browser, server),
         daemon=True,
     ).start()
 
-    uvicorn.run(
-        fastapi_app,
-        host=args.host,
-        port=port,
-        log_level="info",
-    )
+    try:
+        server.run()
+    finally:
+        try:
+            if state_file.exists():
+                state_file.unlink()
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

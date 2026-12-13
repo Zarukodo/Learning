@@ -65,3 +65,16 @@ def test_mount_frontend_dist_spa_and_api_404(tmp_path: Path, monkeypatch):
     r_locale = client.get("/locales/manifest.json")
     assert r_locale.status_code == 200
     assert r_locale.json()["defaultLocale"] == "zh-TW"
+
+
+def test_check_existing_instance_and_browser_lookup(tmp_path: Path, monkeypatch):
+    assert launcher._check_existing_instance(tmp_path) is None
+
+    (tmp_path / "data").mkdir(parents=True)
+    (tmp_path / "data" / "running.json").write_text('{"port": 19999}', encoding="utf-8")
+
+    monkeypatch.setattr(launcher, "_is_health_ok", lambda port, timeout=0.8: port == 19999)
+    assert launcher._check_existing_instance(tmp_path) == 19999
+
+    monkeypatch.setattr(launcher, "_is_health_ok", lambda port, timeout=0.8: False)
+    assert launcher._check_existing_instance(tmp_path) is None
