@@ -1,0 +1,166 @@
+import argparse
+import json
+import multiprocessing
+import os
+import secrets
+import socket
+import sys
+import threading
+import time
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+DEV_PLACEHOLDER_SECRET = "dev-change-this-secret-key-in-production"
+
+
+def _configure_console_utf8() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def _resolve_app_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def _ensure_portable_env(app_dir: Path) -> dict[str, str]:
+    env_path = app_dir / ".env"
+    if not env_path.exists():
+        generated_secret = secrets.token_hex(32)
+        default_env = (
+            'APP_NAME="Academic Nebula Workbench"\n'
+            'ENVIRONMENT="production"\n'
+            f'SECRET_KEY="{generated_secret}"\n'
+            'DATABASE_URL="sqlite+aiosqlite:///./data/academic_nebula.db"\n'
+            'STORAGE_DIR="./data/storage"\n'
+            "ENABLE_BACKGROUND_SCHEDULER=true\n"
+            'DEFAULT_CLOUD_PROVIDER="gemini"\n'
+            'OLLAMA_BASE_URL="http://localhost:11434"\n'
+        )
+        env_path.write_text(default_env, encoding="utf-8")
+
+    raw_values = dotenv_values(env_path)
+    values = {k: v for k, v in raw_values.items() if k and v is not None}
+
+    if not values.get("SECRET_KEY") or values.get("SECRET_KEY") == DEV_PLACEHOLDER_SECRET:
+        new_secret = secrets.token_hex(32)
+        values["SECRET_KEY"] = new_secret
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+        replaced = False
+        new_lines: list[str] = []
+        for line in lines:
+            if line.strip().startswith("SECRET_KEY="):
+                new_lines.append(f'SECRET_KEY="{new_secret}"')
+                replaced = True
+            else:
+                new_lines.append(line)
+        if not replaced:
+            new_lines.append(f'SECRET_KEY="{new_secret}"')
+        env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+    return values
+
+
+def _is_port_available(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def _pick_port(host: str, preferred_port: int) -> int:
+    for port in range(preferred_port, preferred_port + 20):
+        if _is_port_available(host, port):
+            return port
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind((host, 0))
+        return int(sock.getsockname()[1])
+
+
+def _open_browser_when_ready(url: str) -> None:
+    health_url = f"{url}/health"
+    deadline = time.monotonic() + 30.0
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(health_url, timeout=1.5) as resp:
+                if resp.status == 200:
+                    webbrowser.open(url)
+                    return
+        except Exception:
+            time.sleep(0.3)
+
+
+def main() -> None:
+    multiprocessing.freeze_support()
+    _configure_console_utf8()
+
+    parser = argparse.ArgumentParser(description="Academic Nebula Portable Launcher")
+    parser.add_argument("--host", default=os.environ.get("NEBULA_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("NEBULA_PORT", "8000")))
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        default=os.environ.get("NEBULA_NO_BROWSER", "").lower() in {"1", "true", "yes"},
+    )
+    args = parser.parse_args()
+
+    app_dir = _resolve_app_dir()
+    os.chdir(app_dir)
+
+    env_values = _ensure_portable_env(app_dir)
+    port = _pick_port(args.host, args.port)
+
+    browser_host = "127.0.0.1" if args.host in {"0.0.0.0", "::"} else args.host
+    base_url = f"http://{browser_host}:{port}"
+
+    os.environ.setdefault("SECRET_KEY", env_values["SECRET_KEY"])
+    os.environ.setdefault("FRONTEND_URL", env_values.get("FRONTEND_URL", base_url))
+    # Portable release disables Google OAuth unless explicitly configured in portable .env
+    if "GOOGLE_CLIENT_ID" not in env_values:
+        os.environ["GOOGLE_CLIENT_ID"] = ""
+    if "GOOGLE_CLIENT_SECRET" not in env_values:
+        os.environ["GOOGLE_CLIENT_SECRET"] = ""
+    if "CORS_ORIGINS" not in env_values and "CORS_ORIGINS" not in os.environ:
+        os.environ["CORS_ORIGINS"] = json.dumps(
+            [f"http://127.0.0.1:{port}", f"http://localhost:{port}", base_url]
+        )
+
+    # Import after environment setup so Settings loads portable defaults.
+    import uvicorn
+    from app.main import app as fastapi_app
+
+    print("=" * 60)
+    print("  Academic Nebula (跨領域個人學術星雲工作台)")
+    print(f"  本機網址 / URL : {base_url}")
+    print(f"  資料目錄 / Data: {app_dir / 'data'}")
+    print("  提示：請勿關閉此視窗，關閉視窗即停止伺服器。")
+    print("=" * 60)
+
+    if not args.no_browser:
+        threading.Thread(
+            target=_open_browser_when_ready,
+            args=(base_url,),
+            daemon=True,
+        ).start()
+
+    uvicorn.run(
+        fastapi_app,
+        host=args.host,
+        port=port,
+        log_level="info",
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,6 +17,7 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080
     FRONTEND_URL: str = "http://localhost:5173"
+    WEB_DIST_DIR: str = ""
 
     DATABASE_URL: str = "sqlite+aiosqlite:///./data/academic_nebula.db"
     REDIS_URL: str = "redis://redis:6379/0"
@@ -67,3 +69,22 @@ class Settings(BaseSettings):
 
 settings = Settings()
 settings.ensure_dirs()
+
+
+def resolve_web_dist_dir() -> Path | None:
+    """Locate pre-built frontend static files for single-process / portable mode."""
+    candidates: list[Path] = []
+    if settings.WEB_DIST_DIR:
+        candidates.append(Path(settings.WEB_DIST_DIR))
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / "web_dist")
+        candidates.append(Path(sys.executable).resolve().parent / "web_dist")
+    # Repo layout: apps/api/app/core/config.py -> apps/web/dist
+    candidates.append(Path(__file__).resolve().parents[3] / "web" / "dist")
+
+    for candidate in candidates:
+        if (candidate / "index.html").is_file():
+            return candidate.resolve()
+    return None

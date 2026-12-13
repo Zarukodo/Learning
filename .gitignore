@@ -12,6 +12,9 @@ htmlcov/
 # Node & TypeScript
 node_modules/
 dist/
+build/
+release/
+*.spec.bak
 .vite/
 *.tsbuildinfo
 

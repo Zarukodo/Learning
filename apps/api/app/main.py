@@ -1,9 +1,12 @@
 import asyncio
+import mimetypes
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
-from app.core.config import settings
+from app.core.config import resolve_web_dist_dir, settings
 from app.core.database import init_db
 from app.routers import (
     auth,
@@ -72,3 +75,38 @@ app.include_router(taste.router)
 @app.get("/health")
 async def health():
     return {"status": "ok", "phase": 2}
+
+
+def _mount_frontend_dist(fastapi_app: FastAPI) -> None:
+    """Serve pre-built frontend SPA assets when running in single-process/portable mode."""
+    dist_dir = resolve_web_dist_dir()
+    if dist_dir is None:
+        return
+
+    # Ensure Windows registry gaps never break ES module / pdf.js worker loading.
+    mimetypes.add_type("application/javascript", ".js")
+    mimetypes.add_type("application/javascript", ".mjs")
+    mimetypes.add_type("text/css", ".css")
+
+    assets_dir = dist_dir / "assets"
+    if assets_dir.is_dir():
+        fastapi_app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="web-assets")
+
+    locales_dir = dist_dir / "locales"
+    if locales_dir.is_dir():
+        fastapi_app.mount("/locales", StaticFiles(directory=str(locales_dir)), name="web-locales")
+
+    index_html = dist_dir / "index.html"
+
+    @fastapi_app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str):
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
+        if full_path:
+            candidate = (dist_dir / full_path).resolve()
+            if candidate.is_relative_to(dist_dir) and candidate.is_file():
+                return FileResponse(candidate)
+        return FileResponse(index_html)
+
+
+_mount_frontend_dist(app)
