@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -135,6 +135,7 @@ export function ReaderPage() {
 
   // Selection bubble & Analogy Chat
   const [selectionBubble, setSelectionBubble] = useState<SelectionBubbleState | null>(null)
+  const selectionBubbleRef = useRef<HTMLDivElement | null>(null)
   const [activeQuote, setActiveQuote] = useState('')
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null)
   const [activeNoteMeta, setActiveNoteMeta] = useState<Record<string, any> | null>(null)
@@ -185,6 +186,32 @@ export function ReaderPage() {
   useEffect(() => {
     loadPaper()
   }, [id])
+
+  // Dismiss floating selection bubble when clicking outside or pressing Escape
+  useEffect(() => {
+    if (!selectionBubble) return
+
+    const handleMouseDownOutside = (e: MouseEvent) => {
+      if (selectionBubbleRef.current?.contains(e.target as Node)) return
+      setSelectionBubble(null)
+      if (e.button === 0 && !e.shiftKey) {
+        window.getSelection()?.removeAllRanges()
+      }
+    }
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectionBubble(null)
+      }
+    }
+
+    document.addEventListener('mousedown', handleMouseDownOutside)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDownOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [Boolean(selectionBubble)])
 
   // Poll while background import is processing
   useEffect(() => {
@@ -1159,6 +1186,7 @@ export function ReaderPage() {
       {/* Floating Selection Bubble */}
       {selectionBubble && (
         <div
+          ref={selectionBubbleRef}
           style={{ top: selectionBubble.top, left: selectionBubble.left }}
           className="fixed z-50 flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-slate-900/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-md"
         >

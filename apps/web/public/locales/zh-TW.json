@@ -306,13 +306,13 @@
     "translatePageError": "翻譯本頁失敗",
     "translateError": "翻譯失敗",
     "askError": "追問失敗",
-    "langPickerTooltip": "選擇解析目標語言（支援 50+ 國語言與自訂輸入）",
+    "langPickerTooltip": "選擇翻譯目標語言（支援 50+ 國語言與自訂輸入）",
     "langPickerSearchPlaceholder": "搜尋語言或輸入任意語言...",
     "langPickerUseCustom": "使用自訂語言：「{lang}」",
-    "langPickerCostAria": "解析 API 消耗說明",
-    "langPickerCostTitle": "解析會消耗 AI 模型 API 額度",
-    "langPickerCostDesc": "執行解析時會呼叫你在「AI 設定」配置的模型 API 並計算 Token 用量（每批最多 25 段）。",
-    "langPickerCostTip": "解析結果會依語言自動快取在資料庫中，重複開啟或切換回已翻過的語言不會重複扣款；若需零雲端費用，可於設定改用本地 Ollama。"
+    "langPickerCostAria": "翻譯 API 消耗說明",
+    "langPickerCostTitle": "翻譯會消耗 AI 模型 API 額度",
+    "langPickerCostDesc": "執行翻譯時會呼叫你在「AI 設定」配置的模型 API 並計算 Token 用量（每批最多 25 段）。",
+    "langPickerCostTip": "翻譯結果會依語言自動快取在資料庫中，重複開啟或切換回已翻過的語言不會重複扣款；若需零雲端費用，可於設定改用本地 Ollama。"
   },
   "discovery": {
     "badge": "底層邏輯相似度探索",
