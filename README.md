@@ -72,23 +72,42 @@ http://localhost:8000
 
 需要預先安裝 **Python 3.11+** 與 **Node.js 18+**。
 
-**啟動後端 (`apps/api`)：**
+#### 首次安裝套件（只需執行一次）
+
+**Windows（PowerShell 或 CMD，從專案根目錄執行）：**
 ```powershell
 cd apps/api
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1    # macOS / Linux 請改用: source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+cd ..\web
+npm install
 ```
 
-**啟動前端 (`apps/web`)：**
+**macOS / Linux：**
+```bash
+cd apps/api
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cd ../web
+npm install
+```
+
+#### 平常啟動開發模式（請開兩個終端機視窗，都從專案根目錄開始）
+
+**終端機 1 — 啟動後端 (`apps/api`)：**
+```powershell
+cd apps/api
+.\.venv\Scripts\uvicorn.exe app.main:app --reload --port 8000
+```
+*(macOS / Linux 請執行：`cd apps/api && .venv/bin/uvicorn app.main:app --reload --port 8000`)*
+
+**終端機 2 — 啟動前端 (`apps/web`)：**
 ```powershell
 cd apps/web
-npm install
 npm run dev
 ```
 
-啟動後打開瀏覽器前往 `http://localhost:5173` 即可。
+兩個都啟動後，打開瀏覽器前往 `http://localhost:5173` 即可。
 
 ### 2. 重新打包 Windows 免安裝版
 改完程式碼後如果想自己重新產出壓縮檔，執行：
