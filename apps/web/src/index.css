@@ -1,12 +1,45 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
 
+:root {
+  --salon-bg: #fff8fa;
+  --salon-ivory: #fffcf9;
+  --salon-blush: #fceef3;
+  --salon-ink: #3d1e2b;
+  --salon-ink-muted: #7d5a68;
+  --salon-rose: #d6336c;
+  --salon-rose-soft: #f472b6;
+  --salon-gold: #c59b48;
+  --salon-sky: #0284c7;
+}
+
 @layer base {
   body {
     font-family: "Inter", "Noto Sans TC", system-ui, -apple-system, sans-serif;
-    background: radial-gradient(circle at 20% 0%, #131b36 0%, #090d1a 55%, #05070f 100%);
+    color: var(--salon-ink);
+    background: radial-gradient(circle at 50% 0%, #fffdfc 0%, #fff4f8 48%, #fbeaf0 100%);
     min-height: 100vh;
   }
+}
+
+.font-serif-display {
+  font-family: "Playfair Display", "Noto Serif TC", Georgia, serif;
+}
+
+.salon-surface {
+  background: rgba(255, 252, 249, 0.88);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(197, 155, 72, 0.28);
+  box-shadow:
+    0 14px 36px -14px rgba(136, 19, 55, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.salon-surface-soft {
+  background: rgba(255, 248, 250, 0.82);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(214, 51, 108, 0.16);
+  box-shadow: 0 8px 24px -10px rgba(136, 19, 55, 0.08);
 }
 
 ::-webkit-scrollbar {
@@ -17,11 +50,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
+  background: rgba(197, 155, 72, 0.35);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.45);
+  background: rgba(214, 51, 108, 0.45);
 }
 
 /* PDF.js TextLayer (compatible with pdfjs-dist v6) */
@@ -68,62 +101,74 @@
 }
 
 .textLayer ::selection {
-  background: rgba(99, 102, 241, 0.35);
+  background: rgba(214, 51, 108, 0.28);
   color: transparent;
 }
 
-/* Rich HTML Web Snapshot Reader Styling */
+/* Rich HTML Web Snapshot Reader Styling — Classical Ivory Parchment Edition */
 .nebula-snapshot {
-  color: #e2e8f0;
-  font-size: 0.95rem;
-  line-height: 1.8;
+  color: #3d1e2b;
+  font-size: 0.96rem;
+  line-height: 1.85;
 }
 .nebula-snapshot h1,
 .nebula-snapshot h2,
 .nebula-snapshot h3,
 .nebula-snapshot h4 {
-  color: #f8fafc;
+  font-family: "Playfair Display", "Noto Serif TC", Georgia, serif;
+  color: #5b1831;
   font-weight: 700;
-  margin-top: 1.4em;
+  margin-top: 1.45em;
   margin-bottom: 0.6em;
   line-height: 1.35;
 }
-.nebula-snapshot h1 { font-size: 1.45rem; }
-.nebula-snapshot h2 { font-size: 1.2rem; color: #c7d2fe; border-bottom: 1px solid rgba(148,163,184,0.15); padding-bottom: 0.3rem; }
-.nebula-snapshot h3 { font-size: 1.05rem; color: #ddd6fe; }
+.nebula-snapshot h1 { font-size: 1.5rem; }
+.nebula-snapshot h2 {
+  font-size: 1.24rem;
+  color: #881337;
+  border-bottom: 1px solid rgba(197, 155, 72, 0.35);
+  padding-bottom: 0.32rem;
+}
+.nebula-snapshot h3 { font-size: 1.08rem; color: #9d174d; }
 .nebula-snapshot p { margin-bottom: 0.95em; }
-.nebula-snapshot a { color: #818cf8; text-decoration: underline; text-underline-offset: 3px; }
+.nebula-snapshot a {
+  color: #0284c7;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .nebula-snapshot ul,
 .nebula-snapshot ol { padding-left: 1.4em; margin-bottom: 1em; }
 .nebula-snapshot ul { list-style-type: disc; }
 .nebula-snapshot ol { list-style-type: decimal; }
 .nebula-snapshot li { margin-bottom: 0.35em; }
 .nebula-snapshot blockquote {
-  border-left: 3px solid #6366f1;
-  background: rgba(99, 102, 241, 0.08);
-  padding: 0.6rem 1rem;
-  border-radius: 0 0.5rem 0.5rem 0;
+  border-left: 3px solid #d6336c;
+  background: rgba(252, 238, 243, 0.75);
+  padding: 0.65rem 1rem;
+  border-radius: 0 0.65rem 0.65rem 0;
   margin: 1rem 0;
-  color: #cbd5e1;
+  color: #5e3646;
 }
 .nebula-snapshot pre {
-  background: #020617;
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: #fdf4f7;
+  border: 1px solid rgba(197, 155, 72, 0.35);
   border-radius: 0.75rem;
   padding: 0.9rem 1rem;
   overflow-x: auto;
   font-size: 0.8rem;
   margin: 1rem 0;
-  color: #a5f3fc;
+  color: #4a2033;
 }
 .nebula-snapshot code {
-  background: rgba(30, 41, 59, 0.8);
+  background: rgba(252, 231, 243, 0.85);
+  color: #9d174d;
   padding: 0.15em 0.35em;
   border-radius: 0.25rem;
   font-size: 0.85em;
 }
 .nebula-snapshot pre code {
   background: transparent;
+  color: inherit;
   padding: 0;
 }
 .nebula-snapshot img {
@@ -131,7 +176,7 @@
   height: auto;
   border-radius: 0.75rem;
   margin: 1rem auto;
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  border: 1px solid rgba(197, 155, 72, 0.35);
 }
 .nebula-snapshot table {
   width: 100%;
@@ -143,18 +188,19 @@
 }
 .nebula-snapshot th,
 .nebula-snapshot td {
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  border: 1px solid rgba(197, 155, 72, 0.3);
   padding: 0.45rem 0.7rem;
   text-align: left;
 }
 .nebula-snapshot th {
-  background: rgba(30, 41, 59, 0.9);
-  color: #e2e8f0;
+  background: #fdf0f5;
+  color: #6e1f3a;
+  font-weight: 600;
 }
 .nebula-snapshot mark.nebula-mark {
-  background: rgba(251, 191, 36, 0.28);
-  color: #fef3c7;
-  border-bottom: 2px solid rgba(251, 191, 36, 0.7);
-  border-radius: 2px;
+  background: rgba(251, 191, 36, 0.32);
+  color: #4a1d2e;
+  border-bottom: 2px solid rgba(214, 51, 108, 0.65);
+  border-radius: 3px;
   padding: 0 2px;
 }

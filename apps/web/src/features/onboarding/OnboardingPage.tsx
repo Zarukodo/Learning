@@ -92,12 +92,12 @@ export function OnboardingPage() {
   return (
     <div className="mx-auto max-w-3xl px-4 py-10 sm:py-14">
       <div className="mb-8 text-center">
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs text-indigo-300 mb-3">
-          <Sparkles className="h-3.5 w-3.5" />
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-[#c59b48]/45 bg-[#fffcf9]/90 px-3.5 py-1 text-xs font-medium text-[#881337] mb-3 shadow-sm">
+          <Sparkles className="h-3.5 w-3.5 text-[#c59b48]" />
           {t('onboarding.badge', { step })}
         </div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-white">{t('onboarding.title')}</h1>
-        <p className="mt-2 text-sm text-slate-400">
+        <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#3d1e2b]">{t('onboarding.title')}</h1>
+        <p className="mt-2 text-sm text-[#6e4556]">
           {t('onboarding.subtitle')}
         </p>
       </div>
@@ -110,20 +110,24 @@ export function OnboardingPage() {
             type="button"
             onClick={() => setStep(s)}
             className={`h-2 rounded-full transition-all ${
-              s === step ? 'w-12 bg-indigo-500' : s < step ? 'w-8 bg-indigo-500/40' : 'w-8 bg-slate-800'
+              s === step
+                ? 'w-12 bg-gradient-to-r from-[#d6336c] to-[#ec4899]'
+                : s < step
+                ? 'w-8 bg-[#c59b48]/70'
+                : 'w-8 bg-rose-200/70'
             }`}
           />
         ))}
       </div>
 
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 backdrop-blur-xl p-6 sm:p-8 shadow-xl">
+      <div className="salon-surface rounded-3xl p-6 sm:p-8">
         {step === 1 && (
           <div className="space-y-5">
             <div className="flex items-start gap-3">
-              <Compass className="h-6 w-6 text-indigo-400 shrink-0 mt-0.5" />
+              <Compass className="h-6 w-6 text-[#d6336c] shrink-0 mt-0.5" />
               <div>
-                <h2 className="text-lg font-semibold text-white">{t('onboarding.step1Title')}</h2>
-                <p className="text-xs text-slate-400 mt-1">
+                <h2 className="font-serif-display text-lg font-semibold text-[#3d1e2b]">{t('onboarding.step1Title')}</h2>
+                <p className="text-xs text-[#7d5a68] mt-1">
                   {t('onboarding.step1Hint')}
                 </p>
               </div>
@@ -139,8 +143,8 @@ export function OnboardingPage() {
                     onClick={() => toggleTag(interests, setInterests, tag)}
                     className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm transition ${
                       active
-                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
-                        : 'border border-slate-700 bg-slate-950/60 text-slate-300 hover:border-indigo-500/50'
+                        ? 'bg-gradient-to-r from-[#d6336c] to-[#ec4899] text-white shadow-md shadow-rose-500/20'
+                        : 'border border-[#c59b48]/35 bg-white/85 text-[#4e2d3b] hover:border-[#d6336c]/60 hover:bg-rose-50'
                     }`}
                   >
                     {active && <Check className="h-3.5 w-3.5" />}
@@ -153,13 +157,13 @@ export function OnboardingPage() {
                 .map((tag) => (
                   <span
                     key={tag}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 py-1.5 text-sm text-white"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#d6336c] to-[#ec4899] px-3.5 py-1.5 text-sm text-white shadow-sm"
                   >
                     {tag}
                     <button
                       type="button"
                       onClick={() => toggleTag(interests, setInterests, tag)}
-                      className="hover:text-indigo-200"
+                      className="hover:text-rose-100"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -179,12 +183,12 @@ export function OnboardingPage() {
                   }
                 }}
                 placeholder={t('onboarding.customInterestPlaceholder')}
-                className="flex-1 rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                className="flex-1 rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => addCustomTag(customInterest, setCustomInterest, interests, setInterests)}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-sm text-slate-200 hover:bg-slate-700"
+                className="inline-flex items-center gap-1 rounded-xl border border-[#c59b48]/40 bg-[#fffaf6] px-3.5 py-2 text-sm text-[#4e2d3b] hover:bg-rose-50"
               >
                 <Plus className="h-4 w-4" /> {t('onboarding.add')}
               </button>
@@ -195,10 +199,10 @@ export function OnboardingPage() {
         {step === 2 && (
           <div className="space-y-5">
             <div className="flex items-start gap-3">
-              <Sparkles className="h-6 w-6 text-violet-400 shrink-0 mt-0.5" />
+              <Sparkles className="h-6 w-6 text-[#c59b48] shrink-0 mt-0.5" />
               <div>
-                <h2 className="text-lg font-semibold text-white">{t('onboarding.step2Title')}</h2>
-                <p className="text-xs text-slate-400 mt-1">
+                <h2 className="font-serif-display text-lg font-semibold text-[#3d1e2b]">{t('onboarding.step2Title')}</h2>
+                <p className="text-xs text-[#7d5a68] mt-1">
                   {t('onboarding.step2Hint')}
                 </p>
               </div>
@@ -214,8 +218,8 @@ export function OnboardingPage() {
                     onClick={() => toggleTag(familiar, setFamiliar, tag)}
                     className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm transition ${
                       active
-                        ? 'bg-violet-600 text-white shadow-md shadow-violet-600/25'
-                        : 'border border-slate-700 bg-slate-950/60 text-slate-300 hover:border-violet-500/50'
+                        ? 'bg-gradient-to-r from-[#0284c7] to-[#38bdf8] text-white shadow-md shadow-sky-500/20'
+                        : 'border border-[#c59b48]/35 bg-white/85 text-[#4e2d3b] hover:border-sky-400 hover:bg-sky-50/50'
                     }`}
                   >
                     {active && <Check className="h-3.5 w-3.5" />}
@@ -228,7 +232,7 @@ export function OnboardingPage() {
                 .map((tag) => (
                   <span
                     key={tag}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-violet-600 px-3.5 py-1.5 text-sm text-white"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-sky-600 px-3.5 py-1.5 text-sm text-white shadow-sm"
                   >
                     {tag}
                     <button
@@ -253,19 +257,19 @@ export function OnboardingPage() {
                   }
                 }}
                 placeholder={t('onboarding.customFamiliarPlaceholder')}
-                className="flex-1 rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
+                className="flex-1 rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-sky-500 focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => addCustomTag(customFamiliar, setCustomFamiliar, familiar, setFamiliar)}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-sm text-slate-200 hover:bg-slate-700"
+                className="inline-flex items-center gap-1 rounded-xl border border-[#c59b48]/40 bg-[#fffaf6] px-3.5 py-2 text-sm text-[#4e2d3b] hover:bg-rose-50"
               >
                 <Plus className="h-4 w-4" /> {t('onboarding.add')}
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label className="block text-xs font-medium text-[#5e3646] mb-1.5">
                 {t('onboarding.bgNoteLabel')}
               </label>
               <textarea
@@ -273,7 +277,7 @@ export function OnboardingPage() {
                 value={bgNote}
                 onChange={(e) => setBgNote(e.target.value)}
                 placeholder={t('onboarding.bgNotePlaceholder')}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
+                className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none"
               />
             </div>
           </div>
@@ -282,8 +286,8 @@ export function OnboardingPage() {
         {step === 3 && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-lg font-semibold text-white">{t('onboarding.step3Title')}</h2>
-              <p className="text-xs text-slate-400 mt-1">
+              <h2 className="font-serif-display text-lg font-semibold text-[#3d1e2b]">{t('onboarding.step3Title')}</h2>
+              <p className="text-xs text-[#7d5a68] mt-1">
                 {t('onboarding.step3Hint')}
               </p>
             </div>
@@ -292,43 +296,43 @@ export function OnboardingPage() {
               <button
                 type="button"
                 onClick={() => setStyle('intuition_first')}
-                className={`rounded-xl border p-4 text-left transition ${
+                className={`rounded-2xl border p-4 text-left transition ${
                   style === 'intuition_first'
-                    ? 'border-indigo-500 bg-indigo-500/15'
-                    : 'border-slate-800 bg-slate-950/50 hover:border-slate-700'
+                    ? 'border-[#d6336c] bg-[#fceef3] shadow-sm'
+                    : 'border-[#c59b48]/30 bg-white/80 hover:border-rose-300'
                 }`}
               >
-                <div className="text-sm font-semibold text-white">{t('onboarding.styleIntuitionTitle')}</div>
-                <p className="mt-1 text-xs text-slate-400">
+                <div className="font-serif-display text-sm font-semibold text-[#3d1e2b]">{t('onboarding.styleIntuitionTitle')}</div>
+                <p className="mt-1 text-xs text-[#7d5a68]">
                   {t('onboarding.styleIntuitionDesc')}
                 </p>
               </button>
               <button
                 type="button"
                 onClick={() => setStyle('rigor_first')}
-                className={`rounded-xl border p-4 text-left transition ${
+                className={`rounded-2xl border p-4 text-left transition ${
                   style === 'rigor_first'
-                    ? 'border-indigo-500 bg-indigo-500/15'
-                    : 'border-slate-800 bg-slate-950/50 hover:border-slate-700'
+                    ? 'border-[#d6336c] bg-[#fceef3] shadow-sm'
+                    : 'border-[#c59b48]/30 bg-white/80 hover:border-rose-300'
                 }`}
               >
-                <div className="text-sm font-semibold text-white">{t('onboarding.styleRigorTitle')}</div>
-                <p className="mt-1 text-xs text-slate-400">
+                <div className="font-serif-display text-sm font-semibold text-[#3d1e2b]">{t('onboarding.styleRigorTitle')}</div>
+                <p className="mt-1 text-xs text-[#7d5a68]">
                   {t('onboarding.styleRigorDesc')}
                 </p>
               </button>
             </div>
 
-            <div className="rounded-xl border border-cyan-500/25 bg-cyan-950/20 p-4 space-y-2.5">
-              <div className="flex items-center gap-2 text-sm font-medium text-cyan-200">
-                <Cloud className="h-4 w-4 text-cyan-400" />
+            <div className="rounded-2xl border border-sky-300/70 bg-sky-50/75 p-4 space-y-2.5">
+              <div className="flex items-center gap-2 text-sm font-medium text-sky-900">
+                <Cloud className="h-4 w-4 text-sky-600" />
                 {t('onboarding.aiReminderTitle')}
               </div>
-              <p className="text-xs text-slate-300 leading-relaxed">
+              <p className="text-xs text-sky-900/80 leading-relaxed">
                 {t('onboarding.aiReminderDesc')}
               </p>
-              <div className="flex items-center gap-2 text-xs text-slate-400 pt-1">
-                <Cpu className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+              <div className="flex items-center gap-2 text-xs text-sky-800/75 pt-1">
+                <Cpu className="h-3.5 w-3.5 text-sky-600 shrink-0" />
                 <span>
                   {t('onboarding.aiReminderHint')}
                 </span>
@@ -338,17 +342,17 @@ export function OnboardingPage() {
         )}
 
         {error && (
-          <div className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
+          <div className="mt-4 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
             {error}
           </div>
         )}
 
-        <div className="mt-8 flex items-center justify-between pt-4 border-t border-slate-800">
+        <div className="mt-8 flex items-center justify-between pt-4 border-t border-[#c59b48]/25">
           <button
             type="button"
             disabled={step === 1}
             onClick={() => setStep((s) => Math.max(1, s - 1))}
-            className="rounded-xl px-4 py-2 text-sm text-slate-400 hover:text-white disabled:opacity-30"
+            className="rounded-xl px-4 py-2 text-sm text-[#7d5a68] hover:text-[#3d1e2b] disabled:opacity-30"
           >
             {t('onboarding.prevStep')}
           </button>
@@ -360,7 +364,7 @@ export function OnboardingPage() {
                 setError('')
                 setStep((s) => s + 1)
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-rose-500/20 hover:brightness-105 transition"
             >
               {t('onboarding.nextStep')} <ArrowRight className="h-4 w-4" />
             </button>
@@ -369,7 +373,7 @@ export function OnboardingPage() {
               type="button"
               disabled={saving}
               onClick={handleComplete}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 hover:from-indigo-500 hover:to-violet-500 transition disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#d6336c] via-[#ec4899] to-[#c59b48] px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-rose-500/25 hover:brightness-105 transition disabled:opacity-50"
             >
               {saving ? t('onboarding.savingButton') : t('onboarding.saveButton')}
             </button>

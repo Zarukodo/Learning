@@ -1,6 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { ArrowRight, BookmarkPlus, Check, Loader2, Power, X } from 'lucide-react'
 import { Layout } from './components/Layout'
+import { ShelfTaxonomyWorkbench } from './components/ShelfTaxonomyWorkbench'
+import { SpatialTutorialOrb } from './components/SpatialTutorialOrb'
+import { LibrarySceneMode, ThreeLibraryHall } from './components/ThreeLibraryHall'
 import { AuthPage } from './features/auth/AuthPage'
 import { DiscoveryPage } from './features/discovery/DiscoveryPage'
 import { TastePage } from './features/discovery/TastePage'
@@ -9,7 +13,452 @@ import { OnboardingPage } from './features/onboarding/OnboardingPage'
 import { ReaderPage } from './features/reader/ReaderPage'
 import { ModelSettingsPage } from './features/settings/ModelSettingsPage'
 import { useAuthStore } from './stores/authStore'
+import { useDiscoveryStore } from './stores/discoveryStore'
 import { useI18nStore } from './stores/i18nStore'
+import { setDirectHallPreference, useSpatialStore } from './stores/spatialStore'
+
+function resolveSceneMode(pathname: string): LibrarySceneMode {
+  if (pathname.startsWith('/auth')) return 'auth'
+  if (pathname === '/onboarding') return 'onboarding'
+  if (pathname.startsWith('/papers')) return 'reader'
+  if (pathname.startsWith('/discovery')) return 'discovery'
+  if (pathname.startsWith('/taste')) return 'taste'
+  if (pathname.startsWith('/settings')) return 'settings'
+  return 'library'
+}
+
+function SpatialBackdrop() {
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const { token, user, logout } = useAuthStore()
+  const {
+    exploreMode,
+    mouseMode,
+    pointerLocked,
+    tutorialOpen,
+    taxonomyOpen,
+    exitDoorStep,
+    nearLadderPrompt,
+    hoveredTarget,
+    inspectedCatalogItem,
+    savingCatalogId,
+    saveToast,
+    setExploreMode,
+    setLastPaperId,
+    setInspectedCatalogItem,
+    setTaxonomyOpen,
+    setExitDoorStep,
+    setSaveToast,
+    refreshShelves,
+    saveCatalogBookToLibrary,
+    resetSpatial,
+  } = useSpatialStore()
+  const { t, locale } = useI18nStore()
+  const isEn = locale === 'en'
+  const mode = resolveSceneMode(pathname)
+  const [appShutdownState, setAppShutdownState] = useState<null | 'closing' | 'closed'>(null)
+
+  const executeAppShutdown = async (shouldLogout: boolean) => {
+    setExitDoorStep(null)
+    if (shouldLogout) {
+      setDirectHallPreference(false)
+      useDiscoveryStore.getState().reset()
+      resetSpatial()
+      logout()
+    } else {
+      // Keep stored auth token intact and skip login/intro straight into the 3D hall next launch
+      setDirectHallPreference(true)
+    }
+
+    setAppShutdownState('closing')
+    try {
+      await fetch('/api/v1/system/shutdown', {
+        method: 'POST',
+        keepalive: true,
+      })
+    } catch {
+      // Ignore if running without desktop launcher backend
+    }
+
+    window.setTimeout(() => {
+      window.close()
+    }, 150)
+
+    window.setTimeout(() => {
+      setAppShutdownState('closed')
+    }, 700)
+  }
+
+  useEffect(() => {
+    if (!exitDoorStep) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setExitDoorStep(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [exitDoorStep, setExitDoorStep])
+
+  useEffect(() => {
+    const match = pathname.match(/^\/papers\/([^/]+)/)
+    if (match?.[1]) {
+      setLastPaperId(match[1])
+    }
+  }, [pathname, setLastPaperId])
+
+  useEffect(() => {
+    if (token && user) {
+      void refreshShelves()
+    }
+  }, [token, user, refreshShelves])
+
+  return (
+    <>
+      <ThreeLibraryHall
+        mode={mode}
+        calmOverlay={mode === 'reader' && !exploreMode}
+        onSelectStation={(route) => navigate(route)}
+        onOpenPaper={(paperId) => navigate(`/papers/${paperId}`)}
+        onInspectCatalogItem={(item) => setInspectedCatalogItem(item)}
+        onOpenTaxonomy={() => setTaxonomyOpen(true)}
+        onOpenExitDoor={() => setExitDoorStep('leave')}
+      />
+
+      {/* Center Crosshair Reticle in FPS View Look Mode — lights up gold when aiming at an interactive object */}
+      {exploreMode && mouseMode === 'look' && (
+        <div
+          aria-hidden="true"
+          data-spatial-crosshair="true"
+          className="pointer-events-none fixed inset-0 z-30 flex flex-col items-center justify-center"
+        >
+          <div className="relative flex items-center justify-center">
+            {/* Horizontal & Vertical Crosshair Hairlines */}
+            <span
+              className={`absolute h-[1.5px] w-6 transition-colors duration-150 ${
+                hoveredTarget ? 'bg-amber-300/90' : 'bg-white/75'
+              }`}
+            />
+            <span
+              className={`absolute h-6 w-[1.5px] transition-colors duration-150 ${
+                hoveredTarget ? 'bg-amber-300/90' : 'bg-white/75'
+              }`}
+            />
+            <div
+              className={`relative rounded-full border border-white transition-all duration-150 ${
+                hoveredTarget
+                  ? 'h-3.5 w-3.5 bg-[#f59e0b] shadow-lg shadow-amber-400/80 ring-4 ring-amber-300/55 scale-110'
+                  : 'h-2 w-2 bg-[#d6336c]/90 shadow-md ring-2 ring-[#c59b48]/70'
+              }`}
+            />
+          </div>
+          {!pointerLocked && (
+            <div className="mt-5 rounded-full bg-[#24160e]/60 px-3 py-1 text-[10px] font-medium text-[#fbf6ec]/90 backdrop-blur-sm border border-[#c8a252]/35">
+              按 TAB 鎖定固定準心 · ESC 退出顯示鼠標
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Top-Right Glowing Tutorial Orb */}
+      <SpatialTutorialOrb />
+
+      {/* Custom Bookshelf Classification Workbench */}
+      <ShelfTaxonomyWorkbench />
+
+      {/* Projected 3D Hover Tooltip (Stations / User Books / Exploration Pool Books) */}
+      {hoveredTarget && !inspectedCatalogItem && !exitDoorStep && (
+        <div
+          style={{
+            left: Math.min(window.innerWidth - 150, Math.max(150, hoveredTarget.x)),
+            top: Math.max(72, hoveredTarget.y),
+          }}
+          className="pointer-events-none fixed z-30 -translate-x-1/2 -translate-y-full max-w-[270px] rounded-2xl border border-[#c59b48]/60 bg-[#fffcf9]/95 px-3.5 py-2 shadow-2xl backdrop-blur-md text-center"
+        >
+          {hoveredTarget.kind === 'station' ? (
+            <>
+              <div className="font-serif-display text-xs font-bold text-[#3d1e2b]">
+                {t(hoveredTarget.titleKey)}
+              </div>
+              <div className="text-[11px] text-[#7d5a68] mt-0.5">{t(hoveredTarget.subtitleKey)}</div>
+            </>
+          ) : hoveredTarget.kind === 'user_book' ? (
+            <>
+              <div className="text-[10px] font-semibold text-[#be185d]">
+                {hoveredTarget.categoryName ||
+                  (hoveredTarget.section === 'completed'
+                    ? t('library.stageTransformed')
+                    : hoveredTarget.paper.lifecycle_stage === 'star'
+                    ? t('library.stageStar')
+                    : t('library.stageStardust'))}{' '}
+                · {hoveredTarget.paper.primary_discipline}
+              </div>
+              <div className="font-serif-display text-xs font-bold text-[#3d1e2b] line-clamp-2 mt-0.5">
+                {hoveredTarget.paper.title}
+              </div>
+              <div className="text-[10px] text-[#7d5a68] mt-0.5">{t('nav.bookClickOpen')}</div>
+            </>
+          ) : (
+            <>
+              <div className="text-[10px] font-semibold text-sky-700">
+                {hoveredTarget.item.catalog_paper.primary_discipline}
+                {hoveredTarget.item.saved_paper_id ? ` · ${t('nav.bookAlreadySaved')}` : ''}
+              </div>
+              <div className="font-serif-display text-xs font-bold text-[#3d1e2b] line-clamp-2 mt-0.5">
+                {hoveredTarget.item.catalog_paper.title}
+              </div>
+              <div className="text-[10px] text-[#7d5a68] mt-0.5">{t('nav.bookClickInspect')}</div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Bottom-Center Hold-Shift Ladder Prompt */}
+      {exploreMode && nearLadderPrompt && !tutorialOpen && !inspectedCatalogItem && !taxonomyOpen && !exitDoorStep && (
+        <div
+          data-spatial-hud="true"
+          className="pointer-events-none fixed bottom-16 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-2 rounded-full border border-[#c8a252]/70 bg-[#fbf6ec]/95 px-4 py-2 text-xs font-semibold text-[#4a2d1b] shadow-xl backdrop-blur-md"
+        >
+          <span>🪜</span>
+          <span>
+            {nearLadderPrompt === 'up' ? t('nav.ladderClimbUp') : t('nav.ladderClimbDown')}
+          </span>
+        </div>
+      )}
+
+      {/* Save Toast in 3D Hall */}
+      {saveToast && (
+        <div
+          data-spatial-hud="true"
+          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-40 inline-flex items-center gap-2 rounded-full border border-sky-300 bg-[#fffcf9]/95 px-4 py-2 text-xs font-medium text-sky-900 shadow-xl"
+        >
+          <Check className="h-3.5 w-3.5 text-sky-600" />
+          <span>{saveToast}</span>
+        </div>
+      )}
+
+      {/* Grand Entrance Door Two-Step Confirmation Modal ("是否要離開？" -> "是否登出？") */}
+      {exitDoorStep && (
+        <div
+          data-spatial-hud="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#23140b]/45 px-4 backdrop-blur-sm"
+          onClick={() => setExitDoorStep(null)}
+        >
+          <div
+            className="relative w-full max-w-md rounded-3xl border border-[#c8a252]/65 bg-[#fffcf9] p-6 shadow-2xl space-y-5 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setExitDoorStep(null)}
+              aria-label={t('common.close')}
+              className="absolute top-3.5 right-3.5 rounded-xl p-1.5 text-[#7d5a68] hover:bg-rose-50 hover:text-[#3d1e2b]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div className="space-y-2 pt-1">
+              <h3 className="font-serif-display text-xl font-bold text-[#3d1e2b]">
+                {exitDoorStep === 'leave'
+                  ? isEn
+                    ? 'Leave LearningLibrary?'
+                    : '是否要離開？'
+                  : isEn
+                  ? 'Log out before closing?'
+                  : '是否登出？'}
+              </h3>
+              <p className="text-xs text-[#7d5a68] leading-relaxed">
+                {exitDoorStep === 'leave'
+                  ? isEn
+                    ? 'Choosing Yes will close the entire application and terminate background processes.'
+                    : '選擇「是」將關閉整個應用程式與背景處理程序。'
+                  : isEn
+                  ? 'Choose No to stay signed in and close — next launch opens directly into the 3D hall. Choose Yes to log out and close.'
+                  : '選擇「否」將保留登入狀態並關閉程式，下次開啟會直接進入 3D 大廳跳過初始頁面；選擇「是」則會登出帳號並關閉程式。'}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  if (exitDoorStep === 'logout') {
+                    void executeAppShutdown(false)
+                  } else {
+                    setExitDoorStep(null)
+                  }
+                }}
+                className="flex-1 rounded-xl border border-[#c8a252]/45 bg-white px-4 py-2.5 text-xs font-semibold text-[#4e2d3b] hover:bg-rose-50 transition"
+              >
+                {exitDoorStep === 'logout'
+                  ? isEn
+                    ? 'No (Stay Signed In)'
+                    : '否（直接離開）'
+                  : isEn
+                  ? 'No'
+                  : '否'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (exitDoorStep === 'leave') {
+                    setExitDoorStep('logout')
+                  } else {
+                    void executeAppShutdown(true)
+                  }
+                }}
+                className="flex-1 rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-rose-500/20 hover:brightness-105 transition"
+              >
+                {exitDoorStep === 'logout'
+                  ? isEn
+                    ? 'Yes (Log Out & Exit)'
+                    : '是（登出並離開）'
+                  : isEn
+                  ? 'Yes'
+                  : '是'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen Clean Shutdown Overlay */}
+      {appShutdownState && (
+        <div
+          data-spatial-hud="true"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#1e120a]/92 px-4 backdrop-blur-md"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-[#c8a252]/60 bg-[#fffcf9] p-7 shadow-2xl text-center space-y-4">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#6b252b] to-[#c8a252] text-white shadow-md">
+              {appShutdownState === 'closing' ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : (
+                <Power className="h-5 w-5" />
+              )}
+            </div>
+            <h3 className="font-serif-display text-lg font-bold text-[#3d1e2b]">
+              {appShutdownState === 'closing'
+                ? isEn
+                  ? 'Shutting down application & background tasks...'
+                  : '正在安全關閉應用程式與背景程序…'
+                : isEn
+                ? 'Application and background tasks have closed'
+                : '應用程式與背景程序已安全關閉'}
+            </h3>
+            <p className="text-xs text-[#7d5a68] leading-relaxed">
+              {appShutdownState === 'closing'
+                ? isEn
+                  ? 'Saving your state and stopping the local server.'
+                  : '正在停止本機伺服器與排程任務並關閉視窗。'
+                : isEn
+                ? 'All background processes have stopped cleanly. You may close this browser tab now.'
+                : '所有背景處理程序皆已結束，若瀏覽器分頁尚未自動關閉，您可直接關閉此分頁。'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Right Exploration Shelf Book Inspection Modal */}
+      {inspectedCatalogItem && (
+        <div
+          data-spatial-hud="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#3d1e2b]/35 px-4 backdrop-blur-sm"
+          onClick={() => setInspectedCatalogItem(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-3xl border border-[#c59b48]/50 bg-[#fffcf9] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 font-medium text-sky-800">
+                    {inspectedCatalogItem.catalog_paper.primary_discipline}
+                  </span>
+                  <span className="text-[#7d5a68]">
+                    {inspectedCatalogItem.catalog_paper.venue ||
+                      inspectedCatalogItem.catalog_paper.source_type}
+                    {inspectedCatalogItem.catalog_paper.published_year
+                      ? ` · ${inspectedCatalogItem.catalog_paper.published_year}`
+                      : ''}
+                  </span>
+                </div>
+                <h3 className="font-serif-display text-lg font-bold text-[#3d1e2b] leading-snug">
+                  {inspectedCatalogItem.catalog_paper.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedCatalogItem(null)}
+                className="rounded-xl p-1.5 text-[#7d5a68] hover:bg-rose-50 hover:text-[#3d1e2b]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {inspectedCatalogItem.catalog_paper.core_tension && (
+              <div className="rounded-2xl border border-rose-200 bg-[#fceef3]/75 p-3.5 text-xs text-[#5b1831] leading-relaxed">
+                {inspectedCatalogItem.catalog_paper.core_tension}
+              </div>
+            )}
+
+            <p className="text-xs text-[#5e3646] leading-relaxed line-clamp-5">
+              {inspectedCatalogItem.catalog_paper.abstract_analogy ||
+                inspectedCatalogItem.catalog_paper.abstract}
+            </p>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#c59b48]/25">
+              <button
+                type="button"
+                onClick={() => setInspectedCatalogItem(null)}
+                className="rounded-xl border border-[#c59b48]/35 bg-white px-4 py-2 text-xs font-medium text-[#4e2d3b] hover:bg-rose-50"
+              >
+                {t('common.close')}
+              </button>
+
+              {inspectedCatalogItem.saved_paper_id ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pid = inspectedCatalogItem.saved_paper_id!
+                    setInspectedCatalogItem(null)
+                    setExploreMode(false)
+                    navigate(`/papers/${pid}`)
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 shadow-sm"
+                >
+                  {t('nav.openInDesk')}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={savingCatalogId === inspectedCatalogItem.catalog_paper.id}
+                  onClick={async () => {
+                    const cp = inspectedCatalogItem.catalog_paper
+                    await saveCatalogBookToLibrary(cp.id)
+                    setSaveToast(t('nav.takenToast', { title: cp.title }))
+                    window.setTimeout(() => setSaveToast(''), 3500)
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] px-4 py-2 text-xs font-semibold text-white shadow-md shadow-rose-500/20 hover:brightness-105 disabled:opacity-50"
+                >
+                  {savingCatalogId === inspectedCatalogItem.catalog_paper.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <BookmarkPlus className="h-3.5 w-3.5" />
+                  )}
+                  {savingCatalogId === inspectedCatalogItem.catalog_paper.id
+                    ? t('nav.takingToLibrary')
+                    : t('nav.takeToLibrary')}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
 
 function AuthCallbackPage() {
   const [params] = useSearchParams()
@@ -31,7 +480,7 @@ function AuthCallbackPage() {
   }, [params, setToken, fetchMe, navigate])
 
   return (
-    <div className="min-h-screen flex items-center justify-center text-sm text-slate-300">
+    <div className="min-h-screen flex items-center justify-center text-sm text-[#5e3646]">
       {t('nav.googleAuthCallback')}
     </div>
   )
@@ -60,7 +509,7 @@ function ProtectedApp() {
   }
   if (loading || !user) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-sm text-slate-400">
+      <div className="min-h-screen flex items-center justify-center text-sm text-[#7d5a68]">
         {t('nav.wakingUp')}
       </div>
     )
@@ -81,42 +530,45 @@ export default function App() {
   const initialized = useI18nStore((s) => s.initialized)
 
   if (!initialized) {
-    return <div className="min-h-screen bg-slate-950" />
+    return <div className="min-h-screen bg-[#fff8fa]" />
   }
 
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/auth/callback" element={<AuthCallbackPage />} />
-        <Route
-          path="/auth"
-          element={
-            token ? (
-              <Navigate to={user && !user.onboarding_completed ? '/onboarding' : '/library'} replace />
-            ) : (
-              <AuthPage />
-            )
-          }
-        />
-
-        <Route element={<ProtectedApp />}>
-          <Route path="/onboarding" element={<OnboardingPage />} />
-          <Route path="/library" element={<LibraryPage />} />
-          <Route path="/discovery" element={<DiscoveryPage />} />
-          <Route path="/taste" element={<TastePage />} />
-          <Route path="/papers/:id" element={<ReaderPage />} />
-          <Route path="/settings/models" element={<ModelSettingsPage />} />
+      <SpatialBackdrop />
+      <div className="relative z-10 min-h-screen">
+        <Routes>
+          <Route path="/auth/callback" element={<AuthCallbackPage />} />
           <Route
-            path="*"
+            path="/auth"
             element={
-              <Navigate
-                to={user && !user.onboarding_completed ? '/onboarding' : '/library'}
-                replace
-              />
+              token ? (
+                <Navigate to={user && !user.onboarding_completed ? '/onboarding' : '/library'} replace />
+              ) : (
+                <AuthPage />
+              )
             }
           />
-        </Route>
-      </Routes>
+
+          <Route element={<ProtectedApp />}>
+            <Route path="/onboarding" element={<OnboardingPage />} />
+            <Route path="/library" element={<LibraryPage />} />
+            <Route path="/discovery" element={<DiscoveryPage />} />
+            <Route path="/taste" element={<TastePage />} />
+            <Route path="/papers/:id" element={<ReaderPage />} />
+            <Route path="/settings/models" element={<ModelSettingsPage />} />
+            <Route
+              path="*"
+              element={
+                <Navigate
+                  to={user && !user.onboarding_completed ? '/onboarding' : '/library'}
+                  replace
+                />
+              }
+            />
+          </Route>
+        </Routes>
+      </div>
     </BrowserRouter>
   )
 }

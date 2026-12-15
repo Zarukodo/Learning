@@ -107,18 +107,18 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 hover:border-cyan-500/50 hover:text-white transition"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#c59b48]/35 bg-[#fffcf9] px-2.5 py-1 text-xs text-[#3d1e2b] hover:border-sky-400 hover:bg-sky-50/40 transition shadow-sm"
           title={t('reader.langPickerTooltip')}
         >
-          <Globe className="h-3.5 w-3.5 text-cyan-400" />
+          <Globe className="h-3.5 w-3.5 text-sky-600" />
           <span className="max-w-[120px] truncate">{selectedLabel}</span>
-          <ChevronDown className="h-3 w-3 text-slate-400" />
+          <ChevronDown className="h-3 w-3 text-[#7d5a68]" />
         </button>
 
         {open && (
-          <div className="absolute left-0 top-full mt-1.5 z-50 w-72 rounded-xl border border-slate-700 bg-slate-950/98 shadow-2xl backdrop-blur-xl overflow-hidden">
-            <div className="p-2 border-b border-slate-800 flex items-center gap-2">
-              <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+          <div className="absolute left-0 top-full mt-1.5 z-50 w-72 rounded-xl border border-[#c59b48]/40 bg-[#fffcf9] shadow-2xl overflow-hidden">
+            <div className="p-2 border-b border-rose-100 flex items-center gap-2 bg-[#fff8fa]">
+              <Search className="h-3.5 w-3.5 text-[#7d5a68] shrink-0" />
               <input
                 type="text"
                 autoFocus
@@ -134,7 +134,7 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
                   }
                 }}
                 placeholder={t('reader.langPickerSearchPlaceholder')}
-                className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
+                className="w-full bg-transparent text-xs text-[#3d1e2b] placeholder-[#9e7c89] focus:outline-none"
               />
             </div>
 
@@ -152,12 +152,12 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
                     }}
                     className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
                       active
-                        ? 'bg-cyan-600/25 text-cyan-200'
-                        : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                        ? 'bg-sky-100/80 text-sky-800 font-medium'
+                        : 'text-[#4e2d3b] hover:bg-rose-50 hover:text-rose-800'
                     }`}
                   >
                     <span>{lang.label}</span>
-                    {active && <Check className="h-3.5 w-3.5 text-cyan-400" />}
+                    {active && <Check className="h-3.5 w-3.5 text-sky-600" />}
                   </button>
                 )
               })}
@@ -170,7 +170,7 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
                     setOpen(false)
                     setSearch('')
                   }}
-                  className="w-full rounded-lg border border-dashed border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-left text-xs text-cyan-300 hover:bg-cyan-500/20"
+                  className="w-full rounded-lg border border-dashed border-sky-400/60 bg-sky-50 px-2.5 py-1.5 text-left text-xs text-sky-700 hover:bg-sky-100"
                 >
                   {t('reader.langPickerUseCustom', { lang: search.trim() })}
                 </button>
@@ -185,20 +185,20 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
           <button
             type="button"
             aria-label={t('reader.langPickerCostAria')}
-            className="rounded-full p-1 text-amber-300/80 hover:bg-amber-500/15 hover:text-amber-200 transition cursor-help"
+            className="rounded-full p-1 text-[#b5842e] hover:bg-amber-100/70 hover:text-[#8f6318] transition cursor-help"
           >
             <HelpCircle className="h-3.5 w-3.5" />
           </button>
 
-          <div className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 absolute left-0 top-full mt-2 z-50 w-72 rounded-xl border border-amber-500/35 bg-slate-950/98 p-3.5 shadow-2xl backdrop-blur-xl space-y-1.5">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+          <div className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 absolute left-0 top-full mt-2 z-50 w-72 rounded-xl border border-[#c59b48]/45 bg-[#fffcf9] p-3.5 shadow-2xl space-y-1.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#9a6b1b]">
               <Coins className="h-3.5 w-3.5 shrink-0" />
               <span>{t('reader.langPickerCostTitle')}</span>
             </div>
-            <p className="text-[11px] leading-relaxed text-slate-300">
+            <p className="text-[11px] leading-relaxed text-[#5e3646]">
               {t('reader.langPickerCostDesc')}
             </p>
-            <p className="text-[10px] leading-relaxed text-slate-400">
+            <p className="text-[10px] leading-relaxed text-[#7d5a68]">
               💡 {t('reader.langPickerCostTip')}
             </p>
           </div>

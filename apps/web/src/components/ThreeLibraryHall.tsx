@@ -1,0 +1,3334 @@
+import { useEffect, useRef } from 'react'
+import * as THREE from 'three'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js'
+import {
+  BlendFunction,
+  BloomEffect,
+  EffectComposer,
+  EffectPass,
+  NormalPass,
+  RenderPass,
+  SMAAEffect,
+  SSAOEffect,
+  ToneMappingEffect,
+  ToneMappingMode,
+} from 'postprocessing'
+import type { PaperListItem } from '../features/library/LibraryPage'
+import { useI18nStore } from '../stores/i18nStore'
+import { CatalogPoolItem, SpatialQualityMode, useSpatialStore } from '../stores/spatialStore'
+import {
+  createInstancedBookGroup,
+  InstancedBookGroupHandle,
+  InstancedBookSpec,
+} from '../utils/bookInstancing'
+import {
+  createAubussonRugTexture,
+  createBrushedBrassPBR,
+  createCarvedFriezePanelPBR,
+  createChineseMoonWindowTexture,
+  createChineseScrollTexture,
+  createCreamUpholsteryPBR,
+  createDarkEspressoWoodPBR,
+  createDarkSlateStonePBR,
+  createDustParticleTexture,
+  createFireplaceFlameMaterial,
+  createFloralPillowTexture,
+  createFresnelCoreMaterial,
+  createGlassDomeSkyTexture,
+  createHoneyWalnutPBR,
+  createMarquetryWoodPBR,
+  createPolishedHardwoodFloorPBR,
+  createWoodBalusterPanelTexture,
+} from '../utils/proceduralMaterials'
+import { createInstancedPlaqueGroup, InstancedPlaqueSpec } from '../utils/plaqueInstancing'
+import {
+  assignLeftBaysToCategories,
+  groupPapersByTaxonomy,
+  STACK_BAY_DIST_XS,
+  STACK_FLOOR_YS,
+  STACK_ROW_ZS,
+  WING_SHELF_BAYS,
+} from '../utils/shelfTaxonomy'
+
+export type LibrarySceneMode =
+  | 'auth'
+  | 'onboarding'
+  | 'library'
+  | 'reader'
+  | 'discovery'
+  | 'taste'
+  | 'settings'
+
+export interface LibraryQualityConfig {
+  postprocessing: boolean
+  ssao: boolean
+  bloom: boolean
+  shadows: boolean
+  shadowMapSize: number
+  maxDpr: number
+  reflector: boolean
+}
+
+/**
+ * One-click quality presets for switching between cinematic post-processing
+ * and integrated-GPU friendly direct rendering.
+ */
+export const DEFAULT_QUALITY_MODE: SpatialQualityMode = 'high'
+
+export const LIBRARY_QUALITY_PRESETS: Record<SpatialQualityMode, LibraryQualityConfig> = {
+  high: {
+    postprocessing: true,
+    ssao: true,
+    bloom: true,
+    shadows: true,
+    shadowMapSize: 2048,
+    maxDpr: 1.75,
+    reflector: true,
+  },
+  low: {
+    postprocessing: false,
+    ssao: false,
+    bloom: false,
+    shadows: false,
+    shadowMapSize: 1024,
+    maxDpr: 1.0,
+    reflector: false,
+  },
+}
+
+interface CameraTarget {
+  pos: [number, number, number]
+  lookAt: [number, number, number]
+}
+
+const CAMERA_PRESETS: Record<LibrarySceneMode, CameraTarget> = {
+  auth: { pos: [0, 2.35, 11.4], lookAt: [0, 3.8, -14.0] },
+  onboarding: { pos: [0.35, 2.2, 9.2], lookAt: [0, 3.6, -13.0] },
+  library: { pos: [0.2, 2.3, 10.0], lookAt: [-0.4, 3.6, -13.0] },
+  reader: { pos: [-0.6, 1.72, -0.5], lookAt: [-3.5, 0.95, -2.8] },
+  discovery: { pos: [0, 1.95, -10.2], lookAt: [0, 1.9, -16.4] },
+  taste: { pos: [0.6, 1.78, 2.2], lookAt: [3.2, 0.95, -1.6] },
+  settings: { pos: [-0.6, 1.78, 5.6], lookAt: [-3.2, 0.95, 2.6] },
+}
+
+interface StationDef {
+  id: string
+  route: string
+  titleKey: string
+  subtitleKey: string
+  pos: [number, number, number]
+  labelOffsetY: number
+}
+
+type LeftBookMeta = {
+  kind: 'user_book'
+  paper: PaperListItem
+  section: 'active' | 'completed'
+  categoryName: string
+}
+
+type RightBookMeta = {
+  kind: 'catalog_book'
+  item: CatalogPoolItem
+}
+
+type FloorLevel = 1 | 2 | 3
+
+interface ClimbAnimState {
+  active: boolean
+  fromFloor: FloorLevel
+  toFloor: FloorLevel
+  tier: 1 | 2
+  side: 'left' | 'right'
+  progress: number
+  duration: number
+  startPos: THREE.Vector3
+  startYaw: number
+  startPitch: number
+}
+
+function normalizeAngleDelta(from: number, to: number): number {
+  let diff = (to - from) % (Math.PI * 2)
+  if (diff > Math.PI) diff -= Math.PI * 2
+  if (diff < -Math.PI) diff += Math.PI * 2
+  return diff
+}
+
+interface ThreeLibraryHallProps {
+  mode: LibrarySceneMode
+  calmOverlay?: boolean
+  onSelectStation?: (route: string) => void
+  onOpenPaper?: (paperId: string) => void
+  onInspectCatalogItem?: (item: CatalogPoolItem) => void
+  onOpenTaxonomy?: () => void
+  onOpenExitDoor?: () => void
+}
+
+export function ThreeLibraryHall({
+  mode,
+  calmOverlay = false,
+  onSelectStation,
+  onOpenPaper,
+  onInspectCatalogItem,
+  onOpenTaxonomy,
+  onOpenExitDoor,
+}: ThreeLibraryHallProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const targetModeRef = useRef<LibrarySceneMode>(mode)
+  const onSelectStationRef = useRef(onSelectStation)
+  const onOpenPaperRef = useRef(onOpenPaper)
+  const onInspectCatalogRef = useRef(onInspectCatalogItem)
+  const onOpenTaxonomyRef = useRef(onOpenTaxonomy)
+  const onOpenExitDoorRef = useRef(onOpenExitDoor)
+
+  useEffect(() => {
+    targetModeRef.current = mode
+  }, [mode])
+
+  useEffect(() => {
+    onSelectStationRef.current = onSelectStation
+  }, [onSelectStation])
+
+  useEffect(() => {
+    onOpenPaperRef.current = onOpenPaper
+  }, [onOpenPaper])
+
+  useEffect(() => {
+    onInspectCatalogRef.current = onInspectCatalogItem
+  }, [onInspectCatalogItem])
+
+  useEffect(() => {
+    onOpenTaxonomyRef.current = onOpenTaxonomy
+  }, [onOpenTaxonomy])
+
+  useEffect(() => {
+    onOpenExitDoorRef.current = onOpenExitDoor
+  }, [onOpenExitDoor])
+
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+
+    let renderer: THREE.WebGLRenderer
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: false,
+        alpha: false,
+        powerPreference: 'high-performance',
+        stencil: false,
+        depth: true,
+      })
+    } catch {
+      return
+    }
+
+    const initialQuality = useSpatialStore.getState().qualityMode ?? DEFAULT_QUALITY_MODE
+    let activeQuality: LibraryQualityConfig = LIBRARY_QUALITY_PRESETS[initialQuality]
+
+    const width = container.clientWidth || window.innerWidth
+    const height = container.clientHeight || window.innerHeight
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, activeQuality.maxDpr))
+    renderer.setSize(width, height)
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.toneMappingExposure = 1.08
+    renderer.shadowMap.enabled = activeQuality.shadows
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    container.appendChild(renderer.domElement)
+
+    const scene = new THREE.Scene()
+    scene.background = new THREE.Color('#1d120a')
+    scene.fog = new THREE.FogExp2('#24160c', 0.0052)
+
+    // Indoor manor IBL via RoomEnvironment
+    const pmrem = new THREE.PMREMGenerator(renderer)
+    const roomEnv = new RoomEnvironment()
+    const envRT = pmrem.fromScene(roomEnv, 0.04)
+    scene.environment = envRT.texture
+    scene.environmentIntensity = 0.36
+    roomEnv.dispose()
+    pmrem.dispose()
+
+    const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 140)
+    camera.rotation.order = 'YXZ'
+    const initPreset = CAMERA_PRESETS[targetModeRef.current]
+    camera.position.set(...initPreset.pos)
+
+    // --- Natural Skylight Dome + Warm Manor Lighting Rig ---
+    const ambientLight = new THREE.AmbientLight('#f7e8d0', 0.48)
+    scene.add(ambientLight)
+
+    const hemiLight = new THREE.HemisphereLight('#dcebf8', '#663a1c', 0.92)
+    scene.add(hemiLight)
+
+    const sunLight = new THREE.DirectionalLight('#fff2d6', 1.65)
+    sunLight.position.set(4.5, 16, -2)
+    sunLight.target.position.set(0, 1.5, -8)
+    sunLight.castShadow = activeQuality.shadows
+    sunLight.shadow.mapSize.set(activeQuality.shadowMapSize, activeQuality.shadowMapSize)
+    sunLight.shadow.camera.near = 1
+    sunLight.shadow.camera.far = 56
+    sunLight.shadow.camera.left = -20
+    sunLight.shadow.camera.right = 20
+    sunLight.shadow.camera.top = 20
+    sunLight.shadow.camera.bottom = -20
+    sunLight.shadow.bias = -0.0004
+    sunLight.shadow.normalBias = 0.025
+    scene.add(sunLight, sunLight.target)
+
+    const fireplaceLight = new THREE.PointLight('#ff8a28', 2.4, 16, 1.5)
+    fireplaceLight.position.set(0, 1.15, -22.5)
+    scene.add(fireplaceLight)
+
+    const moonWindowLight = new THREE.PointLight('#dff4d8', 1.25, 18, 1.5)
+    moonWindowLight.position.set(0, 11.4, -21.9)
+    scene.add(moonWindowLight)
+
+    const lampLeftLight = new THREE.PointLight('#ffd292', 1.35, 16, 1.55)
+    lampLeftLight.position.set(-5.2, 2.0, -2.8)
+    scene.add(lampLeftLight)
+
+    const lampRightLight = new THREE.PointLight('#ffd292', 1.35, 16, 1.55)
+    lampRightLight.position.set(5.2, 2.0, -8.2)
+    scene.add(lampRightLight)
+
+    for (const side of [-1, 1] as const) {
+      for (const floorY of STACK_FLOOR_YS) {
+        const wingLight = new THREE.PointLight('#ffd99e', 2.6, 24, 1.1)
+        wingLight.position.set(side * 15.8, floorY + 3.45, -4.9)
+        scene.add(wingLight)
+      }
+    }
+
+    // --- Post-processing Pipeline ---
+    const composer = new EffectComposer(renderer, {
+      frameBufferType: THREE.HalfFloatType,
+      multisampling: 0,
+    })
+    const renderPass = new RenderPass(scene, camera)
+    const normalPass = new NormalPass(scene, camera)
+    const ssaoEffect = new SSAOEffect(camera, normalPass.texture, {
+      blendFunction: BlendFunction.MULTIPLY,
+      samples: 11,
+      rings: 7,
+      worldDistanceThreshold: 36,
+      worldDistanceFalloff: 6,
+      worldProximityThreshold: 0.65,
+      worldProximityFalloff: 0.3,
+      minRadiusScale: 0.15,
+      luminanceInfluence: 0.55,
+      radius: 0.085,
+      intensity: 1.3,
+      bias: 0.025,
+      fade: 0.015,
+      resolutionScale: 0.75,
+    })
+    const bloomEffect = new BloomEffect({
+      mipmapBlur: true,
+      luminanceThreshold: 0.94,
+      luminanceSmoothing: 0.28,
+      intensity: 0.3,
+    })
+    const toneMappingEffect = new ToneMappingEffect({
+      mode: ToneMappingMode.ACES_FILMIC,
+    })
+    const smaaEffect = new SMAAEffect()
+
+    composer.addPass(renderPass)
+    composer.addPass(normalPass)
+    composer.addPass(new EffectPass(camera, ssaoEffect))
+    composer.addPass(new EffectPass(camera, bloomEffect, toneMappingEffect, smaaEffect))
+
+    // --- Procedural PBR Materials & Disposables ---
+    const disposables: Array<{ dispose: () => void }> = []
+    const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+      disposables.push(g)
+      return g
+    }
+    const trackMat = <T extends THREE.Material>(m: T): T => {
+      disposables.push(m)
+      return m
+    }
+
+    const walnutPBR = createHoneyWalnutPBR()
+    const espressoPBR = createDarkEspressoWoodPBR()
+    const marquetryPBR = createMarquetryWoodPBR()
+    const brassPBR = createBrushedBrassPBR()
+    const floorPBR = createPolishedHardwoodFloorPBR()
+    const friezePBR = createCarvedFriezePanelPBR()
+    const upholsteryPBR = createCreamUpholsteryPBR()
+    const slatePBR = createDarkSlateStonePBR()
+
+    const aubussonRugTex = createAubussonRugTexture()
+    const floralPillowTex = createFloralPillowTexture()
+    const balusterPanelTex = createWoodBalusterPanelTexture()
+    balusterPanelTex.repeat.set(1, 1)
+    const moonWindowTex = createChineseMoonWindowTexture()
+    const calligraphyScrollTex = createChineseScrollTexture('calligraphy')
+    const landscapeScrollTex = createChineseScrollTexture('landscape')
+    const glassDomeSkyTex = createGlassDomeSkyTexture()
+    const dustTex = createDustParticleTexture()
+    const fireplaceFlameMat = createFireplaceFlameMaterial()
+
+    const floorReflector = new Reflector(new THREE.PlaneGeometry(50, 56), {
+      clipBias: 0.003,
+      textureWidth: Math.min(1024, Math.floor(width * 0.65)),
+      textureHeight: Math.min(1024, Math.floor(height * 0.65)),
+      color: 0xa67449,
+    })
+    floorReflector.rotation.x = -Math.PI / 2
+    floorReflector.position.set(0, -0.004, -1.0)
+    floorReflector.visible = activeQuality.reflector
+    scene.add(floorReflector)
+
+    const polishedFloorMat = new THREE.MeshPhysicalMaterial({
+      map: floorPBR.map,
+      bumpMap: floorPBR.bumpMap,
+      bumpScale: 0.012,
+      roughnessMap: floorPBR.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.18,
+      transparent: activeQuality.reflector,
+      opacity: activeQuality.reflector ? 0.78 : 1.0,
+    })
+
+    const walnutMat = new THREE.MeshStandardMaterial({
+      map: walnutPBR.map,
+      bumpMap: walnutPBR.bumpMap,
+      bumpScale: 0.016,
+      roughnessMap: walnutPBR.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.05,
+    })
+
+    const darkBackMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#241208',
+        roughness: 0.85,
+        metalness: 0.02,
+      }),
+    )
+
+    const espressoMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: espressoPBR.map,
+        bumpMap: espressoPBR.bumpMap,
+        bumpScale: 0.014,
+        roughnessMap: espressoPBR.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.06,
+      }),
+    )
+
+    const marquetryMat = new THREE.MeshStandardMaterial({
+      map: marquetryPBR.map,
+      bumpMap: marquetryPBR.bumpMap,
+      bumpScale: 0.012,
+      roughnessMap: marquetryPBR.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.08,
+    })
+
+    const brassMat = new THREE.MeshStandardMaterial({
+      map: brassPBR.map,
+      bumpMap: brassPBR.bumpMap,
+      bumpScale: 0.008,
+      roughnessMap: brassPBR.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.84,
+      envMapIntensity: 1.25,
+    })
+
+    const ironBronzeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#3e2d1e',
+        roughness: 0.38,
+        metalness: 0.78,
+      }),
+    )
+
+    const carvedFriezeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: friezePBR.map,
+        bumpMap: friezePBR.bumpMap,
+        bumpScale: 0.024,
+        roughnessMap: friezePBR.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.04,
+      }),
+    )
+
+    const woodBalusterMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: balusterPanelTex,
+        transparent: true,
+        alphaTest: 0.35,
+        side: THREE.DoubleSide,
+        roughness: 0.45,
+        metalness: 0.06,
+      }),
+    )
+
+    const aubussonRugMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: aubussonRugTex,
+        transparent: true,
+        alphaTest: 0.12,
+        roughness: 0.92,
+        metalness: 0.01,
+      }),
+    )
+
+    const creamUpholsteryMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: upholsteryPBR.map,
+        bumpMap: upholsteryPBR.bumpMap,
+        bumpScale: 0.012,
+        roughnessMap: upholsteryPBR.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.02,
+      }),
+    )
+
+    const floralPillowMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: floralPillowTex,
+        roughness: 0.85,
+        metalness: 0.02,
+      }),
+    )
+
+    const darkSlateMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: slatePBR.map,
+        bumpMap: slatePBR.bumpMap,
+        bumpScale: 0.012,
+        roughnessMap: slatePBR.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.08,
+      }),
+    )
+
+    const moonWindowMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: moonWindowTex,
+        emissive: '#e9f6df',
+        emissiveMap: moonWindowTex,
+        emissiveIntensity: 0.72,
+        roughness: 0.35,
+        metalness: 0.02,
+      }),
+    )
+
+    const calligraphyScrollMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: calligraphyScrollTex,
+        roughness: 0.78,
+        metalness: 0.02,
+      }),
+    )
+
+    const landscapeScrollMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: landscapeScrollTex,
+        roughness: 0.78,
+        metalness: 0.02,
+      }),
+    )
+
+    const glassDomeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: glassDomeSkyTex,
+        emissive: '#e2eef8',
+        emissiveMap: glassDomeSkyTex,
+        emissiveIntensity: 0.7,
+        roughness: 0.18,
+        metalness: 0.06,
+        side: THREE.DoubleSide,
+      }),
+    )
+
+    const warmBulbMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#fff4d4',
+        emissive: '#ffd280',
+        emissiveIntensity: 2.0,
+        roughness: 0.2,
+      }),
+    )
+
+    const lampShadeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#f8ebd0',
+        emissive: '#ffe4ad',
+        emissiveIntensity: 1.15,
+        roughness: 0.7,
+        side: THREE.DoubleSide,
+      }),
+    )
+
+    const darkLeatherMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#251710',
+        roughness: 0.45,
+        metalness: 0.08,
+      }),
+    )
+
+    const crystalMat = new THREE.MeshPhysicalMaterial({
+      color: '#d8efff',
+      roughness: 0.08,
+      metalness: 0.1,
+      transmission: 0.62,
+      ior: 1.5,
+    })
+
+    // 1. Polished Wide-Plank Chestnut Hardwood Floor (spanning atrium, both wings & south entrance vestibule)
+    const floorGeo = new THREE.PlaneGeometry(50, 56)
+    const floor = new THREE.Mesh(floorGeo, polishedFloorMat)
+    floor.rotation.x = -Math.PI / 2
+    floor.position.set(0, 0, -1.0)
+    floor.receiveShadow = true
+    scene.add(floor)
+
+    // 2. Victorian Rectangular Hipped Barrel-Dome Glass Vault (flush on all 4 walls & corners at y = 15.4 .. 21.0)
+    const VAULT_RX = 9.6
+    const VAULT_Z_REAR = -24.0
+    const VAULT_Z_FRONT = 14.8
+    const VAULT_Z_HIP_REAR = VAULT_Z_REAR + VAULT_RX // -14.4
+    const VAULT_Z_HIP_FRONT = VAULT_Z_FRONT - VAULT_RX // +5.2
+    const VAULT_Y_BASE = 15.4
+    const VAULT_H = 5.6
+
+    function buildHippedGlassVaultGeometry(): THREE.BufferGeometry {
+      const positions: number[] = []
+      const uvs: number[] = []
+      const indices: number[] = []
+
+      const pushQuadGrid = (
+        rows: number,
+        cols: number,
+        evalPoint: (u: number, phi: number) => [number, number, number],
+      ) => {
+        const baseVertex = positions.length / 3
+        for (let r = 0; r <= rows; r++) {
+          const v = r / rows
+          const phi = v * (Math.PI / 2)
+          const uvY = Math.sin(phi)
+          for (let c = 0; c <= cols; c++) {
+            const u = c / cols
+            const [x, y, z] = evalPoint(u, phi)
+            positions.push(x, y, z)
+            uvs.push(u, uvY)
+          }
+        }
+        const stride = cols + 1
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const a = baseVertex + r * stride + c
+            const b = a + 1
+            const d = a + stride
+            const e = d + 1
+            indices.push(a, b, e, a, e, d)
+          }
+        }
+      }
+
+      const N = 18
+      // Left facet (x <= 0, inward normal faces +X/-Y)
+      pushQuadGrid(N, 16, (u, phi) => {
+        const cosP = Math.cos(phi)
+        const sinP = Math.sin(phi)
+        const z0 = VAULT_Z_HIP_REAR - VAULT_RX * cosP
+        const z1 = VAULT_Z_HIP_FRONT + VAULT_RX * cosP
+        return [-VAULT_RX * cosP, VAULT_Y_BASE + VAULT_H * sinP, z0 + (z1 - z0) * u]
+      })
+      // Right facet (x >= 0, inward normal faces -X/-Y)
+      pushQuadGrid(N, 16, (u, phi) => {
+        const cosP = Math.cos(phi)
+        const sinP = Math.sin(phi)
+        const z0 = VAULT_Z_HIP_FRONT + VAULT_RX * cosP
+        const z1 = VAULT_Z_HIP_REAR - VAULT_RX * cosP
+        return [VAULT_RX * cosP, VAULT_Y_BASE + VAULT_H * sinP, z0 + (z1 - z0) * u]
+      })
+      // Rear facet (z <= VAULT_Z_HIP_REAR, inward normal faces +Z/-Y)
+      pushQuadGrid(N, 12, (u, phi) => {
+        const cosP = Math.cos(phi)
+        const sinP = Math.sin(phi)
+        const xSpan = VAULT_RX * cosP
+        return [-xSpan + 2 * xSpan * u, VAULT_Y_BASE + VAULT_H * sinP, VAULT_Z_HIP_REAR - xSpan]
+      })
+      // Front facet (z >= VAULT_Z_HIP_FRONT, inward normal faces -Z/-Y)
+      pushQuadGrid(N, 12, (u, phi) => {
+        const cosP = Math.cos(phi)
+        const sinP = Math.sin(phi)
+        const xSpan = VAULT_RX * cosP
+        return [xSpan - 2 * xSpan * u, VAULT_Y_BASE + VAULT_H * sinP, VAULT_Z_HIP_FRONT + xSpan]
+      })
+
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+      geo.setIndex(indices)
+      geo.computeVertexNormals()
+      return geo
+    }
+
+    const vaultGroup = new THREE.Group()
+    const vaultShell = new THREE.Mesh(trackGeo(buildHippedGlassVaultGeometry()), glassDomeMat)
+    vaultGroup.add(vaultShell)
+
+    // 4 corner hip arch ribs from rectangular corners to ridge apexes
+    for (const sx of [-1, 1]) {
+      for (const [zHip, zDir] of [
+        [VAULT_Z_HIP_REAR, -1],
+        [VAULT_Z_HIP_FRONT, 1],
+      ] as const) {
+        const hipPts: THREE.Vector3[] = []
+        for (let i = 0; i <= 24; i++) {
+          const phi = (i / 24) * (Math.PI / 2)
+          const cosP = Math.cos(phi)
+          const sinP = Math.sin(phi)
+          hipPts.push(
+            new THREE.Vector3(
+              sx * VAULT_RX * cosP,
+              VAULT_Y_BASE + VAULT_H * sinP,
+              zHip + zDir * VAULT_RX * cosP,
+            ),
+          )
+        }
+        const hipCurve = new THREE.CatmullRomCurve3(hipPts)
+        const hipRib = new THREE.Mesh(
+          trackGeo(new THREE.TubeGeometry(hipCurve, 28, 0.16, 8, false)),
+          espressoMat,
+        )
+        vaultGroup.add(hipRib)
+      }
+    }
+
+    // Central ridge beam + carved mahogany & brass apex bosses
+    const ridgeBeam = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.32, 0.34, 19.9)),
+      espressoMat,
+    )
+    ridgeBeam.position.set(0, VAULT_Y_BASE + VAULT_H - 0.02, -4.6)
+    vaultGroup.add(ridgeBeam)
+
+    const apexBossGeo = trackGeo(new THREE.SphereGeometry(0.28, 16, 12))
+    const apexRingGeo = trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.12, 16))
+    for (const zApex of [VAULT_Z_HIP_REAR, VAULT_Z_HIP_FRONT]) {
+      const boss = new THREE.Mesh(apexBossGeo, espressoMat)
+      boss.position.set(0, VAULT_Y_BASE + VAULT_H - 0.02, zApex)
+      const collar = new THREE.Mesh(apexRingGeo, brassMat)
+      collar.position.set(0, VAULT_Y_BASE + VAULT_H - 0.14, zApex)
+      vaultGroup.add(boss, collar)
+    }
+
+    // 6 transverse barrel arch ribs along the central vault span
+    for (const zRib of [VAULT_Z_HIP_REAR, -11.2, -7.0, -2.8, 1.4, VAULT_Z_HIP_FRONT]) {
+      const archPts: THREE.Vector3[] = []
+      for (let i = 0; i <= 28; i++) {
+        const theta = (i / 28) * Math.PI
+        archPts.push(
+          new THREE.Vector3(
+            -VAULT_RX * Math.cos(theta),
+            VAULT_Y_BASE + VAULT_H * Math.sin(theta),
+            zRib,
+          ),
+        )
+      }
+      const archCurve = new THREE.CatmullRomCurve3(archPts)
+      const archRib = new THREE.Mesh(
+        trackGeo(new THREE.TubeGeometry(archCurve, 32, 0.13, 8, false)),
+        espressoMat,
+      )
+      vaultGroup.add(archRib)
+    }
+
+    // Rear & front hip-end jack-ribs (center spine + ±4.8m flanking jack-ribs meeting diagonal hips)
+    for (const [zHip, zDir] of [
+      [VAULT_Z_HIP_REAR, -1],
+      [VAULT_Z_HIP_FRONT, 1],
+    ] as const) {
+      for (const xJack of [0, -4.8, 4.8]) {
+        const cosMax = Math.abs(xJack) / VAULT_RX
+        const phiEnd = Math.acos(cosMax)
+        const jackPts: THREE.Vector3[] = []
+        for (let i = 0; i <= 18; i++) {
+          const phi = (i / 18) * phiEnd
+          jackPts.push(
+            new THREE.Vector3(
+              xJack,
+              VAULT_Y_BASE + VAULT_H * Math.sin(phi),
+              zHip + zDir * VAULT_RX * Math.cos(phi),
+            ),
+          )
+        }
+        const jackCurve = new THREE.CatmullRomCurve3(jackPts)
+        const jackRib = new THREE.Mesh(
+          trackGeo(new THREE.TubeGeometry(jackCurve, 20, 0.12, 8, false)),
+          espressoMat,
+        )
+        vaultGroup.add(jackRib)
+      }
+    }
+
+    // 3 concentric rectangular purlin rings hugging the 4 vault facets
+    for (const phi of [0.35, 0.72, 1.10]) {
+      const rx = VAULT_RX * Math.cos(phi)
+      const py = VAULT_Y_BASE + VAULT_H * Math.sin(phi)
+      const zMin = VAULT_Z_HIP_REAR - rx
+      const zMax = VAULT_Z_HIP_FRONT + rx
+      const zSpan = zMax - zMin
+      const zMid = (zMin + zMax) * 0.5
+
+      const sidePurlinGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.18, zSpan + 0.18))
+      const endPurlinGeo = trackGeo(new THREE.BoxGeometry(rx * 2 + 0.18, 0.18, 0.18))
+      for (const sx of [-1, 1]) {
+        const sidePurlin = new THREE.Mesh(sidePurlinGeo, espressoMat)
+        sidePurlin.position.set(sx * rx, py, zMid)
+        vaultGroup.add(sidePurlin)
+      }
+      for (const zEnd of [zMin, zMax]) {
+        const endPurlin = new THREE.Mesh(endPurlinGeo, espressoMat)
+        endPurlin.position.set(0, py, zEnd)
+        vaultGroup.add(endPurlin)
+      }
+    }
+    scene.add(vaultGroup)
+
+    // Clerestory wall band (y = 12.75..15.55) & continuous y = 15.4 load-bearing perimeter cornice frame
+    const clerestoryGeo = trackGeo(new THREE.BoxGeometry(0.45, 2.8, 39.4))
+    const sideCorniceGeo = trackGeo(new THREE.BoxGeometry(0.55, 0.36, 39.4))
+    for (const side of [-1, 1]) {
+      const clerestory = new THREE.Mesh(clerestoryGeo, walnutMat)
+      clerestory.position.set(side * 9.8, 14.15, -4.6)
+      const sideCornice = new THREE.Mesh(sideCorniceGeo, espressoMat)
+      sideCornice.position.set(side * 9.55, VAULT_Y_BASE, -4.6)
+      scene.add(clerestory, sideCornice)
+    }
+
+    const endCorniceGeo = trackGeo(new THREE.BoxGeometry(19.6, 0.36, 0.55))
+    for (const zCornice of [-23.95, 14.75]) {
+      const endCornice = new THREE.Mesh(endCorniceGeo, espressoMat)
+      endCornice.position.set(0, VAULT_Y_BASE, zCornice)
+      scene.add(endCornice)
+    }
+
+    // South Wall Grand Entrance Archway Portal (z = 15.05) + Transition Vestibule (z = 14.8..22.6) + Grand Double Doors
+    const frontSidePierGeo = trackGeo(new THREE.BoxGeometry(5.8, 15.5, 0.5))
+    for (const side of [-1, 1]) {
+      const pier = new THREE.Mesh(frontSidePierGeo, espressoMat)
+      pier.position.set(side * 7.3, 7.75, 15.05)
+      pier.receiveShadow = true
+      scene.add(pier)
+    }
+    const portalSpandrel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.8, 7.9, 0.5)), espressoMat)
+    portalSpandrel.position.set(0, 11.55, 15.05)
+    scene.add(portalSpandrel)
+
+    // Sculpted Portal Surround (x in [-4.4, +4.4], y in [0, 7.6])
+    const portalPillarGeo = trackGeo(new THREE.BoxGeometry(0.46, 7.8, 0.68))
+    const portalPlinthGeo = trackGeo(new THREE.BoxGeometry(0.62, 0.42, 0.78))
+    for (const side of [-1, 1]) {
+      const pPillar = new THREE.Mesh(portalPillarGeo, walnutMat)
+      pPillar.position.set(side * 4.48, 3.9, 15.02)
+      pPillar.castShadow = true
+      pPillar.receiveShadow = true
+      const pPlinth = new THREE.Mesh(portalPlinthGeo, espressoMat)
+      pPlinth.position.set(side * 4.48, 0.21, 15.02)
+      scene.add(pPillar, pPlinth)
+
+      // Clean carved walnut wainscot paneling & brass sconce on inner south flanking walls
+      const southWainscot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 3.2, 0.12)), walnutMat)
+      southWainscot.position.set(side * 7.0, 1.6, 14.74)
+      const southWainscotTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.35, 2.5, 0.08)), espressoMat)
+      southWainscotTrim.position.set(side * 7.0, 1.6, 14.66)
+      const sPlate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.24, 0.04)), brassMat)
+      sPlate.position.set(side * 7.0, 2.25, 14.6)
+      const sBulb = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.07, 0.14, 10)), lampShadeMat)
+      sBulb.position.set(side * 7.0, 2.34, 14.48)
+      scene.add(southWainscot, southWainscotTrim, sPlate, sBulb)
+    }
+
+    const portalLintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.9, 0.54, 0.74)), espressoMat)
+    portalLintel.position.set(0, 7.78, 15.02)
+    const portalBrassTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.96, 0.08, 0.78)), brassMat)
+    portalBrassTrim.position.set(0, 7.51, 15.02)
+    scene.add(portalLintel, portalBrassTrim)
+
+    // Sealed front/rear corner wainscot panels leaving z in [-21.0, +11.4] open into bookstack wings
+    const frontSideSealGeo = trackGeo(new THREE.BoxGeometry(0.5, 12.9, 3.6))
+    const rearSideSealGeo = trackGeo(new THREE.BoxGeometry(0.5, 12.9, 3.2))
+    for (const side of [-1, 1]) {
+      const frontSeal = new THREE.Mesh(frontSideSealGeo, walnutMat)
+      frontSeal.position.set(side * 9.6, 6.45, 13.15)
+      frontSeal.receiveShadow = true
+      const rearSeal = new THREE.Mesh(rearSideSealGeo, walnutMat)
+      rearSeal.position.set(side * 9.6, 6.45, -22.55)
+      rearSeal.receiveShadow = true
+      scene.add(frontSeal, rearSeal)
+    }
+
+    // Entrance Transition Vestibule (x in [-5.6, +5.6], z in [14.8, 22.6], y in [0, 8.0])
+    const vestibuleWallGeo = trackGeo(new THREE.BoxGeometry(0.5, 8.2, 8.0))
+    const vestibuleBeamGeo = trackGeo(new THREE.BoxGeometry(11.4, 0.28, 0.36))
+    const vestibulePilasterGeo = trackGeo(new THREE.BoxGeometry(0.28, 7.8, 0.34))
+    for (const side of [-1, 1]) {
+      const vWall = new THREE.Mesh(vestibuleWallGeo, walnutMat)
+      vWall.position.set(side * 5.85, 4.1, 18.8)
+      vWall.receiveShadow = true
+      const vDado = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 1.3, 7.6)), espressoMat)
+      vDado.position.set(side * 5.56, 0.65, 18.8)
+      scene.add(vWall, vDado)
+
+      for (const pz of [16.8, 20.6]) {
+        const vPil = new THREE.Mesh(vestibulePilasterGeo, espressoMat)
+        vPil.position.set(side * 5.54, 3.9, pz)
+        scene.add(vPil)
+      }
+
+      // Flanking walnut console tables inside the vestibule (leaving |x| <= 4.1 wide open)
+      const consoleTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.7, 0.06, 1.8)), walnutMat)
+      consoleTop.position.set(side * 5.05, 0.85, 18.7)
+      const consoleBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.82, 1.6)), espressoMat)
+      consoleBody.position.set(side * 5.05, 0.41, 18.7)
+      const cLampStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.055, 0.36, 10)), brassMat)
+      cLampStem.position.set(side * 5.05, 1.06, 18.7)
+      const cLampShade = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.18, 0.2, 14)), lampShadeMat)
+      cLampShade.position.set(side * 5.05, 1.3, 18.7)
+      scene.add(consoleTop, consoleBody, cLampStem, cLampShade)
+    }
+
+    const vestibuleCeiling = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.2, 0.35, 8.2)), espressoMat)
+    vestibuleCeiling.position.set(0, 8.05, 18.8)
+    scene.add(vestibuleCeiling)
+    for (const bz of [16.8, 18.8, 20.6]) {
+      const beam = new THREE.Mesh(vestibuleBeamGeo, walnutMat)
+      beam.position.set(0, 7.78, bz)
+      scene.add(beam)
+    }
+
+    // Hanging Brass Vestibule Chandelier Lantern & Warm Foyer PointLight
+    const vChain = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 1.3, 8)), brassMat)
+    vChain.position.set(0, 7.22, 18.6)
+    const vCap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.46, 0.18, 16)), espressoMat)
+    vCap.position.set(0, 6.56, 18.6)
+    const vLanternShade = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.34, 0.24, 0.5, 16)), lampShadeMat)
+    vLanternShade.position.set(0, 6.24, 18.6)
+    const vBottomFinial = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.16, 0.22, 12)), brassMat)
+    vBottomFinial.rotation.x = Math.PI
+    vBottomFinial.position.set(0, 5.9, 18.6)
+    scene.add(vChain, vCap, vLanternShade, vBottomFinial)
+
+    const foyerLight = new THREE.PointLight('#ffd699', 2.6, 20, 1.15)
+    foyerLight.position.set(0, 5.8, 18.6)
+    scene.add(foyerLight)
+
+    // Burgundy & Brass Entrance Runner Carpet guiding guests through the vestibule
+    const runnerMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#5c1d24',
+        roughness: 0.92,
+        metalness: 0.02,
+      }),
+    )
+    const runnerRug = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.4, 0.018, 7.6)), runnerMat)
+    runnerRug.position.set(0, 0.01, 18.5)
+    runnerRug.receiveShadow = true
+    scene.add(runnerRug)
+    for (const side of [-1, 1]) {
+      const rBorder = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 0.02, 7.6)), brassMat)
+      rBorder.position.set(side * 1.62, 0.012, 18.5)
+      scene.add(rBorder)
+    }
+
+    // Grand Double-Leaf Library Entrance Doors (z = 22.36) + Daylight Transom Fanlight
+    const vestibuleEndWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.2, 8.2, 0.6)), espressoMat)
+    vestibuleEndWall.position.set(0, 4.1, 22.75)
+    vestibuleEndWall.receiveShadow = true
+    scene.add(vestibuleEndWall)
+
+    const fanlightDaylightMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#f4f8ff',
+        emissive: '#dbeafe',
+        emissiveIntensity: 0.85,
+        roughness: 0.22,
+        metalness: 0.02,
+      }),
+    )
+
+    // Outer door architrave frame + transom mullion lintel
+    const doorBrassMat = brassMat.clone()
+
+    const doorCrown = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.2, 0.34, 0.42)), walnutMat)
+    doorCrown.position.set(0, 4.92, 22.34)
+    const doorCrownTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.3, 0.08, 0.46)), brassMat)
+    doorCrownTrim.position.set(0, 4.74, 22.34)
+    scene.add(doorCrown, doorCrownTrim)
+
+    for (const side of [-1, 1]) {
+      const innerJamb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 5.0, 0.36)), espressoMat)
+      innerJamb.position.set(side * 2.18, 2.5, 22.34)
+      const outerJamb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 5.1, 0.4)), walnutMat)
+      outerJamb.position.set(side * 3.0, 2.55, 22.34)
+      scene.add(innerJamb, outerJamb)
+
+      // Flanking frosted glass sidelight windows
+      const sidelight = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.54, 4.2)), fanlightDaylightMat)
+      sidelight.position.set(side * 2.58, 2.55, 22.34)
+      sidelight.rotation.y = Math.PI
+      scene.add(sidelight)
+      for (const sy of [1.5, 2.55, 3.6]) {
+        const sBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.58, 0.06, 0.06)), espressoMat)
+        sBar.position.set(side * 2.58, sy, 22.31)
+        scene.add(sBar)
+      }
+
+      // Tall Mahogany Door Leaf + Carved Panels + Brass Inlay & Handles
+      const doorLeaf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.04, 4.8, 0.16)), espressoMat)
+      doorLeaf.position.set(side * 1.04, 2.4, 22.36)
+      doorLeaf.castShadow = true
+      scene.add(doorLeaf)
+
+      for (const py of [1.05, 2.45, 3.85]) {
+        const dPanel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.48, 1.05, 0.06)), walnutMat)
+        dPanel.position.set(side * 1.04, py, 22.27)
+        const dBrass = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.56, 1.13, 0.03)), brassMat)
+        dBrass.position.set(side * 1.04, py, 22.28)
+        scene.add(dBrass, dPanel)
+      }
+
+      const kickplate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.86, 0.36, 0.04)), brassMat)
+      kickplate.position.set(side * 1.04, 0.22, 22.26)
+      const handlePlate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.68, 0.03)), doorBrassMat)
+      handlePlate.position.set(side * 0.24, 1.75, 22.26)
+      const handleBar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.56, 10)), doorBrassMat)
+      handleBar.position.set(side * 0.24, 1.75, 22.19)
+      scene.add(kickplate, handlePlate, handleBar)
+    }
+
+    // Center Brass Astragal Seam
+    const centerAstragal = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 4.78, 0.2)), doorBrassMat)
+    centerAstragal.position.set(0, 2.39, 22.32)
+    scene.add(centerAstragal)
+
+    // Semi-Circular Daylight Fanlight Transom Window above the Double Doors
+    const fanlightGlass = new THREE.Mesh(
+      trackGeo(new THREE.CircleGeometry(2.05, 36, 0, Math.PI)),
+      fanlightDaylightMat,
+    )
+    fanlightGlass.position.set(0, 4.95, 22.36)
+    fanlightGlass.rotation.y = Math.PI
+    const fanlightRim = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(2.08, 0.12, 12, 36, Math.PI)),
+      espressoMat,
+    )
+    fanlightRim.position.set(0, 4.95, 22.3)
+    scene.add(fanlightGlass, fanlightRim)
+
+    const fanSpokeGeo = trackGeo(new THREE.BoxGeometry(0.06, 2.04, 0.06))
+    for (const ang of [-0.95, -0.48, 0, 0.48, 0.95]) {
+      const spoke = new THREE.Mesh(fanSpokeGeo, espressoMat)
+      spoke.position.set(-Math.sin(ang) * 1.02, 4.95 + Math.cos(ang) * 1.02, 22.32)
+      spoke.rotation.z = ang
+      scene.add(spoke)
+    }
+
+    // 3. Three-Story Atrium Mezzanines, Deep Double-Sided Bookstack Wings (180 bays/wing) & Ladders
+    const corniceGeo = trackGeo(new THREE.BoxGeometry(1.1, 0.26, 32.4))
+    const friezeGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.52, 32.4))
+    const goldTrimGeo = trackGeo(new THREE.BoxGeometry(1.14, 0.07, 32.4))
+
+    // Full-height 3-story pilasters along atrium-wing colonnade (aligned to row ends, unobstructed aisles)
+    const pilasterShaftGeo = trackGeo(new THREE.BoxGeometry(0.38, 12.4, 0.42))
+    const pilasterBaseGeo = trackGeo(new THREE.BoxGeometry(0.52, 0.34, 0.52))
+    const pilasterCapGeo = trackGeo(new THREE.BoxGeometry(0.54, 0.24, 0.54))
+    const pinnacleBaseGeo = trackGeo(new THREE.BoxGeometry(0.4, 0.3, 0.4))
+    const pinnacleSpireGeo = trackGeo(new THREE.ConeGeometry(0.11, 0.36, 4))
+
+    // Expanded 2F (y = 4.20..4.30) & 3F (y = 8.50..8.60) Mezzanine Decks & Deep Wing Floors
+    const balcony2FFloorGeo = trackGeo(new THREE.BoxGeometry(4.25, 0.2, 35.1))
+    const balcony3FFloorGeo = trackGeo(new THREE.BoxGeometry(2.85, 0.2, 35.1))
+    const balconyFaceTrimGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.24, 35.1))
+
+    const wingSlabGeo = trackGeo(new THREE.BoxGeometry(14.3, 0.2, 32.5))
+    const wingRoofGeo = trackGeo(new THREE.BoxGeometry(14.3, 0.24, 32.5))
+    const wingOuterWallGeo = trackGeo(new THREE.BoxGeometry(0.5, 13.1, 33.0))
+    const wingEndWallGeo = trackGeo(new THREE.BoxGeometry(14.6, 13.1, 0.5))
+
+    // 0.95m Realistic Balustrade Heights (2F panel 4.78 / rail 5.25; 3F panel 9.08 / rail 9.55)
+    // Scale UV X proportionally by panel physical width so spindle pitch (~0.60m) matches uniformly everywhere
+    const createBalustradePanelGeo = (width: number, height = 0.86) => {
+      const geo = trackGeo(new THREE.PlaneGeometry(width, height))
+      const tileRepeats = Math.max(0.25, width / 2.4)
+      const uvAttr = geo.attributes.uv
+      for (let i = 0; i < uvAttr.count; i++) {
+        uvAttr.setX(i, uvAttr.getX(i) * tileRepeats)
+      }
+      uvAttr.needsUpdate = true
+      return geo
+    }
+
+    const rail2FBackGeo = trackGeo(new THREE.BoxGeometry(0.1, 0.09, 14.8))
+    const rail2FFrontGeo = trackGeo(new THREE.BoxGeometry(0.1, 0.09, 15.2))
+    const panel2FBackGeo = createBalustradePanelGeo(14.8)
+    const panel2FFrontGeo = createBalustradePanelGeo(15.2)
+    const frontEndTrim2FGeo = trackGeo(new THREE.BoxGeometry(4.25, 0.24, 0.14))
+    const frontEndRail2FGeo = trackGeo(new THREE.BoxGeometry(4.2, 0.09, 0.1))
+    const frontEndPanel2FGeo = createBalustradePanelGeo(4.2)
+
+    const rail3FBackGeo = trackGeo(new THREE.BoxGeometry(0.1, 0.09, 21.4))
+    const rail3FFrontGeo = trackGeo(new THREE.BoxGeometry(0.1, 0.09, 9.8))
+    const panel3FBackGeo = createBalustradePanelGeo(21.4)
+    const panel3FFrontGeo = createBalustradePanelGeo(9.8)
+    const frontEndTrim3FGeo = trackGeo(new THREE.BoxGeometry(2.85, 0.24, 0.14))
+    const frontEndRail3FGeo = trackGeo(new THREE.BoxGeometry(2.8, 0.09, 0.1))
+    const frontEndPanel3FGeo = createBalustradePanelGeo(2.8)
+    const newelPostGeo = trackGeo(new THREE.BoxGeometry(0.14, 1.02, 0.14))
+
+    const ladderMatByTierSide: Record<
+      '1_left' | '1_right' | '2_left' | '2_right',
+      { wood: THREE.MeshStandardMaterial; rung: THREE.MeshStandardMaterial }
+    > = {
+      '1_left': { wood: walnutMat.clone(), rung: brassMat.clone() },
+      '1_right': { wood: walnutMat.clone(), rung: brassMat.clone() },
+      '2_left': { wood: walnutMat.clone(), rung: brassMat.clone() },
+      '2_right': { wood: walnutMat.clone(), rung: brassMat.clone() },
+    }
+
+    const treadGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.032, 0.64))
+    const hookGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.7, 8))
+    const hookArmGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.03, 0.04))
+
+    /**
+     * Builds an exact non-clipping leaning library ladder from floor foot (footX, footY)
+     * up to balcony trim edge (|footX| + D, footY + H) with level horizontal treads.
+     */
+    const buildLadder = (
+      side: -1 | 1,
+      tier: 1 | 2,
+      footX: number,
+      footY: number,
+      zPos: number,
+      D: number,
+      H: number,
+    ) => {
+      const L = Math.hypot(D, H)
+      const theta = Math.atan2(D, H)
+      const key = `${tier}_${side === -1 ? 'left' : 'right'}` as const
+      const lMats = ladderMatByTierSide[key]
+      const ladder = new THREE.Group()
+
+      const railGeo = trackGeo(new THREE.BoxGeometry(0.065, L, 0.045))
+      const leftRail = new THREE.Mesh(railGeo, lMats.wood)
+      leftRail.position.set(0, L * 0.5, -0.32)
+      leftRail.castShadow = true
+      const rightRail = new THREE.Mesh(railGeo, lMats.wood)
+      rightRail.position.set(0, L * 0.5, 0.32)
+      rightRail.castShadow = true
+      ladder.add(leftRail, rightRail)
+
+      for (let r = 0.3; r <= L - 0.28; r += 0.3) {
+        const tread = new THREE.Mesh(treadGeo, lMats.wood)
+        tread.position.set(0, r, 0)
+        tread.rotation.z = side * theta
+        tread.castShadow = true
+        ladder.add(tread)
+      }
+
+      const topRoller = new THREE.Mesh(hookGeo, lMats.rung)
+      topRoller.rotation.x = Math.PI / 2
+      topRoller.position.set(0, L - 0.02, 0)
+      ladder.add(topRoller)
+
+      for (const dz of [-0.32, 0.32]) {
+        const lip = new THREE.Mesh(hookArmGeo, lMats.rung)
+        lip.position.set(side * 0.06, L - 0.02, dz)
+        lip.rotation.z = side * theta
+        ladder.add(lip)
+      }
+
+      ladder.position.set(footX, footY, zPos)
+      ladder.rotation.z = side * -theta
+      scene.add(ladder)
+    }
+
+    for (const side of [-1, 1] as const) {
+      // 2F Atrium Mezzanine Gallery (|x| in [5.35, 9.6], y = 4.20 -> top 4.30)
+      const balcony2F = new THREE.Mesh(balcony2FFloorGeo, walnutMat)
+      balcony2F.position.set(side * 7.475, 4.2, -6.35)
+      balcony2F.receiveShadow = true
+      scene.add(balcony2F)
+
+      const faceTrim2F = new THREE.Mesh(balconyFaceTrimGeo, espressoMat)
+      faceTrim2F.position.set(side * 5.36, 4.2, -6.35)
+      scene.add(faceTrim2F)
+
+      const topRail2FBack = new THREE.Mesh(rail2FBackGeo, espressoMat)
+      topRail2FBack.position.set(side * 5.4, 5.25, -13.2)
+      const topRail2FFront = new THREE.Mesh(rail2FFrontGeo, espressoMat)
+      topRail2FFront.position.set(side * 5.4, 5.25, 3.6)
+      const panel2FBack = new THREE.Mesh(panel2FBackGeo, woodBalusterMat)
+      panel2FBack.position.set(side * 5.4, 4.78, -13.2)
+      panel2FBack.rotation.y = Math.PI / 2
+      const panel2FFront = new THREE.Mesh(panel2FFrontGeo, woodBalusterMat)
+      panel2FFront.position.set(side * 5.4, 4.78, 3.6)
+      panel2FFront.rotation.y = Math.PI / 2
+      const frontEndTrim2F = new THREE.Mesh(frontEndTrim2FGeo, espressoMat)
+      frontEndTrim2F.position.set(side * 7.475, 4.2, 11.2)
+      const frontEndRail2F = new THREE.Mesh(frontEndRail2FGeo, espressoMat)
+      frontEndRail2F.position.set(side * 7.5, 5.25, 11.2)
+      const frontEndPanel2F = new THREE.Mesh(frontEndPanel2FGeo, woodBalusterMat)
+      frontEndPanel2F.position.set(side * 7.5, 4.78, 11.2)
+      scene.add(
+        topRail2FBack,
+        topRail2FFront,
+        panel2FBack,
+        panel2FFront,
+        frontEndTrim2F,
+        frontEndRail2F,
+        frontEndPanel2F,
+      )
+      for (const [nx, nz] of [
+        [5.4, -20.6],
+        [5.4, -5.8],
+        [5.4, -4.0],
+        [5.4, 11.2],
+        [9.52, 11.2],
+      ]) {
+        const post2F = new THREE.Mesh(newelPostGeo, espressoMat)
+        post2F.position.set(side * nx, 4.78, nz)
+        scene.add(post2F)
+      }
+
+      // 3F Atrium Stepped Mezzanine Gallery (|x| in [6.75, 9.6], y = 8.50 -> top 8.60)
+      const balcony3F = new THREE.Mesh(balcony3FFloorGeo, walnutMat)
+      balcony3F.position.set(side * 8.175, 8.5, -6.35)
+      balcony3F.receiveShadow = true
+      scene.add(balcony3F)
+
+      const faceTrim3F = new THREE.Mesh(balconyFaceTrimGeo, espressoMat)
+      faceTrim3F.position.set(side * 6.76, 8.5, -6.35)
+      scene.add(faceTrim3F)
+
+      const topRail3FBack = new THREE.Mesh(rail3FBackGeo, espressoMat)
+      topRail3FBack.position.set(side * 6.8, 9.55, -11.1)
+      const topRail3FFront = new THREE.Mesh(rail3FFrontGeo, espressoMat)
+      topRail3FFront.position.set(side * 6.8, 9.55, 6.3)
+      const panel3FBack = new THREE.Mesh(panel3FBackGeo, woodBalusterMat)
+      panel3FBack.position.set(side * 6.8, 9.08, -11.1)
+      panel3FBack.rotation.y = Math.PI / 2
+      const panel3FFront = new THREE.Mesh(panel3FFrontGeo, woodBalusterMat)
+      panel3FFront.position.set(side * 6.8, 9.08, 6.3)
+      panel3FFront.rotation.y = Math.PI / 2
+      const frontEndTrim3F = new THREE.Mesh(frontEndTrim3FGeo, espressoMat)
+      frontEndTrim3F.position.set(side * 8.175, 8.5, 11.2)
+      const frontEndRail3F = new THREE.Mesh(frontEndRail3FGeo, espressoMat)
+      frontEndRail3F.position.set(side * 8.2, 9.55, 11.2)
+      const frontEndPanel3F = new THREE.Mesh(frontEndPanel3FGeo, woodBalusterMat)
+      frontEndPanel3F.position.set(side * 8.2, 9.08, 11.2)
+      scene.add(
+        topRail3FBack,
+        topRail3FFront,
+        panel3FBack,
+        panel3FFront,
+        frontEndTrim3F,
+        frontEndRail3F,
+        frontEndPanel3F,
+      )
+      for (const [nx, nz] of [
+        [6.8, -21.8],
+        [6.8, -0.4],
+        [6.8, 1.4],
+        [6.8, 11.2],
+        [9.52, 11.2],
+      ]) {
+        const post3F = new THREE.Mesh(newelPostGeo, espressoMat)
+        post3F.position.set(side * nx, 9.08, nz)
+        scene.add(post3F)
+      }
+
+      // Deep 3-Story Bookstack Wing Slabs, Roof Ceiling & Outer Enclosure Walls (|x| in [9.6, 23.8])
+      const wing2FFloor = new THREE.Mesh(wingSlabGeo, walnutMat)
+      wing2FFloor.position.set(side * 16.75, 4.2, -4.8)
+      wing2FFloor.receiveShadow = true
+      const wing3FFloor = new THREE.Mesh(wingSlabGeo, walnutMat)
+      wing3FFloor.position.set(side * 16.75, 8.5, -4.8)
+      wing3FFloor.receiveShadow = true
+      const wingRoof = new THREE.Mesh(wingRoofGeo, espressoMat)
+      wingRoof.position.set(side * 16.75, 12.82, -4.8)
+      const wingOuter = new THREE.Mesh(wingOuterWallGeo, walnutMat)
+      wingOuter.position.set(side * 23.85, 6.5, -4.8)
+      wingOuter.receiveShadow = true
+      const wingRear = new THREE.Mesh(wingEndWallGeo, walnutMat)
+      wingRear.position.set(side * 16.75, 6.5, -21.25)
+      wingRear.receiveShadow = true
+      const wingFront = new THREE.Mesh(wingEndWallGeo, walnutMat)
+      wingFront.position.set(side * 16.75, 6.5, 11.65)
+      wingFront.receiveShadow = true
+      scene.add(wing2FFloor, wing3FFloor, wingRoof, wingOuter, wingRear, wingFront)
+
+      // Continuous upper carved frieze & cornice framing the atrium-wing colonnade opening
+      const frieze = new THREE.Mesh(friezeGeo, carvedFriezeMat)
+      frieze.position.set(side * 9.52, 12.55, -4.8)
+      const cornice = new THREE.Mesh(corniceGeo, espressoMat)
+      cornice.position.set(side * 9.3, 12.82, -4.8)
+      const goldTrim = new THREE.Mesh(goldTrimGeo, brassMat)
+      goldTrim.position.set(side * 9.3, 12.68, -4.8)
+      scene.add(frieze, cornice, goldTrim)
+
+      // Full-height 3-story pilasters aligned with the 6 bookcase row ends + wing boundaries
+      const colX = side * 9.55
+      for (const colZ of [-20.8, -16.9, -12.5, -8.1, -1.7, 2.7, 7.1, 11.2]) {
+        const pBase = new THREE.Mesh(pilasterBaseGeo, espressoMat)
+        pBase.position.set(colX, 0.17, colZ)
+        pBase.receiveShadow = true
+
+        const pShaft = new THREE.Mesh(pilasterShaftGeo, walnutMat)
+        pShaft.position.set(colX, 6.5, colZ)
+        pShaft.castShadow = true
+        pShaft.receiveShadow = true
+
+        const pCap = new THREE.Mesh(pilasterCapGeo, espressoMat)
+        pCap.position.set(colX, 12.65, colZ)
+
+        const pFinialBase = new THREE.Mesh(pinnacleBaseGeo, walnutMat)
+        pFinialBase.position.set(colX, 12.95, colZ)
+
+        const pFinialSpire = new THREE.Mesh(pinnacleSpireGeo, espressoMat)
+        pFinialSpire.position.set(colX, 13.28, colZ)
+        pFinialSpire.rotation.y = Math.PI / 4
+
+        scene.add(pBase, pShaft, pCap, pFinialBase, pFinialSpire)
+      }
+
+      // Atrium-facing warm sconces mounted along the bookcase pilasters on 1F, 2F & 3F
+      for (const sz of [-16.9, -8.1, 2.7, 11.2]) {
+        const sconceX = side * 9.32
+        for (const sy of [2.15, 6.45, 10.75]) {
+          const plate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.04, 0.22, 0.12)), brassMat)
+          plate.position.set(sconceX, sy, sz)
+          scene.add(plate)
+          for (const dz of [-0.12, 0.12]) {
+            const arm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.028, 0.028)), brassMat)
+            arm.position.set(sconceX - side * 0.07, sy - 0.03, sz + dz)
+            const bulb = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.036, 0.055, 0.11, 8)), lampShadeMat)
+            bulb.position.set(sconceX - side * 0.12, sy + 0.06, sz + dz)
+            scene.add(arm, bulb)
+          }
+        }
+      }
+
+      // Exact non-clipping Tier 1 (1F<->2F at z=-4.9) & Tier 2 (2F<->3F at z=+0.5) Ladders
+      buildLadder(side, 1, side * 4.02, 0.0, -4.9, 1.24, 4.32)
+      buildLadder(side, 2, side * 5.64, 4.3, 0.5, 1.02, 4.32)
+    }
+
+    // Instanced 36 Double-Sided Bookcase Rows (2 wings × 3 floors × 6 rows = 360 bays) & Aisle Lanterns
+    const TOTAL_ROWS = 36
+    const rowPlinthInst = new THREE.InstancedMesh(trackGeo(new THREE.BoxGeometry(12.14, 0.18, 0.82)), espressoMat, TOTAL_ROWS)
+    const rowBackInst = new THREE.InstancedMesh(trackGeo(new THREE.BoxGeometry(12.02, 2.52, 0.06)), darkBackMat, TOTAL_ROWS)
+    const rowShelfInst = new THREE.InstancedMesh(trackGeo(new THREE.BoxGeometry(12.02, 0.045, 0.78)), walnutMat, TOTAL_ROWS * 6)
+    const rowDividerInst = new THREE.InstancedMesh(trackGeo(new THREE.BoxGeometry(0.08, 2.5, 0.8)), walnutMat, TOTAL_ROWS * 6)
+    const rowCrownInst = new THREE.InstancedMesh(trackGeo(new THREE.BoxGeometry(12.22, 0.12, 0.88)), espressoMat, TOTAL_ROWS)
+    const rowGoldTrimInst = new THREE.InstancedMesh(trackGeo(new THREE.BoxGeometry(12.24, 0.04, 0.9)), brassMat, TOTAL_ROWS)
+    const rowRiserInst = new THREE.InstancedMesh(trackGeo(new THREE.BoxGeometry(12.08, 0.56, 0.14)), espressoMat, TOTAL_ROWS)
+    const rowEndCapInst = new THREE.InstancedMesh(trackGeo(new THREE.BoxGeometry(0.12, 3.24, 0.86)), walnutMat, TOTAL_ROWS * 2)
+
+    for (const im of [rowPlinthInst, rowBackInst, rowShelfInst, rowDividerInst, rowCrownInst, rowGoldTrimInst, rowRiserInst, rowEndCapInst]) {
+      im.castShadow = true
+      im.receiveShadow = true
+    }
+
+    const instM = new THREE.Matrix4()
+    let rowIdxCounter = 0
+    let shelfIdxCounter = 0
+    let divIdxCounter = 0
+    let endIdxCounter = 0
+
+    for (const side of [-1, 1] as const) {
+      const midX = side * 15.9
+      for (const floorY of STACK_FLOOR_YS) {
+        for (const zRow of STACK_ROW_ZS) {
+          instM.makeTranslation(midX, floorY + 0.09, zRow)
+          rowPlinthInst.setMatrixAt(rowIdxCounter, instM)
+
+          instM.makeTranslation(midX, floorY + 1.4, zRow)
+          rowBackInst.setMatrixAt(rowIdxCounter, instM)
+
+          instM.makeTranslation(midX, floorY + 2.68, zRow)
+          rowCrownInst.setMatrixAt(rowIdxCounter, instM)
+
+          instM.makeTranslation(midX, floorY + 2.61, zRow)
+          rowGoldTrimInst.setMatrixAt(rowIdxCounter, instM)
+
+          instM.makeTranslation(midX, floorY + 3.02, zRow)
+          rowRiserInst.setMatrixAt(rowIdxCounter, instM)
+          rowIdxCounter++
+
+          for (const dy of [0.2, 0.68, 1.16, 1.64, 2.12, 2.6]) {
+            instM.makeTranslation(midX, floorY + dy, zRow)
+            rowShelfInst.setMatrixAt(shelfIdxCounter++, instM)
+          }
+
+          for (const distX of [9.9, 12.3, 14.7, 17.1, 19.5, 21.9]) {
+            instM.makeTranslation(side * distX, floorY + 1.4, zRow)
+            rowDividerInst.setMatrixAt(divIdxCounter++, instM)
+          }
+
+          for (const endX of [9.86, 21.94]) {
+            instM.makeTranslation(side * endX, floorY + 1.62, zRow)
+            rowEndCapInst.setMatrixAt(endIdxCounter++, instM)
+          }
+        }
+      }
+    }
+
+    for (const im of [rowPlinthInst, rowBackInst, rowShelfInst, rowDividerInst, rowCrownInst, rowGoldTrimInst, rowRiserInst, rowEndCapInst]) {
+      im.instanceMatrix.needsUpdate = true
+      scene.add(im)
+    }
+
+    // Warm Aisle Ceiling Lanterns along all 7 aisles on every floor (84 fixtures)
+    const AISLE_ZS = [-19.1, -14.7, -10.3, -4.9, 0.5, 4.9, 9.25] as const
+    const TOTAL_LANTERNS = 2 * 3 * AISLE_ZS.length * 2
+    const lanternStemInst = new THREE.InstancedMesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.24, 8)), brassMat, TOTAL_LANTERNS)
+    const lanternShadeInst = new THREE.InstancedMesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.2, 0.18, 12)), lampShadeMat, TOTAL_LANTERNS)
+    let lanternIdx = 0
+    for (const side of [-1, 1] as const) {
+      for (const floorY of STACK_FLOOR_YS) {
+        for (const az of AISLE_ZS) {
+          for (const lx of [13.5, 18.3]) {
+            instM.makeTranslation(side * lx, floorY + 3.98, az)
+            lanternStemInst.setMatrixAt(lanternIdx, instM)
+            instM.makeTranslation(side * lx, floorY + 3.84, az)
+            lanternShadeInst.setMatrixAt(lanternIdx, instM)
+            lanternIdx++
+          }
+        }
+      }
+    }
+    lanternStemInst.instanceMatrix.needsUpdate = true
+    lanternShadeInst.instanceMatrix.needsUpdate = true
+    scene.add(lanternStemInst, lanternShadeInst)
+
+    // 4. Expanded Rear Wall (inner face z = -24.0, top flush into y = 15.4 cornice): 1F Fireplace + Upper Chinese Moon Window + Twin Vertical Scrolls
+    const backWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(20.4, 15.5, 0.6)), espressoMat)
+    backWall.position.set(0, 7.75, -24.3)
+    backWall.receiveShadow = true
+    scene.add(backWall)
+
+    // Expanded Rear 2F connecting deck & balustrade (y = 4.20, z = -20.6)
+    const rearBalcony2F = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(19.2, 0.2, 3.35)), walnutMat)
+    rearBalcony2F.position.set(0, 4.2, -22.225)
+    rearBalcony2F.receiveShadow = true
+    const rearTopRail2F = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.8, 0.1, 0.1)), espressoMat)
+    rearTopRail2F.position.set(0, 5.25, -20.6)
+    const rearBalustrade2F = new THREE.Mesh(createBalustradePanelGeo(10.8), woodBalusterMat)
+    rearBalustrade2F.position.set(0, 4.78, -20.6)
+    scene.add(rearBalcony2F, rearTopRail2F, rearBalustrade2F)
+
+    // Expanded Rear 3F connecting deck & stepped-outward balustrade (y = 8.50, z = -21.8)
+    const rearBalcony3F = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(19.2, 0.2, 2.15)), walnutMat)
+    rearBalcony3F.position.set(0, 8.5, -22.825)
+    rearBalcony3F.receiveShadow = true
+    const rearTopRail3F = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(13.6, 0.1, 0.1)), espressoMat)
+    rearTopRail3F.position.set(0, 9.55, -21.8)
+    const rearBalustrade3F = new THREE.Mesh(createBalustradePanelGeo(13.6), woodBalusterMat)
+    rearBalustrade3F.position.set(0, 9.08, -21.8)
+    scene.add(rearBalcony3F, rearTopRail3F, rearBalustrade3F)
+
+    // Clean carved wood wainscoting panels flanking the 1F fireplace (zero fake books)
+    for (const wx of [-5.4, 5.4]) {
+      const wPanel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.6, 3.2, 0.14)), walnutMat)
+      wPanel.position.set(wx, 1.6, -23.82)
+      const wFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.1, 2.5, 0.08)), espressoMat)
+      wFrame.position.set(wx, 1.6, -23.72)
+      scene.add(wPanel, wFrame)
+    }
+
+    // Realistic Human-Scale Slate & Carved Walnut 1F Fireplace (Mantel height = 1.85m, flush against z = -24.2)
+    const hearthSlab = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.6, 0.1, 1.15)), darkSlateMat)
+    hearthSlab.position.set(0, 0.05, -23.4)
+    hearthSlab.receiveShadow = true
+    scene.add(hearthSlab)
+
+    const fireplaceBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.9, 1.75, 0.3)), darkSlateMat)
+    fireplaceBack.position.set(0, 0.88, -23.82)
+    scene.add(fireplaceBack)
+
+    const fireboxDarkInterior = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.65, 1.3, 0.25)),
+      trackMat(new THREE.MeshStandardMaterial({ color: '#0f0a07', roughness: 0.95 })),
+    )
+    fireboxDarkInterior.position.set(0, 0.72, -23.66)
+    scene.add(fireboxDarkInterior)
+
+    for (const side of [-1, 1]) {
+      const jamb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 1.55, 0.44)), darkSlateMat)
+      jamb.position.set(side * 1.06, 0.8, -23.52)
+      jamb.castShadow = true
+
+      const outerCol = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.34, 1.8, 0.48)), walnutMat)
+      outerCol.position.set(side * 1.47, 0.9, -23.48)
+      outerCol.castShadow = true
+      scene.add(jamb, outerCol)
+    }
+
+    const slateLintels = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.65, 0.4, 0.45)), darkSlateMat)
+    slateLintels.position.set(0, 1.56, -23.52)
+    const mantelShelf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.5, 0.14, 0.62)), espressoMat)
+    mantelShelf.position.set(0, 1.85, -23.42)
+    mantelShelf.castShadow = true
+    scene.add(slateLintels, mantelShelf)
+
+    const emberBed = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.15, 0.11, 0.36)),
+      trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#3b1506',
+          emissive: '#ff5210',
+          emissiveIntensity: 1.45,
+          roughness: 0.85,
+        }),
+      ),
+    )
+    emberBed.position.set(0, 0.15, -23.46)
+    scene.add(emberBed)
+
+    const logGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.09, 0.95, 8))
+    const logMat = trackMat(new THREE.MeshStandardMaterial({ color: '#26140a', roughness: 0.92 }))
+    const logAngles: Array<{ pos: [number, number, number]; rot: [number, number, number] }> = [
+      { pos: [0, 0.24, -23.46], rot: [0.1, 0.2, Math.PI / 2 - 0.12] },
+      { pos: [-0.1, 0.29, -23.42], rot: [-0.2, -0.35, Math.PI / 2 + 0.18] },
+      { pos: [0.14, 0.27, -23.48], rot: [0.15, 0.4, Math.PI / 2 - 0.22] },
+    ]
+    for (const lg of logAngles) {
+      const log = new THREE.Mesh(logGeo, logMat)
+      log.position.set(...lg.pos)
+      log.rotation.set(...lg.rot)
+      scene.add(log)
+    }
+
+    const flamePlaneGeo = trackGeo(new THREE.PlaneGeometry(1.15, 1.05))
+    for (const rotY of [0, -0.42, 0.42]) {
+      const flame = new THREE.Mesh(flamePlaneGeo, fireplaceFlameMat)
+      flame.position.set(0, 0.68, -23.45)
+      flame.rotation.y = rotY
+      scene.add(flame)
+    }
+
+    const sparkCount = 24
+    const sparkPositions = new Float32Array(sparkCount * 3)
+    for (let i = 0; i < sparkCount; i++) {
+      sparkPositions[i * 3] = (Math.random() - 0.5) * 0.95
+      sparkPositions[i * 3 + 1] = 0.2 + Math.random() * 0.95
+      sparkPositions[i * 3 + 2] = -23.46 + (Math.random() - 0.5) * 0.18
+    }
+    const sparkGeo = trackGeo(new THREE.BufferGeometry())
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPositions, 3))
+    const sparkMat = trackMat(
+      new THREE.PointsMaterial({
+        map: dustTex,
+        color: '#ff9d3b',
+        size: 0.07,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    const fireSparks = new THREE.Points(sparkGeo, sparkMat)
+    scene.add(fireSparks)
+
+    // Upper-Center Rear Wall: Grand Chinese Moon Window (y = 12.2, radius = 2.45, flush at z = -23.86)
+    const moonGlass = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(2.45, 48)), moonWindowMat)
+    moonGlass.position.set(0, 12.2, -23.86)
+    const moonRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.48, 0.13, 14, 56)), espressoMat)
+    moonRim.position.set(0, 12.2, -23.8)
+    scene.add(moonGlass, moonRim)
+
+    const moonVertMullionGeo = trackGeo(new THREE.BoxGeometry(0.085, 4.35, 0.08))
+    for (const mx of [-1.06, 1.06]) {
+      const mv = new THREE.Mesh(moonVertMullionGeo, espressoMat)
+      mv.position.set(mx, 12.2, -23.81)
+      scene.add(mv)
+    }
+    const moonHorizMullion = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.2, 0.085, 0.08)), espressoMat)
+    moonHorizMullion.position.set(0, 10.95, -23.81)
+    scene.add(moonHorizMullion)
+
+    // Flanking Vertical Chinese Hanging Scrolls (Left = Calligraphy, Right = Ink-Wash Landscape)
+    const scrollPlaneGeo = trackGeo(new THREE.PlaneGeometry(1.65, 4.2))
+    const scrollStaveGeo = trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 1.88, 12))
+    const scrollCapGeo = trackGeo(new THREE.CylinderGeometry(0.048, 0.048, 0.08, 12))
+    const buildHangingScroll = (x: number, mat: THREE.Material) => {
+      const sg = new THREE.Group()
+      sg.position.set(x, 12.1, -23.82)
+
+      const canvasMesh = new THREE.Mesh(scrollPlaneGeo, mat)
+      sg.add(canvasMesh)
+
+      const topBar = new THREE.Mesh(scrollStaveGeo, espressoMat)
+      topBar.rotation.z = Math.PI / 2
+      topBar.position.set(0, 2.11, 0.04)
+      const botBar = new THREE.Mesh(scrollStaveGeo, espressoMat)
+      botBar.rotation.z = Math.PI / 2
+      botBar.position.set(0, -2.11, 0.05)
+      sg.add(topBar, botBar)
+
+      for (const cx of [-0.97, 0.97]) {
+        const cap = new THREE.Mesh(scrollCapGeo, brassMat)
+        cap.rotation.z = Math.PI / 2
+        cap.position.set(cx, -2.11, 0.05)
+        sg.add(cap)
+      }
+
+      const cordL = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.01, 0.01, 0.8, 6)), brassMat)
+      cordL.position.set(-0.32, 2.38, 0.03)
+      cordL.rotation.z = -0.82
+      const cordR = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.01, 0.01, 0.8, 6)), brassMat)
+      cordR.position.set(0.32, 2.38, 0.03)
+      cordR.rotation.z = 0.82
+      const hook = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.048, 10, 10)), brassMat)
+      hook.position.set(0, 2.66, 0.04)
+      sg.add(cordL, cordR, hook)
+      scene.add(sg)
+    }
+    buildHangingScroll(-4.75, calligraphyScrollMat)
+    buildHangingScroll(4.75, landscapeScrollMat)
+
+    // 4b. Four Realistic-Scale Standing Floor Lamps (Total height ~1.72m)
+    const buildFloorLamp = (lx: number, lz: number) => {
+      const lamp = new THREE.Group()
+      lamp.position.set(lx, 0, lz)
+      const base = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.16, 0.21, 0.06, 16)), ironBronzeMat)
+      base.position.y = 0.03
+      const pole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.034, 1.42, 10)), ironBronzeMat)
+      pole.position.y = 0.74
+      const shade = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.17, 0.26, 0.34, 18, 1, true)),
+        lampShadeMat,
+      )
+      shade.position.y = 1.55
+      const bulb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.06, 10, 10)), warmBulbMat)
+      bulb.position.y = 1.52
+      lamp.add(base, pole, shade, bulb)
+      scene.add(lamp)
+    }
+    buildFloorLamp(-3.8, -20.4)
+    buildFloorLamp(3.8, -20.4)
+    buildFloorLamp(-5.8, -8.8)
+    buildFloorLamp(5.8, -10.4)
+
+    // 4c. Fireside Lounge Ensemble (Realistic Human Proportions, shifted deeper to z = -15.8)
+    const rug = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(3.1, 64)), aubussonRugMat)
+    rug.rotation.x = -Math.PI / 2
+    rug.position.set(0, 0.012, -15.8)
+    rug.receiveShadow = true
+    scene.add(rug)
+
+    const buildWingbackChair = (x: number, z: number, rotY: number) => {
+      const chair = new THREE.Group()
+      chair.position.set(x, 0, z)
+      chair.rotation.y = rotY
+
+      const legGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.02, 0.24, 8))
+      for (const [lx, lz] of [
+        [-0.36, -0.34],
+        [0.36, -0.34],
+        [-0.36, 0.34],
+        [0.36, 0.34],
+      ]) {
+        const leg = new THREE.Mesh(legGeo, espressoMat)
+        leg.position.set(lx, 0.12, lz)
+        leg.castShadow = true
+        chair.add(leg)
+      }
+
+      const seat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.2, 0.82)), creamUpholsteryMat)
+      seat.position.set(0, 0.34, 0)
+      seat.castShadow = true
+      seat.receiveShadow = true
+
+      const backrest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.72, 0.18)), creamUpholsteryMat)
+      backrest.position.set(0, 0.74, -0.32)
+      backrest.rotation.x = -0.1
+      backrest.castShadow = true
+
+      const armGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.3, 0.72))
+      const wingGeo = trackGeo(new THREE.BoxGeometry(0.1, 0.46, 0.3))
+      for (const side of [-1, 1]) {
+        const arm = new THREE.Mesh(armGeo, creamUpholsteryMat)
+        arm.position.set(side * 0.37, 0.52, 0.02)
+        arm.castShadow = true
+        const wing = new THREE.Mesh(wingGeo, creamUpholsteryMat)
+        wing.position.set(side * 0.39, 0.86, -0.22)
+        chair.add(arm, wing)
+      }
+
+      const pillow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.32, 0.11)), floralPillowMat)
+      pillow.position.set(0, 0.58, -0.16)
+      pillow.rotation.set(-0.34, 0.08, 0.12)
+      pillow.castShadow = true
+
+      chair.add(seat, backrest, pillow)
+      scene.add(chair)
+    }
+    buildWingbackChair(-2.3, -16.0, 0.65)
+    buildWingbackChair(2.3, -16.0, -0.65)
+
+    // Cream Upholstered 2-Seat Loveseat Sofa & companion tea table
+    const sofaGroup = new THREE.Group()
+    sofaGroup.position.set(5.1, 0, -8.2)
+    sofaGroup.rotation.y = -Math.PI / 2 - 0.16
+    const sofaLegGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.02, 0.22, 8))
+    for (const [lx, lz] of [
+      [-0.86, -0.36],
+      [0.86, -0.36],
+      [-0.86, 0.36],
+      [0.86, 0.36],
+    ]) {
+      const sLeg = new THREE.Mesh(sofaLegGeo, espressoMat)
+      sLeg.position.set(lx, 0.11, lz)
+      sofaGroup.add(sLeg)
+    }
+    const sofaBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.94, 0.22, 0.88)), creamUpholsteryMat)
+    sofaBase.position.set(0, 0.33, 0)
+    sofaBase.castShadow = true
+    sofaBase.receiveShadow = true
+    const sofaBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.94, 0.54, 0.2)), creamUpholsteryMat)
+    sofaBack.position.set(0, 0.66, -0.34)
+    sofaBack.rotation.x = -0.08
+    sofaBack.castShadow = true
+    sofaGroup.add(sofaBase, sofaBack)
+    for (const side of [-1, 1]) {
+      const sArm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.2, 0.34, 0.86)), creamUpholsteryMat)
+      sArm.position.set(side * 0.88, 0.54, 0)
+      const sPillow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.38, 0.34, 0.12)), floralPillowMat)
+      sPillow.position.set(side * 0.56, 0.58, -0.16)
+      sPillow.rotation.set(-0.32, side * -0.2, side * 0.12)
+      sofaGroup.add(sArm, sPillow)
+    }
+    scene.add(sofaGroup)
+
+    const teaTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.42, 0.42, 0.05, 20)), walnutMat)
+    teaTop.position.set(4.7, 0.62, -6.2)
+    teaTop.castShadow = true
+    const teaCol = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.07, 0.11, 0.54, 12)), espressoMat)
+    teaCol.position.set(4.7, 0.32, -6.2)
+    const teaBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.3, 0.07, 16)), espressoMat)
+    teaBase.position.set(4.7, 0.035, -6.2)
+    scene.add(teaTop, teaCol, teaBase)
+
+    // 5. Dynamic 3-Story Auto-Classified Instanced Bookshelves (Realistic 0.34m Folio Books)
+    const dynamicGroup = new THREE.Group()
+    const plaquesGroup = new THREE.Group()
+    scene.add(dynamicGroup)
+    scene.add(plaquesGroup)
+
+    let leftBooksHandle: InstancedBookGroupHandle<LeftBookMeta> | null = null
+    let rightBooksHandle: InstancedBookGroupHandle<RightBookMeta> | null = null
+    let shelfDisposables: Array<{ dispose: () => void }> = []
+
+    const rebuildRealShelves = () => {
+      for (const d of shelfDisposables) d.dispose()
+      shelfDisposables = []
+      leftBooksHandle?.dispose()
+      leftBooksHandle = null
+      rightBooksHandle?.dispose()
+      rightBooksHandle = null
+      dynamicGroup.clear()
+      plaquesGroup.clear()
+
+      const { libraryPapers, catalogPool, shelfTaxonomy } = useSpatialStore.getState()
+      const { t } = useI18nStore.getState()
+
+      const buildSlotsForBays = (
+        side: -1 | 1,
+        bays: typeof WING_SHELF_BAYS,
+      ) => {
+        const slots: Array<{
+          x: number
+          y: number
+          z: number
+          bayIdx: number
+          faceSign: 1 | -1
+        }> = []
+        for (const bay of bays) {
+          for (const dy of [0.4, 0.88, 1.36, 1.84, 2.32]) {
+            const y = bay.floorY + dy
+            for (let i = 0; i < 20; i++) {
+              const x = side * bay.distX - 1.045 + i * 0.11
+              const z = bay.zRow + bay.faceSign * 0.2
+              slots.push({ x, y, z, bayIdx: bay.index, faceSign: bay.faceSign })
+            }
+          }
+        }
+        return slots
+      }
+
+      // Left Bookstack Wing (180 bays across 3 floors × 6 double-sided rows)
+      const grouped = groupPapersByTaxonomy(libraryPapers, shelfTaxonomy)
+      const bayAssignments = assignLeftBaysToCategories(shelfTaxonomy.categories)
+      const leftSpecs: InstancedBookSpec<LeftBookMeta>[] = []
+      const leftBayCounts = new Map<number, number>()
+      const bayOwnerMap = new Map<number, (typeof bayAssignments)[number]['category']>()
+
+      bayAssignments.forEach((assign, idx) => {
+        for (const b of assign.bays) {
+          bayOwnerMap.set(b.index, assign.category)
+        }
+        const bucket = grouped[idx]
+        const list = bucket ? bucket.papers : []
+        const slots = buildSlotsForBays(-1, assign.bays)
+
+        list.forEach((paper, pIdx) => {
+          const slot = slots[pIdx]
+          if (!slot) return
+          leftBayCounts.set(slot.bayIdx, (leftBayCounts.get(slot.bayIdx) ?? 0) + 1)
+          const section: 'active' | 'completed' =
+            paper.lifecycle_stage === 'transformed' ? 'completed' : 'active'
+
+          leftSpecs.push({
+            id: paper.id,
+            title: paper.title,
+            badge: paper.primary_discipline,
+            role: section,
+            coverHexOverride: assign.category.colorHex,
+            position: [slot.x, slot.y, slot.z],
+            hoverDir: slot.faceSign,
+            meta: {
+              kind: 'user_book',
+              paper,
+              section,
+              categoryName: assign.category.name,
+            },
+          })
+        })
+      })
+
+      if (leftSpecs.length > 0) {
+        leftBooksHandle = createInstancedBookGroup({
+          books: leftSpecs,
+          dimensions: [0.095, 0.34, 0.26],
+          facePreset: 'dualZ',
+          tiltAxis: 'z',
+        })
+        dynamicGroup.add(leftBooksHandle.mesh)
+      }
+
+      // Right Bookstack Wing: Shared Exploration Pool (180 bays across 3 floors × 6 double-sided rows)
+      const rightSlots = buildSlotsForBays(1, WING_SHELF_BAYS)
+      const rightSpecs: InstancedBookSpec<RightBookMeta>[] = []
+      const rightBayCounts = new Map<number, number>()
+      catalogPool.forEach((item, idx) => {
+        const slot = rightSlots[idx]
+        if (!slot) return
+        rightBayCounts.set(slot.bayIdx, (rightBayCounts.get(slot.bayIdx) ?? 0) + 1)
+        const isSaved = Boolean(item.saved_paper_id)
+        rightSpecs.push({
+          id: item.catalog_paper.id,
+          title: item.catalog_paper.title,
+          badge: item.catalog_paper.primary_discipline,
+          role: isSaved ? 'pool_saved' : 'pool_new',
+          position: [slot.x, slot.y, slot.z],
+          hoverDir: slot.faceSign,
+          meta: { kind: 'catalog_book', item },
+        })
+      })
+
+      if (rightSpecs.length > 0) {
+        rightBooksHandle = createInstancedBookGroup({
+          books: rightSpecs,
+          dimensions: [0.095, 0.34, 0.26],
+          facePreset: 'dualZ',
+          tiltAxis: 'z',
+        })
+        dynamicGroup.add(rightBooksHandle.mesh)
+      }
+
+      // 360 Instanced Bookcase-Top Plaques (180 Left + 180 Right mounted atop each bay riser beam)
+      const leftPlaqueSpecs: InstancedPlaqueSpec[] = WING_SHELF_BAYS.map((bay) => {
+        const owner = bayOwnerMap.get(bay.index) ?? bayAssignments[0]?.category
+        const bayCount = leftBayCounts.get(bay.index) ?? 0
+        return {
+          text: `${owner ? owner.name : 'Collection'} · ${bay.code} (${bayCount})`,
+          accentHex: owner?.colorHex ?? '#c89d42',
+          position: [-bay.distX, bay.floorY + 3.02, bay.zRow + bay.faceSign * 0.115],
+          rotY: bay.faceSign === 1 ? 0 : Math.PI,
+        }
+      })
+
+      const rightPlaqueSpecs: InstancedPlaqueSpec[] = WING_SHELF_BAYS.map((bay) => {
+        const bayCount = rightBayCounts.get(bay.index) ?? 0
+        return {
+          text: `${t('nav.shelfPoolZone', { count: bayCount })} · ${bay.code}`,
+          accentHex: '#c89d42',
+          position: [bay.distX, bay.floorY + 3.02, bay.zRow + bay.faceSign * 0.115],
+          rotY: bay.faceSign === 1 ? 0 : Math.PI,
+        }
+      })
+
+      const leftPlaques = createInstancedPlaqueGroup(leftPlaqueSpecs, brassMat, [2.04, 0.44])
+      const rightPlaques = createInstancedPlaqueGroup(rightPlaqueSpecs, brassMat, [2.04, 0.44])
+      shelfDisposables.push(leftPlaques, rightPlaques)
+      plaquesGroup.add(leftPlaques.group, rightPlaques.group)
+    }
+
+    rebuildRealShelves()
+
+    const unsubSpatial = useSpatialStore.subscribe((state, prev) => {
+      if (
+        state.libraryPapers !== prev.libraryPapers ||
+        state.catalogPool !== prev.catalogPool ||
+        state.shelfTaxonomy !== prev.shelfTaxonomy
+      ) {
+        rebuildRealShelves()
+      }
+      if (state.qualityMode !== prev.qualityMode) {
+        activeQuality = LIBRARY_QUALITY_PRESETS[state.qualityMode]
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, activeQuality.maxDpr))
+        renderer.shadowMap.enabled = activeQuality.shadows
+        sunLight.castShadow = activeQuality.shadows
+        if (sunLight.shadow.mapSize.x !== activeQuality.shadowMapSize) {
+          sunLight.shadow.mapSize.set(activeQuality.shadowMapSize, activeQuality.shadowMapSize)
+          sunLight.shadow.map?.dispose()
+          sunLight.shadow.map = null
+        }
+        floorReflector.visible = activeQuality.reflector
+        polishedFloorMat.transparent = activeQuality.reflector
+        polishedFloorMat.opacity = activeQuality.reflector ? 0.78 : 1.0
+        polishedFloorMat.needsUpdate = true
+      }
+    })
+
+    const unsubI18n = useI18nStore.subscribe((state, prev) => {
+      if (state.locale !== prev.locale) {
+        rebuildRealShelves()
+      }
+    })
+
+    // 6. Five Interactive Manor Stations (Human-Scale Proportions)
+    const stationDefs: StationDef[] = [
+      {
+        id: 'taxonomy',
+        route: '__TAXONOMY__',
+        titleKey: 'nav.stationTaxonomyTitle',
+        subtitleKey: 'nav.stationTaxonomySub',
+        pos: [0, 0.92, 4.6],
+        labelOffsetY: 1.1,
+      },
+      {
+        id: 'workbench',
+        route: '/settings/models',
+        titleKey: 'nav.stationWorkbenchTitle',
+        subtitleKey: 'nav.stationWorkbenchSub',
+        pos: [-3.2, 0.95, 2.6],
+        labelOffsetY: 1.1,
+      },
+      {
+        id: 'compass',
+        route: '/taste',
+        titleKey: 'nav.stationCompassTitle',
+        subtitleKey: 'nav.stationCompassSub',
+        pos: [3.2, 0.92, -1.6],
+        labelOffsetY: 1.1,
+      },
+      {
+        id: 'map',
+        route: '/discovery',
+        titleKey: 'nav.stationMapTitle',
+        subtitleKey: 'nav.stationMapSub',
+        pos: [0, 1.62, -15.8],
+        labelOffsetY: 1.15,
+      },
+      {
+        id: 'desk',
+        route: '__LATEST_PAPER__',
+        titleKey: 'nav.stationDeskTitle',
+        subtitleKey: 'nav.stationDeskSub',
+        pos: [-3.5, 0.92, -2.8],
+        labelOffsetY: 1.15,
+      },
+      {
+        id: 'exit_door',
+        route: '__EXIT_DOOR__',
+        titleKey: 'nav.stationDoorTitle',
+        subtitleKey: 'nav.stationDoorSub',
+        pos: [0, 2.4, 22.15],
+        labelOffsetY: 1.55,
+      },
+    ]
+
+    const stationHitMeshes: THREE.Mesh[] = []
+    const animatedProps: {
+      armillary?: THREE.Group
+      compassNeedle?: THREE.Mesh
+      gears?: THREE.Mesh[]
+    } = {}
+
+    const mapRingMat = new THREE.MeshStandardMaterial({
+      color: '#d4af57',
+      emissive: '#b88828',
+      emissiveIntensity: 0.25,
+      roughness: 0.18,
+      metalness: 0.9,
+    })
+    const mapCoreMat = createFresnelCoreMaterial()
+    const compassRimMat = brassMat.clone()
+    const compassNeedleMat = new THREE.MeshStandardMaterial({
+      color: '#9d2b3b',
+      emissive: '#7a1c28',
+      emissiveIntensity: 0.15,
+      roughness: 0.25,
+      metalness: 0.35,
+    })
+    const workbenchGearMat = brassMat.clone()
+    const workbenchCrystalMat = crystalMat.clone()
+    const taxonomyTrimMat = brassMat.clone()
+    const taxonomyBookMat = new THREE.MeshStandardMaterial({
+      color: '#6b252b',
+      roughness: 0.65,
+      metalness: 0.08,
+    })
+    const deskPageMat = new THREE.MeshStandardMaterial({
+      color: '#f7efe0',
+      roughness: 0.85,
+      metalness: 0.02,
+    })
+    const deskTrimMat = brassMat.clone()
+
+    // Helper: Realistic-Scale Manor Mahogany Cabinet Table
+    const buildManorCabinetTable = (
+      x: number,
+      z: number,
+      w: number,
+      d: number,
+      trimMaterial: THREE.Material,
+      height = 0.78,
+    ) => {
+      const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.1, 0.1, d + 0.1)), espressoMat)
+      plinth.position.set(x, 0.05, z)
+      plinth.castShadow = true
+      plinth.receiveShadow = true
+      scene.add(plinth)
+
+      const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, height - 0.18, d)), marquetryMat)
+      body.position.set(x, 0.1 + (height - 0.18) / 2, z)
+      body.castShadow = true
+      body.receiveShadow = true
+      scene.add(body)
+
+      const topSlab = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.14, 0.06, d + 0.14)), walnutMat)
+      topSlab.position.set(x, height - 0.03, z)
+      topSlab.castShadow = true
+      topSlab.receiveShadow = true
+      scene.add(topSlab)
+
+      const trim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.16, 0.03, d + 0.16)), trimMaterial)
+      trim.position.set(x, height - 0.065, z)
+      scene.add(trim)
+    }
+
+    // Landmark 1: 藏書分類臺 (z = 4.6)
+    buildManorCabinetTable(0, 4.6, 1.65, 0.86, taxonomyTrimMat, 0.78)
+    for (const dx of [-0.46, 0, 0.46]) {
+      const pull = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.038, 0.04)), taxonomyTrimMat)
+      pull.position.set(dx, 0.48, 4.6 + 0.44)
+      scene.add(pull)
+    }
+    const indexFolio1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.25, 0.06, 0.34)), taxonomyBookMat)
+    indexFolio1.position.set(-0.28, 0.81, 4.6)
+    indexFolio1.rotation.y = 0.18
+    const indexFolio2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.23, 0.05, 0.31)), taxonomyBookMat)
+    indexFolio2.position.set(-0.26, 0.865, 4.58)
+    indexFolio2.rotation.y = -0.1
+    const indexCardBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.44, 0.14, 0.28)), walnutMat)
+    indexCardBox.position.set(0.36, 0.85, 4.6)
+    const indexBoxTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.025, 0.3)), taxonomyTrimMat)
+    indexBoxTrim.position.set(0.36, 0.92, 4.6)
+    scene.add(indexFolio1, indexFolio2, indexCardBox, indexBoxTrim)
+
+    // Landmark 2: 工作臺 ([-3.2, 2.6])
+    buildManorCabinetTable(-3.2, 2.6, 1.45, 0.82, workbenchGearMat, 0.78)
+    const gear1 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.2, 0.036, 8, 12)), workbenchGearMat)
+    gear1.rotation.x = Math.PI / 2
+    gear1.position.set(-3.2, 0.85, 2.6)
+    const gear2 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.14, 0.03, 8, 10)), workbenchCrystalMat)
+    gear2.position.set(-3.08, 0.99, 2.6)
+    scene.add(gear1, gear2)
+    animatedProps.gears = [gear1, gear2]
+
+    // Landmark 3: 品味羅盤 ([3.2, -1.6])
+    const compassTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.62, 0.62, 0.06, 24)), walnutMat)
+    compassTop.position.set(3.2, 0.75, -1.6)
+    compassTop.castShadow = true
+    compassTop.receiveShadow = true
+    const compassBand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.64, 0.64, 0.025, 24)), compassRimMat)
+    compassBand.position.set(3.2, 0.725, -1.6)
+    const compassPedestal = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.09, 0.14, 0.64, 14)), espressoMat)
+    compassPedestal.position.set(3.2, 0.4, -1.6)
+    const compassBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.38, 0.09, 18)), espressoMat)
+    compassBase.position.set(3.2, 0.045, -1.6)
+    scene.add(compassTop, compassBand, compassPedestal, compassBase)
+
+    const compassRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.24, 0.032, 10, 28)), compassRimMat)
+    compassRim.rotation.x = Math.PI / 2
+    compassRim.position.set(3.2, 0.82, -1.6)
+    scene.add(compassRim)
+    const compassNeedle = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.12, 0)), compassNeedleMat)
+    compassNeedle.scale.set(0.5, 0.35, 1.65)
+    compassNeedle.position.set(3.2, 0.85, -1.6)
+    scene.add(compassNeedle)
+    animatedProps.compassNeedle = compassNeedle
+
+    // Landmark 4: 品味地圖 ([0, 1.62, -15.8])
+    const mapTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.78, 0.78, 0.06, 28)), walnutMat)
+    mapTop.position.set(0, 0.69, -15.8)
+    mapTop.castShadow = true
+    mapTop.receiveShadow = true
+    const mapEdgeRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.78, 0.02, 10, 32)), mapRingMat)
+    mapEdgeRing.rotation.x = Math.PI / 2
+    mapEdgeRing.position.set(0, 0.69, -15.8)
+    const mapPedestal = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.17, 0.58, 14)), espressoMat)
+    mapPedestal.position.set(0, 0.37, -15.8)
+    const mapPlinth = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.36, 0.44, 0.09, 18)), espressoMat)
+    mapPlinth.position.set(0, 0.045, -15.8)
+    const tableBook = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.04, 0.32)), taxonomyBookMat)
+    tableBook.position.set(0.38, 0.74, -15.56)
+    tableBook.rotation.y = 0.4
+    scene.add(mapTop, mapEdgeRing, mapPedestal, mapPlinth, tableBook)
+
+    const armillary = new THREE.Group()
+    armillary.position.set(0, 1.62, -15.8)
+    const r1 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.56, 0.026, 12, 42)), mapRingMat)
+    const r2 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.45, 0.022, 12, 36)), mapRingMat)
+    r2.rotation.x = Math.PI / 3
+    const r3 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.35, 0.02, 12, 32)), mapRingMat)
+    r3.rotation.y = Math.PI / 3
+    const orb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.16, 24, 24)), mapCoreMat)
+    armillary.add(r1, r2, r3, orb)
+    scene.add(armillary)
+    animatedProps.armillary = armillary
+
+    // Landmark 5: 書桌 ([-3.5, -2.8], top y = 0.78m)
+    const deskX = -3.5
+    const deskZ = -2.8
+    const deskTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 0.055, 1.8)), walnutMat)
+    deskTop.position.set(deskX, 0.755, deskZ)
+    deskTop.castShadow = true
+    deskTop.receiveShadow = true
+    const deskBlotter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.64, 0.012, 0.96)), darkLeatherMat)
+    deskBlotter.position.set(deskX + 0.05, 0.786, deskZ)
+    const deskTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.98, 0.024, 1.83)), deskTrimMat)
+    deskTrim.position.set(deskX, 0.72, deskZ)
+    scene.add(deskTop, deskBlotter, deskTrim)
+
+    for (const dz of [-0.56, 0.56]) {
+      const ped = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.82, 0.74, 0.48)), espressoMat)
+      ped.position.set(deskX, 0.37, deskZ + dz)
+      ped.castShadow = true
+      ped.receiveShadow = true
+      const dPull = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.035, 0.035, 0.12)), deskTrimMat)
+      dPull.position.set(deskX + 0.42, 0.48, deskZ + dz)
+      scene.add(ped, dPull)
+    }
+
+    const openBookLeft = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.025, 0.34)), deskPageMat)
+    openBookLeft.position.set(deskX + 0.05, 0.81, deskZ - 0.14)
+    openBookLeft.rotation.z = 0.08
+    const openBookRight = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.025, 0.34)), deskPageMat)
+    openBookRight.position.set(deskX + 0.05, 0.81, deskZ + 0.14)
+    openBookRight.rotation.z = -0.08
+    const inkwell = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.06, 0.08, 12)), deskTrimMat)
+    inkwell.position.set(deskX - 0.2, 0.82, deskZ + 0.36)
+    const phoneBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.1, 0.16)), ironBronzeMat)
+    phoneBase.position.set(deskX - 0.2, 0.83, deskZ - 0.58)
+    const phoneHandset = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.2, 8)), ironBronzeMat)
+    phoneHandset.rotation.x = Math.PI / 2
+    phoneHandset.position.set(deskX - 0.2, 0.9, deskZ - 0.58)
+    const deskLampStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.042, 0.3, 10)), deskTrimMat)
+    deskLampStem.position.set(deskX - 0.26, 0.93, deskZ + 0.66)
+    const deskLampShade = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.085, 0.13, 0.15, 12)), lampShadeMat)
+    deskLampShade.position.set(deskX - 0.26, 1.09, deskZ + 0.66)
+    scene.add(openBookLeft, openBookRight, inkwell, phoneBase, phoneHandset, deskLampStem, deskLampShade)
+
+    const buildWoodChair = (cx: number, cz: number, rotY: number, leather = false) => {
+      const ch = new THREE.Group()
+      ch.position.set(cx, 0, cz)
+      ch.rotation.y = rotY
+      const cLegGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.018, 0.42, 8))
+      for (const [lx, lz] of [
+        [-0.2, -0.2],
+        [0.2, -0.2],
+        [-0.2, 0.2],
+        [0.2, 0.2],
+      ]) {
+        const leg = new THREE.Mesh(cLegGeo, espressoMat)
+        leg.position.set(lx, 0.21, lz)
+        ch.add(leg)
+      }
+      const seatMat = leather ? darkLeatherMat : creamUpholsteryMat
+      const seat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 0.08, 0.48)), seatMat)
+      seat.position.set(0, 0.44, 0)
+      const back = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.48, 0.07)), leather ? darkLeatherMat : espressoMat)
+      back.position.set(0, 0.7, -0.2)
+      ch.add(seat, back)
+      scene.add(ch)
+    }
+    buildWoodChair(deskX - 0.98, deskZ, Math.PI / 2, true)
+    buildWoodChair(deskX + 1.15, deskZ - 0.44, -Math.PI / 2 + 0.15, false)
+    buildWoodChair(deskX + 1.15, deskZ + 0.44, -Math.PI / 2 - 0.15, false)
+
+    const hitGeo = new THREE.SphereGeometry(0.9, 12, 12)
+    const mapHitGeo = new THREE.SphereGeometry(1.15, 12, 12)
+    const deskHitGeo = new THREE.BoxGeometry(2.2, 1.35, 1.9)
+    const doorHitGeo = new THREE.BoxGeometry(4.4, 4.9, 0.85)
+    const hitMat = new THREE.MeshBasicMaterial({ visible: false })
+    for (const st of stationDefs) {
+      const geo =
+        st.id === 'map'
+          ? mapHitGeo
+          : st.id === 'desk'
+          ? deskHitGeo
+          : st.id === 'exit_door'
+          ? doorHitGeo
+          : hitGeo
+      const hit = new THREE.Mesh(geo, hitMat)
+      hit.position.set(...st.pos)
+      hit.userData = { kind: 'station', station: st }
+      scene.add(hit)
+      stationHitMeshes.push(hit)
+    }
+
+    // 7. Gentle Warm Golden Dust Motes
+    const moteCount = 130
+    const motePositions = new Float32Array(moteCount * 3)
+    for (let i = 0; i < moteCount; i++) {
+      motePositions[i * 3] = (Math.random() - 0.5) * 14.0
+      motePositions[i * 3 + 1] = 0.8 + Math.random() * 12.0
+      motePositions[i * 3 + 2] = -21.5 + Math.random() * 32
+    }
+    const moteGeo = new THREE.BufferGeometry()
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3))
+    const moteMat = new THREE.PointsMaterial({
+      map: dustTex,
+      color: '#ffdf9e',
+      size: 0.1,
+      transparent: true,
+      opacity: 0.38,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const motes = new THREE.Points(moteGeo, moteMat)
+    scene.add(motes)
+
+    // --- FPS Walk, Hardware Pointer Lock Crosshair Look, 3-Story Ladder Climbing & Raycasting ---
+    const keysHeld = new Set<string>()
+    const mouseNdc = new THREE.Vector2(99, 99)
+    const pointer = { x: 0, y: 0 }
+    const raycaster = new THREE.Raycaster()
+    const ZERO_NDC = new THREE.Vector2(0, 0)
+
+    const playerPos = new THREE.Vector3(...initPreset.pos)
+    const lookTarget = new THREE.Vector3(...initPreset.lookAt)
+    const computeInitialAngles = (pos: [number, number, number], target: [number, number, number]) => {
+      const dx = target[0] - pos[0]
+      const dy = target[1] - pos[1]
+      const dz = target[2] - pos[2]
+      const horiz = Math.sqrt(dx * dx + dz * dz) || 1
+      return {
+        yaw: Math.atan2(-dx, -dz),
+        pitch: Math.atan2(dy, horiz),
+      }
+    }
+    let { yaw: camYaw, pitch: camPitch } = computeInitialAngles(initPreset.pos, initPreset.lookAt)
+    let smoothYaw = camYaw
+    let smoothPitch = camPitch
+    let camFov = 48
+    let lastMouseX = window.innerWidth / 2
+    let lastMouseY = window.innerHeight / 2
+    let rawCursorX = window.innerWidth / 2
+    let rawCursorY = window.innerHeight / 2
+    let hasLastMouse = false
+    let cursorOverUi = false
+    let lastObservedMode = targetModeRef.current
+    let wasExploring = useSpatialStore.getState().exploreMode
+    let floorLevel: FloorLevel = 1
+    let climbCooldown = 0
+    let lastPointerLockExitAt = 0
+    let suppressNextMouseUp = false
+
+    const climbAnim: ClimbAnimState = {
+      active: false,
+      fromFloor: 1,
+      toFloor: 2,
+      tier: 1,
+      side: 'left',
+      progress: 0,
+      duration: 1.5,
+      startPos: new THREE.Vector3(),
+      startYaw: 0,
+      startPitch: 0,
+    }
+
+    type HoveredRef =
+      | { kind: 'left_book'; instanceId: number }
+      | { kind: 'right_book'; instanceId: number }
+      | { kind: 'station'; mesh: THREE.Mesh }
+      | null
+
+    let hoveredRef: HoveredRef = null
+    const EYE_HEIGHT = 1.72
+    let playerFeetY = 0
+    let verticalVel = 0
+    const JUMP_SPEED = 5.6
+    const GRAVITY = 15.0
+    let shiftHoldTimer = 0
+    let nearLadderTarget: { side: 'left' | 'right'; tier: 1 | 2; direction: 'up' | 'down' } | null = null
+
+    const getSupportFloorY = (x: number, z: number, feetY: number): number => {
+      const in3FDeck = z >= -23.9 && z <= 11.25 && (Math.abs(x) >= 6.75 || z <= -21.75)
+      if (in3FDeck && feetY >= 8.25) return 8.6
+      const in2FDeck = z >= -23.9 && z <= 11.25 && (Math.abs(x) >= 5.35 || z <= -20.55)
+      if (in2FDeck && feetY >= 3.95) return 4.3
+      return 0.0
+    }
+
+    const tryAcquirePointerLock = () => {
+      try {
+        Promise.resolve(renderer.domElement.requestPointerLock?.()).catch(() => {})
+      } catch {
+        // Fallback relative delta remains active if browser declines Pointer Lock
+      }
+    }
+
+    const startLadderClimb = (side: 'left' | 'right', tier: 1 | 2, direction: 'up' | 'down') => {
+      if (climbAnim.active) return
+      playerFeetY = floorLevel === 3 ? 8.6 : floorLevel === 2 ? 4.3 : 0
+      verticalVel = 0
+      shiftHoldTimer = 0
+      useSpatialStore.getState().setNearLadderPrompt(null)
+      climbAnim.active = true
+      climbAnim.tier = tier
+      climbAnim.side = side
+      climbAnim.fromFloor = floorLevel
+      climbAnim.toFloor =
+        tier === 1
+          ? direction === 'up'
+            ? 2
+            : 1
+          : direction === 'up'
+          ? 3
+          : 2
+      climbAnim.progress = 0
+      climbAnim.startPos.copy(playerPos)
+      climbAnim.startYaw = camYaw
+      climbAnim.startPitch = camPitch
+    }
+
+    const isTypingFocused = () => {
+      const el = document.activeElement
+      if (!el) return false
+      const tag = el.tagName.toLowerCase()
+      return tag === 'input' || tag === 'textarea' || (el as HTMLElement).isContentEditable
+    }
+
+    const isInteractiveUiTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false
+      return Boolean(
+        target.closest(
+          'button, a, input, textarea, select, [role="button"], [data-spatial-hud="true"]',
+        ),
+      )
+    }
+
+    const onRequestLookLock = () => {
+      const state = useSpatialStore.getState()
+      if (!state.exploreMode) return
+      state.setMouseMode('look')
+      lastMouseX = rawCursorX
+      lastMouseY = rawCursorY
+      hasLastMouse = true
+      mouseNdc.set(0, 0)
+      tryAcquirePointerLock()
+    }
+
+    const onPointerLockChange = () => {
+      const locked = document.pointerLockElement === renderer.domElement
+      useSpatialStore.getState().setPointerLocked(locked)
+      if (!locked) {
+        hasLastMouse = false
+        if (useSpatialStore.getState().mouseMode === 'look') {
+          lastPointerLockExitAt = performance.now()
+          useSpatialStore.getState().setMouseMode('interact')
+        }
+      }
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const state = useSpatialStore.getState()
+      if (
+        isTypingFocused() ||
+        state.tutorialOpen ||
+        state.inspectedCatalogItem ||
+        state.taxonomyOpen ||
+        state.exitDoorStep !== null
+      ) {
+        return
+      }
+
+      if (e.code === 'Tab' && state.exploreMode) {
+        e.preventDefault()
+        const nextMode = state.mouseMode === 'look' ? 'interact' : 'look'
+        state.setMouseMode(nextMode)
+        if (nextMode === 'look') {
+          lastMouseX = rawCursorX
+          lastMouseY = rawCursorY
+          hasLastMouse = true
+          mouseNdc.set(0, 0)
+          tryAcquirePointerLock()
+        } else {
+          hasLastMouse = false
+          if (document.pointerLockElement === renderer.domElement) {
+            document.exitPointerLock?.()
+          }
+        }
+        return
+      }
+
+      if (e.code === 'Escape' && state.exploreMode) {
+        if (performance.now() - lastPointerLockExitAt < 150) return
+        if (state.mouseMode === 'look' || document.pointerLockElement === renderer.domElement) {
+          e.preventDefault()
+          hasLastMouse = false
+          state.setMouseMode('interact')
+          if (document.pointerLockElement === renderer.domElement) {
+            document.exitPointerLock?.()
+          }
+        }
+        return
+      }
+
+      if (e.code === 'Space' && state.exploreMode) {
+        e.preventDefault()
+        const supportY = getSupportFloorY(playerPos.x, playerPos.z, playerFeetY)
+        if (!climbAnim.active && Math.abs(playerFeetY - supportY) <= 0.12 && verticalVel <= 0.05) {
+          verticalVel = JUMP_SPEED
+        }
+        return
+      }
+
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        if (state.exploreMode) {
+          keysHeld.add(e.code)
+        }
+        return
+      }
+
+      if (
+        ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyS', 'KeyA', 'KeyD'].includes(
+          e.code,
+        )
+      ) {
+        if (state.exploreMode) {
+          e.preventDefault()
+          keysHeld.add(e.code)
+        }
+      }
+    }
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysHeld.delete(e.code)
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        shiftHoldTimer = 0
+      }
+    }
+
+    const onWindowBlur = () => {
+      keysHeld.clear()
+      shiftHoldTimer = 0
+      hasLastMouse = false
+    }
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (isInteractiveUiTarget(e.target)) return
+      const state = useSpatialStore.getState()
+      if (
+        !state.exploreMode ||
+        state.tutorialOpen ||
+        state.inspectedCatalogItem ||
+        state.taxonomyOpen ||
+        state.exitDoorStep !== null
+      ) {
+        return
+      }
+
+      // If in look mode without hardware Pointer Lock yet, left-click silently upgrades to Pointer Lock without triggering objects
+      if (
+        e.button === 0 &&
+        state.mouseMode === 'look' &&
+        document.pointerLockElement !== renderer.domElement
+      ) {
+        suppressNextMouseUp = true
+        tryAcquirePointerLock()
+      }
+    }
+
+    const onMouseMove = (e: MouseEvent) => {
+      cursorOverUi = isInteractiveUiTarget(e.target)
+      rawCursorX = e.clientX
+      rawCursorY = e.clientY
+      pointer.x = (e.clientX / window.innerWidth - 0.5) * 2
+      pointer.y = (e.clientY / window.innerHeight - 0.5) * 2
+
+      const state = useSpatialStore.getState()
+      if (state.exploreMode && state.mouseMode === 'look') {
+        if (document.pointerLockElement === renderer.domElement) {
+          camYaw -= e.movementX * 0.0024
+          camPitch = Math.max(-1.42, Math.min(1.42, camPitch - e.movementY * 0.002))
+        } else {
+          if (hasLastMouse) {
+            const dx = e.clientX - lastMouseX
+            const dy = e.clientY - lastMouseY
+            if (Math.abs(dx) < 160 && Math.abs(dy) < 160) {
+              camYaw -= dx * 0.004
+              camPitch = Math.max(-1.42, Math.min(1.42, camPitch - dy * 0.0032))
+            }
+          }
+          lastMouseX = e.clientX
+          lastMouseY = e.clientY
+          hasLastMouse = true
+        }
+        mouseNdc.set(0, 0)
+      } else {
+        hasLastMouse = false
+        mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1
+        mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1
+      }
+    }
+
+    const onWheel = (e: WheelEvent) => {
+      const state = useSpatialStore.getState()
+      if (
+        !state.exploreMode ||
+        state.tutorialOpen ||
+        state.inspectedCatalogItem ||
+        state.taxonomyOpen ||
+        state.exitDoorStep !== null
+      ) {
+        return
+      }
+      if (isInteractiveUiTarget(e.target)) return
+      camFov = Math.max(30, Math.min(64, camFov + e.deltaY * 0.025))
+    }
+
+    const releaseLookCursor = () => {
+      if (document.pointerLockElement === renderer.domElement) {
+        document.exitPointerLock?.()
+      }
+      if (useSpatialStore.getState().mouseMode === 'look') {
+        useSpatialStore.getState().setMouseMode('interact')
+      }
+    }
+
+    const raycastBooks = (ndc: THREE.Vector2) => {
+      const targets: THREE.InstancedMesh[] = []
+      if (leftBooksHandle) targets.push(leftBooksHandle.mesh)
+      if (rightBooksHandle) targets.push(rightBooksHandle.mesh)
+      if (targets.length === 0) return null
+
+      raycaster.setFromCamera(ndc, camera)
+      const hits = raycaster.intersectObjects(targets, false)
+      for (const hit of hits) {
+        if (hit.instanceId === undefined) continue
+        if (leftBooksHandle && hit.object === leftBooksHandle.mesh) {
+          const spec = leftBooksHandle.specs[hit.instanceId]
+          if (spec) {
+            return {
+              side: 'left' as const,
+              instanceId: hit.instanceId,
+              spec,
+              pos: leftBooksHandle.basePositions[hit.instanceId],
+            }
+          }
+        }
+        if (rightBooksHandle && hit.object === rightBooksHandle.mesh) {
+          const spec = rightBooksHandle.specs[hit.instanceId]
+          if (spec) {
+            return {
+              side: 'right' as const,
+              instanceId: hit.instanceId,
+              spec,
+              pos: rightBooksHandle.basePositions[hit.instanceId],
+            }
+          }
+        }
+      }
+      return null
+    }
+
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button !== 0 || isInteractiveUiTarget(e.target)) {
+        suppressNextMouseUp = false
+        return
+      }
+      if (suppressNextMouseUp) {
+        suppressNextMouseUp = false
+        return
+      }
+      const state = useSpatialStore.getState()
+      if (state.tutorialOpen || state.inspectedCatalogItem || state.taxonomyOpen || state.exitDoorStep !== null) {
+        return
+      }
+
+      const activeNdc = state.exploreMode && state.mouseMode === 'look' ? ZERO_NDC : mouseNdc
+      const bookHit = raycastBooks(activeNdc)
+      if (bookHit) {
+        if (bookHit.side === 'left') {
+          const meta = bookHit.spec.meta as LeftBookMeta
+          releaseLookCursor()
+          state.setExploreMode(false)
+          onOpenPaperRef.current?.(meta.paper.id)
+          return
+        }
+        const meta = bookHit.spec.meta as RightBookMeta
+        releaseLookCursor()
+        onInspectCatalogRef.current?.(meta.item)
+        return
+      }
+
+      raycaster.setFromCamera(activeNdc, camera)
+      const stHits = raycaster.intersectObjects(stationHitMeshes, false)
+      const validStHit = stHits.find((h) => {
+        const st = h.object.userData.station as StationDef
+        return st.id !== 'exit_door' || playerPos.distanceTo(h.object.position) <= 6.5
+      })
+      if (validStHit) {
+        const st = validStHit.object.userData.station as StationDef
+        if (st.route === '__TAXONOMY__') {
+          releaseLookCursor()
+          onOpenTaxonomyRef.current?.()
+          return
+        }
+        if (st.route === '__EXIT_DOOR__') {
+          releaseLookCursor()
+          onOpenExitDoorRef.current?.()
+          return
+        }
+        const targetRoute =
+          st.route === '__LATEST_PAPER__'
+            ? state.lastPaperId
+              ? `/papers/${state.lastPaperId}`
+              : '/library'
+            : st.route
+        releaseLookCursor()
+        state.setExploreMode(false)
+        onSelectStationRef.current?.(targetRoute)
+        return
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onWindowBlur)
+    window.addEventListener('mousedown', onMouseDown)
+    window.addEventListener('mousemove', onMouseMove, { passive: true })
+    window.addEventListener('wheel', onWheel, { passive: true })
+    window.addEventListener('mouseup', onMouseUp)
+    window.addEventListener('spatial:request-look-lock', onRequestLookLock)
+    document.addEventListener('pointerlockchange', onPointerLockChange)
+
+    const handleResize = () => {
+      if (!container) return
+      const w = container.clientWidth || window.innerWidth
+      const h = container.clientHeight || window.innerHeight
+      camera.aspect = w / h
+      camera.updateProjectionMatrix()
+      renderer.setSize(w, h)
+      composer.setSize(w, h)
+    }
+    window.addEventListener('resize', handleResize)
+
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+    const projVec = new THREE.Vector3()
+    const targetPosVec = new THREE.Vector3()
+    const targetLookVec = new THREE.Vector3()
+    const scaleTargetVec = new THREE.Vector3()
+    const climbEntryVec = new THREE.Vector3()
+    const climbRailStartVec = new THREE.Vector3()
+    const climbRailEndVec = new THREE.Vector3()
+    const climbExitVec = new THREE.Vector3()
+    let rafId = 0
+    const clock = new THREE.Clock()
+
+    const animate = () => {
+      rafId = window.requestAnimationFrame(animate)
+      const dt = Math.min(0.05, clock.getDelta())
+      const elapsed = clock.elapsedTime
+
+      const state = useSpatialStore.getState()
+      const exploring = state.exploreMode
+
+      mapCoreMat.uniforms.uTime.value = elapsed
+      fireplaceFlameMat.uniforms.uTime.value = reducedMotion ? 0 : elapsed
+
+      if (!reducedMotion) {
+        fireplaceLight.intensity =
+          2.25 +
+          Math.sin(elapsed * 7.3) * 0.22 +
+          Math.sin(elapsed * 13.7 + 1.1) * 0.14 +
+          Math.cos(elapsed * 4.2) * 0.12
+
+        const spArr = sparkGeo.attributes.position.array as Float32Array
+        for (let i = 0; i < sparkCount; i++) {
+          spArr[i * 3 + 1] += dt * (0.4 + (i % 4) * 0.12)
+          spArr[i * 3] += Math.sin(elapsed * 3.5 + i) * dt * 0.07
+          if (spArr[i * 3 + 1] > 1.2) {
+            spArr[i * 3] = (Math.random() - 0.5) * 0.85
+            spArr[i * 3 + 1] = 0.18
+            spArr[i * 3 + 2] = -23.46 + (Math.random() - 0.5) * 0.16
+          }
+        }
+        sparkGeo.attributes.position.needsUpdate = true
+      }
+
+      if (lastObservedMode !== targetModeRef.current) {
+        lastObservedMode = targetModeRef.current
+        const p = CAMERA_PRESETS[targetModeRef.current]
+        const ang = computeInitialAngles(p.pos, p.lookAt)
+        camYaw = ang.yaw
+        camPitch = ang.pitch
+        smoothYaw = camYaw
+        smoothPitch = camPitch
+        camFov = 48
+        playerPos.set(...p.pos)
+        playerFeetY = Math.max(0, p.pos[1] - EYE_HEIGHT)
+        climbAnim.active = false
+        verticalVel = 0
+      }
+
+      if (wasExploring !== exploring) {
+        wasExploring = exploring
+        if (exploring) {
+          playerPos.copy(camera.position)
+          smoothYaw = camYaw
+          smoothPitch = camPitch
+          if (playerPos.y < 4.3) floorLevel = 1
+          else if (playerPos.y < 8.6) floorLevel = 2
+          else floorLevel = 3
+          playerFeetY = floorLevel === 3 ? 8.6 : floorLevel === 2 ? 4.3 : 0
+          verticalVel = 0
+        } else {
+          keysHeld.clear()
+          floorLevel = 1
+          climbAnim.active = false
+          playerFeetY = 0
+          verticalVel = 0
+          shiftHoldTimer = 0
+          nearLadderTarget = null
+          if (state.nearLadderPrompt !== null) state.setNearLadderPrompt(null)
+          if (state.pointerLocked) state.setPointerLocked(false)
+          camFov = 48
+          hasLastMouse = false
+          if (document.pointerLockElement === renderer.domElement) {
+            document.exitPointerLock?.()
+          }
+        }
+      }
+
+      if (climbCooldown > 0) climbCooldown -= dt
+      nearLadderTarget = null
+
+      if (exploring) {
+        let isSprinting = false
+        if (climbAnim.active) {
+          // Physical Step-by-Step Dual-Tier Animated Ladder Climbing (1<->2 at z=-4.9 & 2<->3 at z=+0.5)
+          const sign = climbAnim.side === 'left' ? -1 : 1
+          const goingUp = climbAnim.toFloor > climbAnim.fromFloor
+          const ladderZ = climbAnim.tier === 1 ? -4.9 : 0.5
+          const lowX = climbAnim.tier === 1 ? 3.88 : 5.56
+          const highX = climbAnim.tier === 1 ? 5.45 : 6.8
+          const lowY = climbAnim.tier === 1 ? 1.72 : 6.02
+          const highY = climbAnim.tier === 1 ? 6.02 : 10.32
+          const exitLowX = climbAnim.tier === 1 ? 3.65 : 5.45
+          const exitHighX = climbAnim.tier === 1 ? 5.95 : 7.45
+
+          climbAnim.progress = Math.min(1, climbAnim.progress + dt / climbAnim.duration)
+          const p = climbAnim.progress
+          const ladderFaceYaw = sign === -1 ? Math.PI / 2 : -Math.PI / 2
+
+          if (goingUp) {
+            climbEntryVec.set(sign * lowX, lowY, ladderZ)
+            climbRailStartVec.set(sign * lowX, lowY, ladderZ)
+            climbRailEndVec.set(sign * highX, highY - 0.1, ladderZ)
+            climbExitVec.set(sign * exitHighX, highY, ladderZ)
+          } else {
+            climbEntryVec.set(sign * (exitHighX - 0.1), highY, ladderZ)
+            climbRailStartVec.set(sign * highX, highY - 0.1, ladderZ)
+            climbRailEndVec.set(sign * lowX, lowY, ladderZ)
+            climbExitVec.set(sign * exitLowX, lowY, ladderZ)
+          }
+
+          if (p < 0.16) {
+            const k = p / 0.16
+            const smoothK = k * k * (3 - 2 * k)
+            playerPos.lerpVectors(climbAnim.startPos, climbEntryVec, smoothK)
+            const dYaw = normalizeAngleDelta(climbAnim.startYaw, ladderFaceYaw)
+            camYaw = climbAnim.startYaw + dYaw * smoothK
+            const targetPitch = goingUp ? 0.32 : -0.35
+            camPitch = climbAnim.startPitch + (targetPitch - climbAnim.startPitch) * smoothK
+          } else if (p < 0.86) {
+            const k = (p - 0.16) / 0.7
+            playerPos.lerpVectors(climbRailStartVec, climbRailEndVec, k)
+            const rungWave = Math.sin(k * Math.PI * 7)
+            playerPos.y += Math.abs(rungWave) * 0.068
+            playerPos.z += rungWave * 0.028
+            camYaw = ladderFaceYaw
+            camPitch = goingUp ? 0.32 : -0.35
+          } else {
+            const k = (p - 0.86) / 0.14
+            const smoothK = k * k * (3 - 2 * k)
+            playerPos.lerpVectors(climbRailEndVec, climbExitVec, smoothK)
+            const basePitch = goingUp ? 0.32 : -0.35
+            camPitch = basePitch * (1 - smoothK)
+          }
+
+          if (p >= 1) {
+            climbAnim.active = false
+            climbCooldown = 0.95
+            floorLevel = climbAnim.toFloor
+            playerFeetY = floorLevel === 3 ? 8.6 : floorLevel === 2 ? 4.3 : 0
+            verticalVel = 0
+            playerPos.set(
+              sign * (goingUp ? exitHighX : exitLowX),
+              goingUp ? highY : lowY,
+              ladderZ,
+            )
+            camPitch = 0
+          }
+        } else {
+          // Dual-tier ladder proximity detection (1F<->2F at z=-4.9, 2F<->3F at z=+0.5)
+          if (floorLevel === 1 && Math.abs(playerPos.z - -4.9) < 1.25 && Math.abs(playerPos.x) > 3.4) {
+            nearLadderTarget = {
+              side: playerPos.x < 0 ? 'left' : 'right',
+              tier: 1,
+              direction: 'up',
+            }
+          } else if (floorLevel === 2) {
+            if (Math.abs(playerPos.z - -4.9) < 1.25 && Math.abs(playerPos.x) > 4.6) {
+              nearLadderTarget = {
+                side: playerPos.x < 0 ? 'left' : 'right',
+                tier: 1,
+                direction: 'down',
+              }
+            } else if (Math.abs(playerPos.z - 0.5) < 1.25 && Math.abs(playerPos.x) > 4.6) {
+              nearLadderTarget = {
+                side: playerPos.x < 0 ? 'left' : 'right',
+                tier: 2,
+                direction: 'up',
+              }
+            }
+          } else if (floorLevel === 3 && Math.abs(playerPos.z - 0.5) < 1.25 && Math.abs(playerPos.x) > 5.8) {
+            nearLadderTarget = {
+              side: playerPos.x < 0 ? 'left' : 'right',
+              tier: 2,
+              direction: 'down',
+            }
+          }
+
+          const nextPrompt = nearLadderTarget ? nearLadderTarget.direction : null
+          if (state.nearLadderPrompt !== nextPrompt) {
+            state.setNearLadderPrompt(nextPrompt)
+          }
+
+          const holdingShift = keysHeld.has('ShiftLeft') || keysHeld.has('ShiftRight')
+          const isMovingKey =
+            keysHeld.has('ArrowUp') ||
+            keysHeld.has('KeyW') ||
+            keysHeld.has('ArrowDown') ||
+            keysHeld.has('KeyS') ||
+            keysHeld.has('ArrowLeft') ||
+            keysHeld.has('KeyA') ||
+            keysHeld.has('ArrowRight') ||
+            keysHeld.has('KeyD')
+          isSprinting = holdingShift && !nearLadderTarget && isMovingKey
+
+          if (nearLadderTarget && climbCooldown <= 0 && holdingShift) {
+            shiftHoldTimer += dt
+            if (shiftHoldTimer >= 0.18) {
+              startLadderClimb(
+                nearLadderTarget.side,
+                nearLadderTarget.tier,
+                nearLadderTarget.direction,
+              )
+            }
+          } else {
+            shiftHoldTimer = 0
+          }
+
+          // Manual WASD / Arrow Key Walking (Hold Shift to Sprint when away from ladders)
+          const prevX = playerPos.x
+          const speed = (isSprinting ? 9.8 : 5.4) * dt
+          const forwardX = -Math.sin(camYaw)
+          const forwardZ = -Math.cos(camYaw)
+          const rightX = Math.cos(camYaw)
+          const rightZ = -Math.sin(camYaw)
+
+          if (keysHeld.has('ArrowUp') || keysHeld.has('KeyW')) {
+            playerPos.x += forwardX * speed
+            playerPos.z += forwardZ * speed
+          }
+          if (keysHeld.has('ArrowDown') || keysHeld.has('KeyS')) {
+            playerPos.x -= forwardX * speed
+            playerPos.z -= forwardZ * speed
+          }
+          if (keysHeld.has('ArrowLeft') || keysHeld.has('KeyA')) {
+            playerPos.x -= rightX * speed
+            playerPos.z -= rightZ * speed
+          }
+          if (keysHeld.has('ArrowRight') || keysHeld.has('KeyD')) {
+            playerPos.x += rightX * speed
+            playerPos.z += rightZ * speed
+          }
+
+          // Vertical Jump & Free-Fall Gravity Physics (supports vaulting over 2F/3F railings)
+          const preMoveSupportY = getSupportFloorY(playerPos.x, playerPos.z, playerFeetY)
+          if (verticalVel !== 0 || playerFeetY > preMoveSupportY + 0.01) {
+            playerFeetY += verticalVel * dt
+            verticalVel -= GRAVITY * dt
+          }
+
+          const deckY = floorLevel === 3 ? 8.6 : floorLevel === 2 ? 4.3 : 0
+          const isOverVoid =
+            floorLevel === 2
+              ? (Math.abs(playerPos.x) < 5.35 && playerPos.z > -20.55) || playerPos.z > 11.25
+              : floorLevel === 3
+              ? (Math.abs(playerPos.x) < 6.75 && playerPos.z > -21.75) || playerPos.z > 11.25
+              : false
+          const isVaultingOrAirborne =
+            isOverVoid || playerFeetY > deckY + 0.16 || verticalVel > 0.2
+
+          // Bounds clamping: solid railings while grounded on 2F/3F, bypassed when jumping over railings!
+          if (!climbAnim.active) {
+            const minZClamp = floorLevel === 1 ? -21.4 : floorLevel === 2 ? -22.8 : -23.1
+            const maxZClamp =
+              floorLevel === 1 || playerFeetY < 3.6
+                ? 21.3
+                : floorLevel > 1 && !isVaultingOrAirborne
+                ? 10.9
+                : 13.8
+            playerPos.z = Math.max(minZClamp, Math.min(maxZClamp, playerPos.z))
+
+            if (floorLevel === 1 || playerFeetY < 3.6) {
+              if (playerPos.z > 13.8) {
+                if (Math.abs(prevX) > 3.95) {
+                  playerPos.z = 13.8
+                } else {
+                  playerPos.x = Math.max(-3.95, Math.min(3.95, playerPos.x))
+                }
+              } else {
+                const insideWingZ = playerPos.z >= -20.55 && playerPos.z <= 10.95
+                const maxAbsX = insideWingZ ? 23.15 : 9.05
+                playerPos.x = Math.max(-maxAbsX, Math.min(maxAbsX, playerPos.x))
+              }
+            } else if (floorLevel === 2) {
+              const insideWingZ = playerPos.z >= -20.55 && playerPos.z <= 10.95
+              const maxAbsX = insideWingZ ? 23.15 : 9.05
+              playerPos.x = Math.max(-maxAbsX, Math.min(maxAbsX, playerPos.x))
+              if (!isVaultingOrAirborne && Math.abs(playerPos.x) < 5.65 && playerPos.z > -20.35) {
+                const distToRear = playerPos.z - -20.35
+                const distToSide = 5.65 - Math.abs(playerPos.x)
+                if (distToRear <= distToSide) {
+                  playerPos.z = -20.35
+                } else {
+                  playerPos.x = Math.sign(playerPos.x || prevX || -1) * 5.65
+                }
+              }
+            } else {
+              const insideWingZ = playerPos.z >= -20.55 && playerPos.z <= 10.95
+              const maxAbsX = insideWingZ ? 23.15 : 9.05
+              playerPos.x = Math.max(-maxAbsX, Math.min(maxAbsX, playerPos.x))
+              if (!isVaultingOrAirborne && Math.abs(playerPos.x) < 7.05 && playerPos.z > -21.55) {
+                const distToRear = playerPos.z - -21.55
+                const distToSide = 7.05 - Math.abs(playerPos.x)
+                if (distToRear <= distToSide) {
+                  playerPos.z = -21.55
+                } else {
+                  playerPos.x = Math.sign(playerPos.x || prevX || -1) * 7.05
+                }
+              }
+            }
+
+            // Smooth AABB sliding collision against the 12 double-sided bookcase rows per floor
+            const absX = Math.abs(playerPos.x)
+            if (absX > 9.38 && absX < 22.42) {
+              const sideSign = playerPos.x < 0 ? -1 : 1
+              for (const rowZ of STACK_ROW_ZS) {
+                const zMin = rowZ - 0.82
+                const zMax = rowZ + 0.82
+                if (playerPos.z > zMin && playerPos.z < zMax) {
+                  const penLeft = absX - 9.38
+                  const penRight = 22.42 - absX
+                  const penBottom = playerPos.z - zMin
+                  const penTop = zMax - playerPos.z
+                  const minXPen = Math.min(penLeft, penRight)
+                  const minZPen = Math.min(penBottom, penTop)
+                  if (minXPen < minZPen) {
+                    playerPos.x = sideSign * (penLeft < penRight ? 9.38 : 22.42)
+                  } else {
+                    playerPos.z = penBottom < penTop ? zMin : zMax
+                  }
+                }
+              }
+            }
+
+            // Recompute landing support after horizontal motion so jumping past a balcony edge lands smoothly below
+            const supportY = getSupportFloorY(playerPos.x, playerPos.z, playerFeetY)
+            if (playerFeetY <= supportY && verticalVel <= 0) {
+              playerFeetY = supportY
+              verticalVel = 0
+              floorLevel = supportY >= 8.5 ? 3 : supportY >= 4.2 ? 2 : 1
+            } else if (playerFeetY < 4.0) {
+              floorLevel = 1
+            } else if (playerFeetY < 8.3 && floorLevel === 3) {
+              floorLevel = 2
+            }
+            playerPos.y = playerFeetY + EYE_HEIGHT
+          }
+        }
+
+        const rotAlpha = climbAnim.active ? 0.35 : 0.42
+        smoothYaw += (camYaw - smoothYaw) * rotAlpha
+        smoothPitch += (camPitch - smoothPitch) * rotAlpha
+        camera.position.lerp(playerPos, climbAnim.active ? 0.48 : 0.28)
+        camera.rotation.set(smoothPitch, smoothYaw, 0)
+
+        const dirX = -Math.sin(smoothYaw) * Math.cos(smoothPitch)
+        const dirY = Math.sin(smoothPitch)
+        const dirZ = -Math.cos(smoothYaw) * Math.cos(smoothPitch)
+        lookTarget.set(
+          camera.position.x + dirX * 10,
+          camera.position.y + dirY * 10,
+          camera.position.z + dirZ * 10,
+        )
+
+        const desiredFov = isSprinting ? Math.min(68, camFov + 4.5) : camFov
+        if (Math.abs(camera.fov - desiredFov) > 0.05) {
+          camera.fov += (desiredFov - camera.fov) * 0.14
+          camera.updateProjectionMatrix()
+        }
+      } else {
+        const preset = CAMERA_PRESETS[targetModeRef.current]
+        const px = reducedMotion ? 0 : pointer.x * 0.35
+        const py = reducedMotion ? 0 : -pointer.y * 0.16
+
+        targetPosVec.set(preset.pos[0] + px * 0.45, preset.pos[1] + py * 0.22, preset.pos[2])
+        targetLookVec.set(preset.lookAt[0] + px * 1.25, preset.lookAt[1] + py * 0.85, preset.lookAt[2])
+
+        const lerpAlpha = reducedMotion ? 1 : 0.055
+        camera.position.lerp(targetPosVec, lerpAlpha)
+        lookTarget.lerp(targetLookVec, lerpAlpha)
+        camera.lookAt(lookTarget)
+        if (Math.abs(camera.fov - 48) > 0.05) {
+          camera.fov += (48 - camera.fov) * 0.12
+          camera.updateProjectionMatrix()
+        }
+      }
+
+      if (!reducedMotion) {
+        if (animatedProps.armillary) {
+          animatedProps.armillary.rotation.y = elapsed * 0.28
+          animatedProps.armillary.rotation.z = Math.sin(elapsed * 0.5) * 0.08
+          animatedProps.armillary.position.y = 1.62 + Math.sin(elapsed * 1.2) * 0.04
+        }
+        if (animatedProps.compassNeedle) {
+          animatedProps.compassNeedle.rotation.y = Math.sin(elapsed * 1.3) * 0.65
+        }
+        if (animatedProps.gears) {
+          animatedProps.gears[0].rotation.z = elapsed * 0.45
+          animatedProps.gears[1].rotation.z = -elapsed * 0.72
+        }
+        motes.rotation.y = Math.sin(elapsed * 0.08) * 0.04
+        motes.position.y = Math.sin(elapsed * 0.35) * 0.08
+      }
+
+      // Raycasting in both Look mode (center crosshair) and Interact mode (pointer)
+      const isLookMode = exploring && state.mouseMode === 'look'
+      const activeNdc = isLookMode ? ZERO_NDC : mouseNdc
+      const canRaycast =
+        !state.tutorialOpen &&
+        !state.inspectedCatalogItem &&
+        !state.taxonomyOpen &&
+        state.exitDoorStep === null &&
+        (exploring || !cursorOverUi) &&
+        Math.abs(activeNdc.x) <= 1
+
+      let nextHovered: HoveredRef = null
+      if (canRaycast) {
+        const bookHit = raycastBooks(activeNdc)
+        if (bookHit) {
+          nextHovered = {
+            kind: bookHit.side === 'left' ? 'left_book' : 'right_book',
+            instanceId: bookHit.instanceId,
+          }
+          projVec.copy(bookHit.pos)
+          projVec.y += 0.35
+          projVec.project(camera)
+          if (projVec.z < 1) {
+            const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
+            const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
+            if (bookHit.side === 'left') {
+              const meta = bookHit.spec.meta as LeftBookMeta
+              state.setHoveredTarget({
+                kind: 'user_book',
+                paper: meta.paper,
+                section: meta.section,
+                categoryName: meta.categoryName,
+                x: sx,
+                y: sy,
+              })
+            } else {
+              const meta = bookHit.spec.meta as RightBookMeta
+              state.setHoveredTarget({
+                kind: 'catalog_book',
+                item: meta.item,
+                x: sx,
+                y: sy,
+              })
+            }
+          }
+        } else {
+          raycaster.setFromCamera(activeNdc, camera)
+          const stHits = raycaster.intersectObjects(stationHitMeshes, false)
+          const validStHit = stHits.find((h) => {
+            const st = h.object.userData.station as StationDef
+            return st.id !== 'exit_door' || playerPos.distanceTo(h.object.position) <= 6.5
+          })
+          if (validStHit) {
+            const mesh = validStHit.object as THREE.Mesh
+            nextHovered = { kind: 'station', mesh }
+            const st = mesh.userData.station as StationDef
+            projVec.set(st.pos[0], st.pos[1] + st.labelOffsetY, st.pos[2])
+            projVec.project(camera)
+            if (projVec.z < 1) {
+              const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
+              const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
+              state.setHoveredTarget({
+                kind: 'station',
+                route: st.route,
+                titleKey: st.titleKey,
+                subtitleKey: st.subtitleKey,
+                x: sx,
+                y: sy,
+              })
+            }
+          }
+        }
+      }
+
+      if (!nextHovered && state.hoveredTarget !== null) {
+        state.setHoveredTarget(null)
+      }
+      hoveredRef = nextHovered
+      if (isLookMode) {
+        document.documentElement.style.cursor = 'none'
+        document.body.style.cursor = 'none'
+        renderer.domElement.style.cursor = 'none'
+      } else {
+        document.documentElement.style.cursor = ''
+        document.body.style.cursor = nextHovered ? 'pointer' : ''
+        renderer.domElement.style.cursor = nextHovered ? 'pointer' : ''
+      }
+
+      leftBooksHandle?.updateHover(
+        hoveredRef?.kind === 'left_book' ? hoveredRef.instanceId : null,
+        'z',
+        0.08,
+      )
+      rightBooksHandle?.updateHover(
+        hoveredRef?.kind === 'right_book' ? hoveredRef.instanceId : null,
+        'z',
+        0.08,
+      )
+
+      const hotLadderKey = nearLadderTarget
+        ? `${nearLadderTarget.tier}_${nearLadderTarget.side}`
+        : null
+      for (const lKey of ['1_left', '1_right', '2_left', '2_right'] as const) {
+        const isHot = hotLadderKey === lKey
+        const lm = ladderMatByTierSide[lKey]
+        lm.wood.emissive.set(isHot ? '#b88228' : '#000000')
+        lm.wood.emissiveIntensity = isHot ? 0.3 : 0
+        lm.rung.emissive.set(isHot ? '#e0b84c' : '#000000')
+        lm.rung.emissiveIntensity = isHot ? 0.4 : 0
+      }
+
+      const hotStationId =
+        hoveredRef?.kind === 'station'
+          ? (hoveredRef.mesh.userData.station as StationDef).id
+          : null
+
+      // 品味地圖
+      const mapHot = hotStationId === 'map'
+      const pulse = Math.sin(elapsed * 2.4) * 0.08
+      mapRingMat.emissiveIntensity = (mapHot ? 0.75 : 0.25) + pulse
+      mapCoreMat.uniforms.uIntensity.value = (mapHot ? 1.55 : 0.95) + pulse * 0.4
+      const armillaryTargetScale = mapHot ? 1.1 : 1.0
+      scaleTargetVec.set(armillaryTargetScale, armillaryTargetScale, armillaryTargetScale)
+      armillary.scale.lerp(scaleTargetVec, 0.14)
+      if (mapHot) armillary.rotation.y += 0.025
+
+      // 藏書分類臺
+      const taxHot = hotStationId === 'taxonomy'
+      taxonomyTrimMat.emissive.set(taxHot ? '#d49a32' : '#000000')
+      taxonomyTrimMat.emissiveIntensity = taxHot ? 0.55 : 0
+      taxonomyBookMat.emissive.set(taxHot ? '#8c3b46' : '#000000')
+      taxonomyBookMat.emissiveIntensity = taxHot ? 0.35 : 0
+
+      // 品味羅盤
+      const compassHot = hotStationId === 'compass'
+      compassRimMat.emissive.set(compassHot ? '#d49a32' : '#000000')
+      compassRimMat.emissiveIntensity = compassHot ? 0.55 : 0
+      compassNeedleMat.emissive.set(compassHot ? '#c84b5c' : '#7a1c28')
+      compassNeedleMat.emissiveIntensity = compassHot ? 0.55 : 0.15
+      if (compassHot) compassNeedle.rotation.y += 0.06
+
+      // 工作臺
+      const wbHot = hotStationId === 'workbench'
+      workbenchGearMat.emissive.set(wbHot ? '#d49a32' : '#000000')
+      workbenchGearMat.emissiveIntensity = wbHot ? 0.6 : 0
+      workbenchCrystalMat.emissive.set(wbHot ? '#38bdf8' : '#000000')
+      workbenchCrystalMat.emissiveIntensity = wbHot ? 0.55 : 0
+      if (wbHot) {
+        gear1.rotation.z += 0.045
+        gear2.rotation.z -= 0.055
+      }
+
+      // 書桌
+      const deskHot = hotStationId === 'desk'
+      deskTrimMat.emissive.set(deskHot ? '#d49a32' : '#000000')
+      deskTrimMat.emissiveIntensity = deskHot ? 0.55 : 0
+      deskPageMat.emissive.set(deskHot ? '#f5e4be' : '#000000')
+      deskPageMat.emissiveIntensity = deskHot ? 0.25 : 0
+
+      // 圖書館大門
+      const doorHot = hotStationId === 'exit_door'
+      doorBrassMat.emissive.set(doorHot ? '#e0b044' : '#000000')
+      doorBrassMat.emissiveIntensity = doorHot ? 0.65 : 0
+
+      if (activeQuality.postprocessing) {
+        composer.render(dt)
+      } else {
+        renderer.render(scene, camera)
+      }
+    }
+    animate()
+
+    return () => {
+      document.documentElement.style.cursor = ''
+      document.body.style.cursor = ''
+      renderer.domElement.style.cursor = ''
+      window.cancelAnimationFrame(rafId)
+      unsubSpatial()
+      unsubI18n()
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onWindowBlur)
+      window.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('wheel', onWheel)
+      window.removeEventListener('mouseup', onMouseUp)
+      window.removeEventListener('spatial:request-look-lock', onRequestLookLock)
+      document.removeEventListener('pointerlockchange', onPointerLockChange)
+      window.removeEventListener('resize', handleResize)
+      useSpatialStore.getState().setHoveredTarget(null)
+      useSpatialStore.getState().setNearLadderPrompt(null)
+      useSpatialStore.getState().setPointerLocked(false)
+
+      for (const d of shelfDisposables) d.dispose()
+      for (const d of disposables) d.dispose()
+      leftBooksHandle?.dispose()
+      rightBooksHandle?.dispose()
+
+      walnutPBR.dispose()
+      espressoPBR.dispose()
+      marquetryPBR.dispose()
+      brassPBR.dispose()
+      floorPBR.dispose()
+      friezePBR.dispose()
+      upholsteryPBR.dispose()
+      slatePBR.dispose()
+
+      aubussonRugTex.dispose()
+      floralPillowTex.dispose()
+      balusterPanelTex.dispose()
+      moonWindowTex.dispose()
+      calligraphyScrollTex.dispose()
+      landscapeScrollTex.dispose()
+      glassDomeSkyTex.dispose()
+      dustTex.dispose()
+      fireplaceFlameMat.dispose()
+      envRT.dispose()
+      floorReflector.dispose()
+      composer.dispose()
+
+      floorGeo.dispose()
+
+      polishedFloorMat.dispose()
+      walnutMat.dispose()
+      marquetryMat.dispose()
+      brassMat.dispose()
+      crystalMat.dispose()
+      hitGeo.dispose()
+      mapHitGeo.dispose()
+      deskHitGeo.dispose()
+      doorHitGeo.dispose()
+      hitMat.dispose()
+      for (const lKey of ['1_left', '1_right', '2_left', '2_right'] as const) {
+        ladderMatByTierSide[lKey].wood.dispose()
+        ladderMatByTierSide[lKey].rung.dispose()
+      }
+      mapRingMat.dispose()
+      mapCoreMat.dispose()
+      compassRimMat.dispose()
+      compassNeedleMat.dispose()
+      workbenchGearMat.dispose()
+      workbenchCrystalMat.dispose()
+      taxonomyTrimMat.dispose()
+      taxonomyBookMat.dispose()
+      deskPageMat.dispose()
+      deskTrimMat.dispose()
+      doorBrassMat.dispose()
+      moteGeo.dispose()
+      moteMat.dispose()
+
+      renderer.dispose()
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement)
+      }
+    }
+  }, [])
+
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+    >
+      <div ref={containerRef} className="h-full w-full" />
+      <div
+        className={`absolute inset-0 transition-all duration-500 ${
+          calmOverlay
+            ? 'bg-gradient-to-b from-[#faf4e8]/80 via-[#f5ece0]/74 to-[#efe3d2]/82 backdrop-blur-[2px]'
+            : 'bg-transparent'
+        }`}
+      />
+    </div>
+  )
+}

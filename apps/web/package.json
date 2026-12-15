@@ -9,13 +9,16 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@types/three": "^0.187.0",
     "katex": "^0.16.21",
     "lucide-react": "^0.468.0",
     "mermaid": "^11.4.1",
     "pdfjs-dist": "^6.5.438",
+    "postprocessing": "^6.39.6",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^7.0.2",
+    "three": "^0.187.0",
     "zustand": "^5.0.2"
   },
   "devDependencies": {

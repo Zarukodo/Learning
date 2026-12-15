@@ -10,10 +10,13 @@ from app.core.model_router import get_effective_model_prefs
 from app.core.security import get_current_user
 from app.models.discovery import DailyRecommendation, PublicCatalogPaper
 from app.models.event import InteractionEvent
+from app.models.paper import Paper
 from app.models.user import User, UserProfile
 from app.schemas.discovery import (
     CatalogPaperSummary,
+    CatalogPoolItemOut,
     CatalogPreviewResponse,
+    CatalogSaveResponse,
     DailyDiscoveryResponse,
     DailyRecommendationOut,
     DiscoveryJobStatusResponse,
@@ -25,6 +28,7 @@ from app.services.collector.collector_service import collect_dual_pools_for_plat
 from app.services.isomorphism.discovery_service import (
     generate_catalog_preview,
     generate_daily_recommendations_for_user,
+    save_catalog_paper_to_library,
     save_recommendation_to_library,
 )
 from app.services.isomorphism.embedding_service import ensure_user_papers_indexed
@@ -44,6 +48,30 @@ async def _get_or_create_profile(db: AsyncSession, user_id: str) -> UserProfile:
         await db.commit()
         await db.refresh(profile)
     return profile
+
+
+def _to_catalog_summary(cp: PublicCatalogPaper) -> CatalogPaperSummary:
+    return CatalogPaperSummary(
+        id=cp.id,
+        source_type=cp.source_type,
+        external_id=cp.external_id,
+        doi=cp.doi,
+        source_url=cp.source_url,
+        pdf_url=cp.pdf_url,
+        title=cp.title,
+        authors=cp.authors or [],
+        abstract=cp.abstract or "",
+        published_year=cp.published_year,
+        venue=cp.venue or "",
+        primary_discipline=cp.primary_discipline,
+        pool_track=cp.pool_track,
+        citation_count=cp.citation_count,
+        core_tension=cp.core_tension or "",
+        mechanism_pattern=cp.mechanism_pattern or "",
+        constraints_and_tradeoffs=cp.constraints_and_tradeoffs or "",
+        abstract_analogy=cp.abstract_analogy or "",
+        keywords_de_domainized=cp.keywords_de_domainized or [],
+    )
 
 
 async def _serialize_recommendations(
@@ -79,31 +107,77 @@ async def _serialize_recommendations(
                 feedback_status=r.feedback_status,  # type: ignore[arg-type]
                 feedback_reason=r.feedback_reason,
                 saved_paper_id=r.saved_paper_id,
-                catalog_paper=CatalogPaperSummary(
-                    id=cp.id,
-                    source_type=cp.source_type,
-                    external_id=cp.external_id,
-                    doi=cp.doi,
-                    source_url=cp.source_url,
-                    pdf_url=cp.pdf_url,
-                    title=cp.title,
-                    authors=cp.authors or [],
-                    abstract=cp.abstract or "",
-                    published_year=cp.published_year,
-                    venue=cp.venue or "",
-                    primary_discipline=cp.primary_discipline,
-                    pool_track=cp.pool_track,
-                    citation_count=cp.citation_count,
-                    core_tension=cp.core_tension or "",
-                    mechanism_pattern=cp.mechanism_pattern or "",
-                    constraints_and_tradeoffs=cp.constraints_and_tradeoffs or "",
-                    abstract_analogy=cp.abstract_analogy or "",
-                    keywords_de_domainized=cp.keywords_de_domainized or [],
-                ),
+                catalog_paper=_to_catalog_summary(cp),
                 created_at=r.created_at,
             )
         )
     return out
+
+
+@router.get("/catalog", response_model=list[CatalogPoolItemOut])
+async def list_shared_catalog_pool(
+    limit: int = Query(default=48, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(
+            select(PublicCatalogPaper)
+            .order_by(PublicCatalogPaper.fetched_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    ext_ids = [cp.external_id for cp in rows if cp.external_id]
+    saved_map: dict[str, str] = {}
+    if ext_ids:
+        user_papers = (
+            await db.execute(
+                select(Paper.id, Paper.external_id).where(
+                    Paper.user_id == current_user.id,
+                    Paper.external_id.in_(ext_ids),
+                )
+            )
+        ).all()
+        saved_map = {ext: pid for pid, ext in user_papers if ext}
+
+    return [
+        CatalogPoolItemOut(
+            catalog_paper=_to_catalog_summary(cp),
+            saved_paper_id=saved_map.get(cp.external_id),
+        )
+        for cp in rows
+    ]
+
+
+@router.post("/catalog/{catalog_paper_id}/save", response_model=CatalogSaveResponse)
+async def save_catalog_item_to_library(
+    catalog_paper_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    cp = (
+        await db.execute(
+            select(PublicCatalogPaper).where(PublicCatalogPaper.id == catalog_paper_id)
+        )
+    ).scalar_one_or_none()
+    if not cp:
+        raise HTTPException(status_code=404, detail="找不到此共同探索池文獻")
+
+    paper = await save_catalog_paper_to_library(db, user_id=current_user.id, cp=cp)
+    db.add(
+        InteractionEvent(
+            user_id=current_user.id,
+            paper_id=paper.id,
+            event_type="recommendation_saved",
+            payload={"catalog_paper_id": cp.id, "source": "library_3d_shelf"},
+        )
+    )
+    await db.commit()
+    return CatalogSaveResponse(
+        catalog_paper_id=cp.id,
+        saved_paper_id=paper.id,
+        title=paper.title,
+    )
 
 
 @router.get("/daily", response_model=DailyDiscoveryResponse)

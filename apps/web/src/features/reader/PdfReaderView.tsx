@@ -204,13 +204,15 @@ function PdfPageCanvas({
     <div ref={(el) => registerPageRef(pageNum, el)} className="space-y-3">
       {/* Per-page header with Translate & Micro AI actions */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <span className="text-xs font-medium text-slate-400">{t('reader.pdfPageLabel', { page: pageNum })}</span>
+        <span className="font-serif-display text-xs font-semibold text-[#6e4556]">
+          {t('reader.pdfPageLabel', { page: pageNum })}
+        </span>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => onTranslatePage(pageNum, Boolean(translationItems))}
             disabled={translatingPage}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20 transition disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 hover:bg-sky-100 transition disabled:opacity-40 shadow-sm"
           >
             {translatingPage ? (
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -224,7 +226,7 @@ function PdfPageCanvas({
             type="button"
             onClick={() => onAnalyzePage(pageNum)}
             disabled={isStreamingMicro}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 transition disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#d6336c]/35 bg-[#fceef3] px-2.5 py-1 text-xs font-medium text-[#9d174d] hover:bg-rose-100 transition disabled:opacity-40 shadow-sm"
           >
             {isStreamingMicro ? (
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -237,8 +239,8 @@ function PdfPageCanvas({
       </div>
 
       {(microMd || isStreamingMicro) && (
-        <div className="rounded-xl border border-violet-500/30 bg-slate-950/85 p-4">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-violet-300 mb-2">
+        <div className="salon-surface rounded-2xl p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#d6336c] mb-2">
             {t('reader.pdfPageAnalysisTitle', { page: pageNum })}
           </div>
           <MarkdownMath content={microMd || t('reader.pdfPageAnalyzing')} />
@@ -251,7 +253,7 @@ function PdfPageCanvas({
           ref={wrapperRef}
           onMouseUp={handleMouseUp}
           style={{ width: dims.width, height: dims.height }}
-          className="relative bg-white rounded-lg shadow-xl overflow-hidden select-text shrink-0"
+          className="relative bg-white rounded-xl shadow-xl shadow-rose-900/10 ring-1 ring-[#c59b48]/35 overflow-hidden select-text shrink-0"
         >
           <canvas ref={canvasRef} className="block" />
 
@@ -278,8 +280,8 @@ function PdfPageCanvas({
                   }}
                   className={`pointer-events-auto absolute cursor-pointer rounded-[2px] transition ${
                     hl.layerType === 'qa_note'
-                      ? 'bg-violet-400/30 border-b-2 border-violet-500/70 hover:bg-violet-400/45'
-                      : 'bg-amber-300/35 border-b-2 border-amber-500/70 hover:bg-amber-300/55'
+                      ? 'bg-rose-400/25 border-b-2 border-rose-500/70 hover:bg-rose-400/40'
+                      : 'bg-amber-300/35 border-b-2 border-[#c59b48]/80 hover:bg-amber-300/50'
                   }`}
                 />
               )),
@@ -303,7 +305,7 @@ function PdfPageCanvas({
                       width: `${it.norm_bbox.w * 100}%`,
                       minHeight: `${it.norm_bbox.h * 100}%`,
                     }}
-                    className="pointer-events-auto absolute overflow-y-auto rounded bg-slate-950/92 border border-cyan-500/35 px-2 py-1 text-[11px] leading-snug text-slate-100 shadow-lg backdrop-blur-sm hover:opacity-20 transition-opacity"
+                    className="pointer-events-auto absolute overflow-y-auto rounded-md bg-[#fffcf9]/95 border border-sky-400/60 px-2 py-1 text-[11px] leading-snug text-[#3d1e2b] shadow-lg backdrop-blur-sm hover:opacity-20 transition-opacity"
                   >
                     {it.translated}
                   </div>
@@ -316,23 +318,23 @@ function PdfPageCanvas({
 
       {/* Mode A: Side-by-Side / Below Bilingual Panel */}
       {translationMode === 'panel' && translationItems && translationItems.length > 0 && (
-        <div className="rounded-2xl border border-cyan-500/30 bg-slate-950/90 p-5 space-y-3">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-            <span className="text-xs font-semibold text-cyan-300">
+        <div className="salon-surface rounded-2xl border-sky-300/60 p-5 space-y-3">
+          <div className="flex items-center justify-between border-b border-sky-200/70 pb-2">
+            <span className="text-xs font-semibold text-sky-800">
               🌐 {t('reader.pdfBilingualPanelTitle', { page: pageNum })}
             </span>
-            <span className="text-[11px] text-slate-400">{t('reader.pdfBilingualPanelTip')}</span>
+            <span className="text-[11px] text-[#7d5a68]">{t('reader.pdfBilingualPanelTip')}</span>
           </div>
           <div className="space-y-3">
             {translationItems.map((it) => (
               <div
                 key={it.block_id}
-                className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-xl border border-slate-800/80 bg-slate-900/50 p-3 text-xs leading-relaxed"
+                className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-xl border border-[#c59b48]/25 bg-white/90 p-3 text-xs leading-relaxed"
               >
-                <div className="text-slate-400 border-b md:border-b-0 md:border-r border-slate-800 pb-2 md:pb-0 md:pr-3">
+                <div className="text-[#7d5a68] border-b md:border-b-0 md:border-r border-[#c59b48]/20 pb-2 md:pb-0 md:pr-3">
                   {it.original}
                 </div>
-                <div className="text-slate-100">
+                <div className="text-[#3d1e2b]">
                   <MarkdownMath content={it.translated} />
                 </div>
               </div>
@@ -436,16 +438,16 @@ export function PdfReaderView({
 
   if (loading) {
     return (
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 py-16 text-center space-y-2">
-        <Loader2 className="h-7 w-7 animate-spin text-indigo-400 mx-auto" />
-        <p className="text-xs text-slate-300">{t('reader.pdfLoadingCanvas')}</p>
+      <div className="salon-surface rounded-2xl py-16 text-center space-y-2">
+        <Loader2 className="h-7 w-7 animate-spin text-[#d6336c] mx-auto" />
+        <p className="text-xs text-[#6e4556]">{t('reader.pdfLoadingCanvas')}</p>
       </div>
     )
   }
 
   if (errMsg || !pdfDoc) {
     return (
-      <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-6 text-xs text-rose-300">
+      <div className="rounded-2xl border border-rose-300 bg-rose-50 p-6 text-xs text-rose-800">
         {errMsg || t('reader.pdfLoadError')}
       </div>
     )
@@ -454,10 +456,10 @@ export function PdfReaderView({
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="sticky top-16 z-20 flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-950/92 backdrop-blur-md px-4 py-2.5">
+      <div className="sticky top-4 z-20 flex flex-col gap-2 salon-surface rounded-2xl px-4 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-slate-400 mr-1">{t('reader.pdfTranslateMode')}</span>
+            <span className="text-[#7d5a68] mr-1">{t('reader.pdfTranslateMode')}</span>
             {(
               [
                 ['off', t('reader.pdfModeOriginal')],
@@ -471,8 +473,8 @@ export function PdfReaderView({
                 onClick={() => onChangeTranslationMode(m)}
                 className={`rounded-lg px-2.5 py-1 font-medium transition ${
                   translationMode === m
-                    ? 'bg-cyan-600 text-white'
-                    : 'border border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'border border-[#c59b48]/30 bg-white text-[#5e3646] hover:bg-sky-50'
                 }`}
               >
                 {label}
@@ -486,22 +488,22 @@ export function PdfReaderView({
             <button
               type="button"
               onClick={() => setScale((s) => Math.max(0.75, Number((s - 0.15).toFixed(2))))}
-              className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
+              className="rounded-lg border border-[#c59b48]/30 bg-white p-1.5 text-[#5e3646] hover:bg-rose-50"
               title={t('reader.pdfZoomOut')}
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
-            <span className="w-11 text-center text-slate-300">{Math.round(scale * 100)}%</span>
+            <span className="w-11 text-center text-[#4e2d3b] font-medium">{Math.round(scale * 100)}%</span>
             <button
               type="button"
               onClick={() => setScale((s) => Math.min(2.0, Number((s + 0.15).toFixed(2))))}
-              className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
+              className="rounded-lg border border-[#c59b48]/30 bg-white p-1.5 text-[#5e3646] hover:bg-rose-50"
               title={t('reader.pdfZoomIn')}
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
 
-            <div className="ml-1 flex items-center gap-1.5 border-l border-slate-800 pl-2.5">
+            <div className="ml-1 flex items-center gap-1.5 border-l border-[#c59b48]/30 pl-2.5">
               <input
                 type="number"
                 min={1}
@@ -509,13 +511,13 @@ export function PdfReaderView({
                 value={jumpInput}
                 onChange={(e) => setJumpInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && jumpToPage(Number(jumpInput) || 1)}
-                className="w-12 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-center text-xs text-white"
+                className="w-12 rounded-lg border border-[#c59b48]/35 bg-white px-2 py-1 text-center text-xs text-[#3d1e2b]"
               />
-              <span className="text-slate-400">{t('reader.pdfPagesTotal', { total: numPages })}</span>
+              <span className="text-[#7d5a68]">{t('reader.pdfPagesTotal', { total: numPages })}</span>
               <button
                 type="button"
                 onClick={() => jumpToPage(Number(jumpInput) || 1)}
-                className="rounded-lg bg-slate-800 px-2 py-1 text-slate-200 hover:bg-slate-700"
+                className="rounded-lg bg-[#fceef3] border border-rose-200 px-2 py-1 text-[#881337] font-medium hover:bg-rose-100"
               >
                 {t('reader.pdfJump')}
               </button>
@@ -523,7 +525,7 @@ export function PdfReaderView({
           </div>
         </div>
 
-        <div className="text-[11px] text-slate-400">
+        <div className="text-[11px] text-[#7d5a68]">
           {t('reader.pdfToolbarTip')}
         </div>
       </div>

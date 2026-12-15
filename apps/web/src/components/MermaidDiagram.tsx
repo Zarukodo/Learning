@@ -3,14 +3,19 @@ import mermaid from 'mermaid'
 
 mermaid.initialize({
   startOnLoad: false,
-  theme: 'dark',
+  theme: 'base',
   securityLevel: 'strict',
   themeVariables: {
-    primaryColor: '#312e81',
-    primaryTextColor: '#e2e8f0',
-    primaryBorderColor: '#6366f1',
-    lineColor: '#818cf8',
-    background: '#0f172a',
+    primaryColor: '#fceef3',
+    primaryTextColor: '#3d1e2b',
+    primaryBorderColor: '#d6336c',
+    secondaryColor: '#e0f2fe',
+    secondaryBorderColor: '#0284c7',
+    tertiaryColor: '#fef9eb',
+    tertiaryBorderColor: '#c59b48',
+    lineColor: '#c59b48',
+    background: '#fffcf9',
+    fontFamily: '"Inter", "Noto Sans TC", sans-serif',
   },
 })
 
@@ -46,14 +51,14 @@ export function MermaidDiagram({ chart }: { chart: string }) {
   if (!chart?.trim()) return null
   if (failed) {
     return (
-      <pre className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 text-xs text-slate-300 overflow-x-auto">
+      <pre className="rounded-xl border border-amber-300/60 bg-[#fffaf5] p-3 text-xs text-[#5e3646] overflow-x-auto">
         {chart}
       </pre>
     )
   }
   return (
     <div
-      className="rounded-xl border border-indigo-500/20 bg-slate-950/60 p-4 overflow-x-auto flex justify-center"
+      className="rounded-xl border border-[#c59b48]/35 bg-[#fffcf9] p-4 overflow-x-auto flex justify-center shadow-sm"
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   )

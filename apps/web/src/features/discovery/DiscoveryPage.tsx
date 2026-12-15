@@ -22,6 +22,7 @@ import {
   useDiscoveryStore,
 } from '../../stores/discoveryStore'
 import { useI18nStore } from '../../stores/i18nStore'
+import { useSpatialStore } from '../../stores/spatialStore'
 
 const PIPELINE_STEPS: Array<{ key: string; labelKey: string; stages: string[] }> = [
   { key: 'plan', labelKey: 'discovery.steps.plan', stages: ['starting', 'planning_queries'] },
@@ -117,6 +118,7 @@ export function DiscoveryPage() {
           : prev,
       )
       setStatusMsg(t('discovery.savedToast', { title: rec.catalog_paper.title }))
+      void useSpatialStore.getState().refreshShelves()
     } catch (err) {
       setError(err instanceof Error ? err.message : t('discovery.saveError'))
     } finally {
@@ -205,20 +207,20 @@ export function DiscoveryPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-8">
       {/* Header & Dual-Track Control Cabin */}
-      <section className="rounded-2xl border border-slate-800/80 bg-slate-900/70 p-6 space-y-5">
+      <section className="salon-surface rounded-3xl p-6 space-y-5">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-medium text-amber-300">
-              <Sparkles className="h-3.5 w-3.5" />
+            <div className="flex items-center gap-2 text-xs font-medium text-[#9a6b1b]">
+              <Sparkles className="h-3.5 w-3.5 text-[#c59b48]" />
               <span>{t('discovery.badge')}</span>
               {data && (
-                <span className="rounded-full border border-slate-700 bg-slate-800/70 px-2 py-0.5 text-[11px] text-slate-300">
+                <span className="rounded-full border border-[#c59b48]/35 bg-[#fffaf0] px-2.5 py-0.5 text-[11px] text-[#7d5a68]">
                   {t('discovery.catalogCount', { count: data.catalog_size })}
                 </span>
               )}
             </div>
-            <h1 className="text-2xl font-bold text-white tracking-tight">{t('discovery.title')}</h1>
-            <p className="text-xs text-slate-400">
+            <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#3d1e2b] tracking-tight">{t('discovery.title')}</h1>
+            <p className="text-xs text-[#6e4556]">
               {t('discovery.subtitle')}
             </p>
           </div>
@@ -226,16 +228,16 @@ export function DiscoveryPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Link
               to="/taste"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-indigo-500/50 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#c59b48]/40 bg-white px-3.5 py-2 text-xs font-medium text-[#4e2d3b] hover:border-[#d6336c]/50 hover:bg-rose-50 transition shadow-sm"
             >
-              <Compass className="h-3.5 w-3.5 text-indigo-400" />
+              <Compass className="h-3.5 w-3.5 text-[#d6336c]" />
               {t('discovery.viewTasteLink')}
             </Link>
             <button
               type="button"
               disabled={isRefreshing}
               onClick={() => void startRefresh(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-50 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#c59b48]/50 bg-[#fffaf0] px-3.5 py-2 text-xs font-semibold text-[#8f6318] hover:bg-amber-100/60 disabled:opacity-50 transition shadow-sm"
             >
               {isRefreshing ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -248,19 +250,19 @@ export function DiscoveryPage() {
         </div>
 
         {/* Dual-track Ratio Slider */}
-        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+        <div className="rounded-2xl border border-[#c59b48]/30 bg-white/85 p-4 space-y-3">
           <div className="flex flex-col lg:flex-row lg:items-center gap-4 justify-between">
             <div className="flex-1 space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="inline-flex items-center gap-1.5 font-medium text-indigo-300">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-sky-700">
                   <Target className="h-3.5 w-3.5" />
                   {t('discovery.coreLabel', { n: corePct })}
                 </span>
-                <span className="inline-flex items-center gap-1 text-slate-400">
+                <span className="inline-flex items-center gap-1 text-[#7d5a68]">
                   <SlidersHorizontal className="h-3 w-3" />
                   {t('discovery.ratioLabel')}
                 </span>
-                <span className="inline-flex items-center gap-1.5 font-medium text-amber-300">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#be185d]">
                   <Sparkles className="h-3.5 w-3.5" />
                   {t('discovery.crossLabel', { n: crossPct })}
                 </span>
@@ -272,12 +274,12 @@ export function DiscoveryPage() {
                 step={10}
                 value={crossPct}
                 onChange={(e) => setRatio(Number(e.target.value) / 100)}
-                className="w-full accent-amber-400 cursor-pointer"
+                className="w-full accent-[#d6336c] cursor-pointer"
               />
             </div>
 
             <div className="flex items-center gap-3 shrink-0">
-              <label className="flex items-center gap-2 text-xs text-slate-300">
+              <label className="flex items-center gap-2 text-xs text-[#5e3646]">
                 {t('discovery.countLabel')}
                 <input
                   type="number"
@@ -288,15 +290,15 @@ export function DiscoveryPage() {
                     const v = parseInt(e.target.value, 10)
                     setDailyCount(Number.isNaN(v) ? 1 : Math.min(5, Math.max(1, v)))
                   }}
-                  className="w-16 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white text-center focus:border-indigo-500 focus:outline-none"
+                  className="w-16 rounded-xl border border-[#c59b48]/35 bg-white px-2.5 py-1.5 text-xs text-[#3d1e2b] text-center focus:border-[#d6336c] focus:outline-none"
                 />
-                <span className="text-slate-400">{t('discovery.papersUnit')}</span>
+                <span className="text-[#7d5a68]">{t('discovery.papersUnit')}</span>
               </label>
               <button
                 type="button"
                 disabled={isRefreshing}
                 onClick={() => void startRefresh(false)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 transition"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] px-4 py-2 text-xs font-semibold text-white shadow-md shadow-rose-500/20 hover:brightness-105 disabled:opacity-50 transition"
               >
                 {isRefreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                 {t('discovery.applyAndRedraw')}
@@ -304,7 +306,7 @@ export function DiscoveryPage() {
             </div>
           </div>
 
-          <p className="text-[11px] text-slate-400 leading-relaxed">
+          <p className="text-[11px] text-[#7d5a68] leading-relaxed">
             {t('discovery.limitReminder')}
           </p>
         </div>
@@ -312,31 +314,31 @@ export function DiscoveryPage() {
 
       {/* Real-time Persistent Progress Card (survives route switching!) */}
       {isRefreshing && jobStatus && (
-        <section className="rounded-2xl border border-indigo-500/40 bg-indigo-950/25 p-5 space-y-4">
+        <section className="salon-surface rounded-3xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <Loader2 className="h-4 w-4 animate-spin text-indigo-400 shrink-0" />
-              <span className="text-sm font-semibold text-white">
+              <Loader2 className="h-4 w-4 animate-spin text-[#d6336c] shrink-0" />
+              <span className="text-sm font-semibold text-[#3d1e2b]">
                 {jobStatus.message || t('discovery.runningFallbackMsg')}
               </span>
             </div>
-            <div className="flex items-center gap-3 text-xs text-slate-300">
+            <div className="flex items-center gap-3 text-xs text-[#5e3646]">
               {jobStatus.total_items > 0 && (
-                <span className="rounded-md bg-slate-900/80 px-2 py-0.5 font-mono text-indigo-300">
+                <span className="rounded-md bg-[#fceef3] border border-rose-200 px-2 py-0.5 font-mono text-[#9d174d]">
                   {jobStatus.completed_items}/{jobStatus.total_items}
                 </span>
               )}
-              <span className="inline-flex items-center gap-1 font-mono text-slate-300">
-                <Clock className="h-3.5 w-3.5 text-slate-400" />
+              <span className="inline-flex items-center gap-1 font-mono text-[#6e4556]">
+                <Clock className="h-3.5 w-3.5 text-[#9e7c89]" />
                 {t('discovery.elapsedSec', { sec: elapsedSeconds })}
               </span>
-              <span className="font-mono font-semibold text-amber-300">{jobStatus.percent}%</span>
+              <span className="font-mono font-semibold text-[#9a6b1b]">{jobStatus.percent}%</span>
             </div>
           </div>
 
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-rose-100">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-cyan-400 to-amber-400 transition-all duration-500"
+              className="h-full rounded-full bg-gradient-to-r from-[#d6336c] via-[#38bdf8] to-[#c59b48] transition-all duration-500"
               style={{ width: `${Math.max(4, jobStatus.percent)}%` }}
             />
           </div>
@@ -348,55 +350,55 @@ export function DiscoveryPage() {
               return (
                 <div
                   key={step.key}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] transition ${
+                  className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] transition ${
                     isCurrent
-                      ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-100 font-medium'
+                      ? 'border-[#d6336c]/55 bg-[#fceef3] text-[#9d174d] font-medium'
                       : isDone
-                        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                        : 'border-slate-800 bg-slate-900/50 text-slate-500'
+                        ? 'border-sky-300 bg-sky-50 text-sky-800'
+                        : 'border-[#c59b48]/25 bg-white/70 text-[#9e7c89]'
                   }`}
                 >
                   {isDone ? (
-                    <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                    <CheckCircle2 className="h-3 w-3 shrink-0 text-sky-600" />
                   ) : isCurrent ? (
-                    <Loader2 className="h-3 w-3 shrink-0 animate-spin text-indigo-300" />
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#d6336c]" />
                   ) : (
-                    <span className="h-2 w-2 rounded-full bg-slate-700 shrink-0" />
+                    <span className="h-2 w-2 rounded-full bg-rose-200 shrink-0" />
                   )}
                   <span className="truncate">{t(step.labelKey)}</span>
                 </div>
               )
             })}
           </div>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[#7d5a68]">
             {t('discovery.runningTip')}
           </p>
         </section>
       )}
 
       {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+        <div className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-800">
           {error}
         </div>
       )}
       {statusMsg && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+        <div className="rounded-xl border border-sky-300 bg-sky-50 px-4 py-3 text-xs text-sky-900">
           {statusMsg}
         </div>
       )}
 
       {loadingDaily && !data ? (
-        <div className="flex items-center justify-center py-20 text-sm text-slate-400 gap-2">
-          <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+        <div className="flex items-center justify-center py-20 text-sm text-[#7d5a68] gap-2">
+          <Loader2 className="h-4 w-4 animate-spin text-[#d6336c]" />
           {t('discovery.loadingState')}
         </div>
       ) : visibleRecs.length === 0 && !isRefreshing ? (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-10 text-center space-y-4">
+        <div className="salon-surface rounded-3xl p-10 text-center space-y-4">
           <div className="space-y-1.5">
-            <p className="text-sm font-medium text-slate-200">
+            <p className="font-serif-display text-base font-semibold text-[#3d1e2b]">
               {t('discovery.emptyTitle')}
             </p>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-[#7d5a68]">
               {t('discovery.emptyDesc', { core: corePct, cross: crossPct })}
             </p>
           </div>
@@ -404,7 +406,7 @@ export function DiscoveryPage() {
             type="button"
             disabled={isRefreshing}
             onClick={() => void startRefresh((data?.catalog_size || 0) === 0)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] px-5 py-2.5 text-xs font-semibold text-white shadow-md shadow-rose-500/20 hover:brightness-105 disabled:opacity-50"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             {t('discovery.startNowBtn')}
@@ -413,7 +415,7 @@ export function DiscoveryPage() {
       ) : visibleRecs.length === 0 && isRefreshing ? null : (
         <div className="space-y-8">
           {data && visibleRecs.length < data.daily_rec_count && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-2xl border border-[#c59b48]/40 bg-[#fffaf0] px-4 py-2.5 text-xs text-[#8f6318] flex flex-wrap items-center justify-between gap-2">
               <span>
                 {t('discovery.shortfallMsg', { requested: data.daily_rec_count, actual: visibleRecs.length, catalog: data.catalog_size })}
               </span>
@@ -421,7 +423,7 @@ export function DiscoveryPage() {
                 type="button"
                 disabled={isRefreshing}
                 onClick={() => void startRefresh(true)}
-                className="rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
+                className="rounded-lg border border-[#c59b48]/50 bg-amber-100/70 px-2.5 py-1 text-[11px] font-medium text-[#754f11] hover:bg-amber-200/70 disabled:opacity-50"
               >
                 {t('discovery.collectMoreBtn')}
               </button>
@@ -432,11 +434,11 @@ export function DiscoveryPage() {
           {crossRecs.length > 0 && (
             <section className="space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold text-amber-200 flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-amber-400" />
+                <h2 className="font-serif-display text-lg font-bold text-[#6e1f3a] flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-[#c59b48]" />
                   {t('discovery.sectionCrossTitle')}
                 </h2>
-                <span className="text-xs text-slate-400">{t('discovery.sectionCrossCount', { count: crossRecs.length })}</span>
+                <span className="text-xs text-[#7d5a68]">{t('discovery.sectionCrossCount', { count: crossRecs.length })}</span>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -446,40 +448,40 @@ export function DiscoveryPage() {
                   return (
                     <article
                       key={rec.id}
-                      className="rounded-2xl border border-amber-400/35 bg-gradient-to-br from-slate-900/95 via-slate-900/90 to-amber-950/20 p-5 shadow-[0_0_30px_-10px_rgba(251,191,36,0.3)] flex flex-col justify-between gap-4"
+                      className="salon-surface rounded-3xl border-[#c59b48]/45 bg-gradient-to-br from-[#fffcf9] via-[#fff8fa] to-[#fff5e8] p-5 flex flex-col justify-between gap-4"
                     >
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200">
+                          <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#c59b48]/40 bg-[#fffaf0] px-2.5 py-1 text-[11px] font-medium text-[#9a6b1b]">
                             {reason.bridge_label ||
                               t('discovery.bridgeDefault', { discipline: cp.primary_discipline })}
                           </span>
-                          <span className="shrink-0 rounded-md bg-slate-800/90 px-2 py-0.5 text-[11px] font-mono text-amber-300">
+                          <span className="shrink-0 rounded-md bg-[#fceef3] border border-rose-200 px-2 py-0.5 text-[11px] font-mono font-semibold text-[#be185d]">
                             {t('discovery.scoreLabel', { score: rec.isomorphic_score.toFixed(2) })}
                           </span>
                         </div>
 
                         <div>
-                          <h3 className="text-base font-semibold text-white leading-snug">
+                          <h3 className="font-serif-display text-base font-bold text-[#3d1e2b] leading-snug">
                             {cp.title}
                           </h3>
-                          <p className="mt-1 text-[11px] text-slate-400">
+                          <p className="mt-1 text-[11px] text-[#7d5a68]">
                             {cp.primary_discipline} · {cp.venue || cp.source_type}
                             {cp.published_year ? ` · ${cp.published_year}` : ''}
                             {t('discovery.scoreDetails', { struct: (rec.structure_sim * 100).toFixed(0), domain: (rec.domain_sim * 100).toFixed(0) })}
                           </p>
                         </div>
 
-                        <div className="space-y-2 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5 text-xs leading-relaxed">
+                        <div className="space-y-2 rounded-2xl border border-[#c59b48]/25 bg-white/85 p-3.5 text-xs leading-relaxed">
                           <div>
-                            <span className="font-semibold text-amber-300">{t('discovery.commonTensionLabel')}</span>
-                            <span className="text-slate-200">{reason.common_tension}</span>
+                            <span className="font-semibold text-[#9a6b1b]">{t('discovery.commonTensionLabel')}</span>
+                            <span className="text-[#4e2d3b]">{reason.common_tension}</span>
                           </div>
                           <div>
-                            <span className="font-semibold text-cyan-300">
+                            <span className="font-semibold text-sky-700">
                               {t('discovery.newPerspectiveLabel')}
                             </span>
-                            <span className="text-slate-200">{reason.new_perspective}</span>
+                            <span className="text-[#4e2d3b]">{reason.new_perspective}</span>
                           </div>
                         </div>
 
@@ -488,7 +490,7 @@ export function DiscoveryPage() {
                             {cp.keywords_de_domainized.map((kw) => (
                               <span
                                 key={kw}
-                                className="rounded-md border border-slate-700/80 bg-slate-800/60 px-2 py-0.5 text-[11px] text-slate-300"
+                                className="rounded-md border border-rose-200/70 bg-[#fceef3]/75 px-2 py-0.5 text-[11px] text-[#7d5a68]"
                               >
                                 #{kw}
                               </span>
@@ -497,11 +499,11 @@ export function DiscoveryPage() {
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/70">
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#c59b48]/20">
                         {rec.feedback_status === 'saved' && rec.saved_paper_id ? (
                           <Link
                             to={`/papers/${rec.saved_paper_id}`}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 transition shadow-sm"
                           >
                             {t('discovery.savedAndOpen')}
                             <ArrowRight className="h-3.5 w-3.5" />
@@ -511,7 +513,7 @@ export function DiscoveryPage() {
                             type="button"
                             disabled={busyCardId === rec.id}
                             onClick={() => handleSaveToStardust(rec)}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50 transition"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#c59b48] to-[#d9a84e] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-105 disabled:opacity-50 transition shadow-sm"
                           >
                             {busyCardId === rec.id ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -526,12 +528,12 @@ export function DiscoveryPage() {
                           type="button"
                           disabled={previewLoadingId === rec.id}
                           onClick={() => handleOpenPreview(rec)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 transition"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#c59b48]/35 bg-white px-3 py-1.5 text-xs font-medium text-[#4e2d3b] hover:bg-sky-50 transition"
                         >
                           {previewLoadingId === rec.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           ) : (
-                            <Eye className="h-3.5 w-3.5 text-cyan-400" />
+                            <Eye className="h-3.5 w-3.5 text-sky-600" />
                           )}
                           {t('discovery.quickPreview')}
                         </button>
@@ -540,7 +542,7 @@ export function DiscoveryPage() {
                           <button
                             type="button"
                             onClick={() => setDismissTarget(rec)}
-                            className="ml-auto inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200 transition"
+                            className="ml-auto inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs text-[#7d5a68] hover:bg-rose-50 hover:text-[#be185d] transition"
                           >
                             <ThumbsDown className="h-3.5 w-3.5" />
                             {t('discovery.dismissBtn')}
@@ -558,11 +560,11 @@ export function DiscoveryPage() {
           {coreRecs.length > 0 && (
             <section className="space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold text-indigo-200 flex items-center gap-2">
-                  <Target className="h-4 w-4 text-indigo-400" />
+                <h2 className="font-serif-display text-lg font-bold text-[#3d1e2b] flex items-center gap-2">
+                  <Target className="h-4 w-4 text-sky-600" />
                   {t('discovery.sectionCoreTitle')}
                 </h2>
-                <span className="text-xs text-slate-400">{t('discovery.sectionCoreCount', { count: coreRecs.length })}</span>
+                <span className="text-xs text-[#7d5a68]">{t('discovery.sectionCoreCount', { count: coreRecs.length })}</span>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -572,42 +574,42 @@ export function DiscoveryPage() {
                   return (
                     <article
                       key={rec.id}
-                      className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 flex flex-col justify-between gap-4"
+                      className="salon-surface rounded-3xl p-5 flex flex-col justify-between gap-4"
                     >
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200">
+                          <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-800">
                             {cp.primary_discipline}
                           </span>
-                          <span className="text-[11px] text-slate-400">
+                          <span className="text-[11px] text-[#7d5a68]">
                             {cp.venue || cp.source_type}
                             {cp.published_year ? ` · ${cp.published_year}` : ''}
                           </span>
                         </div>
 
-                        <h3 className="text-base font-semibold text-white leading-snug">
+                        <h3 className="font-serif-display text-base font-bold text-[#3d1e2b] leading-snug">
                           {cp.title}
                         </h3>
 
-                        <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5 text-xs leading-relaxed text-slate-200 space-y-1.5">
+                        <div className="rounded-2xl border border-[#c59b48]/25 bg-white/85 p-3.5 text-xs leading-relaxed text-[#4e2d3b] space-y-1.5">
                           <div>
-                            <span className="font-semibold text-indigo-300">{t('discovery.coreBreakthroughLabel')}</span>
+                            <span className="font-semibold text-[#be185d]">{t('discovery.coreBreakthroughLabel')}</span>
                             <span>{reason.core_breakthrough || cp.mechanism_pattern}</span>
                           </div>
                           {reason.common_tension && (
-                            <div className="text-slate-400">
-                              <span className="font-medium text-slate-300">{t('discovery.coreImpactLabel')}</span>
+                            <div className="text-[#7d5a68]">
+                              <span className="font-medium text-[#5e3646]">{t('discovery.coreImpactLabel')}</span>
                               {reason.common_tension}
                             </div>
                           )}
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/70">
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#c59b48]/20">
                         {rec.feedback_status === 'saved' && rec.saved_paper_id ? (
                           <Link
                             to={`/papers/${rec.saved_paper_id}`}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 transition shadow-sm"
                           >
                             {t('discovery.savedAndOpen')}
                             <ArrowRight className="h-3.5 w-3.5" />
@@ -617,7 +619,7 @@ export function DiscoveryPage() {
                             type="button"
                             disabled={busyCardId === rec.id}
                             onClick={() => handleSaveToStardust(rec)}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 transition"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-105 disabled:opacity-50 transition shadow-sm"
                           >
                             {busyCardId === rec.id ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -632,12 +634,12 @@ export function DiscoveryPage() {
                           type="button"
                           disabled={previewLoadingId === rec.id}
                           onClick={() => handleOpenPreview(rec)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 transition"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#c59b48]/35 bg-white px-3 py-1.5 text-xs font-medium text-[#4e2d3b] hover:bg-sky-50 transition"
                         >
                           {previewLoadingId === rec.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           ) : (
-                            <Eye className="h-3.5 w-3.5 text-cyan-400" />
+                            <Eye className="h-3.5 w-3.5 text-sky-600" />
                           )}
                           {t('discovery.quickPreview')}
                         </button>
@@ -646,7 +648,7 @@ export function DiscoveryPage() {
                           <button
                             type="button"
                             onClick={() => setDismissTarget(rec)}
-                            className="ml-auto inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200 transition"
+                            className="ml-auto inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs text-[#7d5a68] hover:bg-rose-50 hover:text-[#be185d] transition"
                           >
                             <ThumbsDown className="h-3.5 w-3.5" />
                             {t('discovery.dismissBtn')}
@@ -665,51 +667,51 @@ export function DiscoveryPage() {
       {/* Macro Preview Modal (No library import yet) */}
       {previewCard && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 px-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#3d1e2b]/35 px-4 backdrop-blur-sm"
           onClick={() => setPreviewCard(null)}
         >
           <div
-            className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border border-cyan-500/35 bg-slate-900 p-6 shadow-2xl space-y-4"
+            className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-3xl border border-[#c59b48]/45 bg-[#fffcf9] p-6 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <span className="text-[11px] font-medium text-cyan-300">
+                <span className="text-[11px] font-medium text-sky-700">
                   {t('discovery.previewMeta', { model: previewCard.preview.model_used })}
                 </span>
-                <h3 className="mt-1 text-lg font-bold text-white">
+                <h3 className="font-serif-display mt-1 text-lg font-bold text-[#3d1e2b]">
                   {previewCard.rec.catalog_paper.title}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setPreviewCard(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                className="rounded-lg p-1.5 text-[#7d5a68] hover:bg-rose-50 hover:text-[#3d1e2b]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             <div className="space-y-3 text-xs leading-relaxed">
-              <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-3.5">
-                <div className="font-semibold text-indigo-300 mb-1">{t('discovery.previewOneLiner')}</div>
-                <div className="text-slate-100">{previewCard.preview.one_line_hook}</div>
+              <div className="rounded-2xl border border-rose-200 bg-[#fceef3]/80 p-3.5">
+                <div className="font-semibold text-[#be185d] mb-1">{t('discovery.previewOneLiner')}</div>
+                <div className="text-[#3d1e2b]">{previewCard.preview.one_line_hook}</div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
-                <div className="font-semibold text-slate-300 mb-1">{t('discovery.previewPainPoint')}</div>
-                <div className="text-slate-200">{previewCard.preview.pain_point_story}</div>
+              <div className="rounded-2xl border border-[#c59b48]/25 bg-white p-3.5">
+                <div className="font-semibold text-[#5b1831] mb-1">{t('discovery.previewPainPoint')}</div>
+                <div className="text-[#4e2d3b]">{previewCard.preview.pain_point_story}</div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
-                <div className="font-semibold text-amber-300 mb-1">{t('discovery.previewCoreTrick')}</div>
-                <div className="text-slate-200">{previewCard.preview.core_trick}</div>
+              <div className="rounded-2xl border border-[#c59b48]/25 bg-white p-3.5">
+                <div className="font-semibold text-[#9a6b1b] mb-1">{t('discovery.previewCoreTrick')}</div>
+                <div className="text-[#4e2d3b]">{previewCard.preview.core_trick}</div>
               </div>
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5">
-                <div className="font-semibold text-amber-200 mb-1">{t('discovery.previewAnalogy')}</div>
-                <div className="text-slate-100">{previewCard.preview.familiar_analogy}</div>
+              <div className="rounded-2xl border border-[#c59b48]/40 bg-[#fffaf0] p-3.5">
+                <div className="font-semibold text-[#9a6b1b] mb-1">{t('discovery.previewAnalogy')}</div>
+                <div className="text-[#3d1e2b]">{previewCard.preview.familiar_analogy}</div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
-                <div className="font-semibold text-emerald-300 mb-1">{t('discovery.previewWorthFor')}</div>
-                <div className="text-slate-200">{previewCard.preview.worth_deep_reading_for}</div>
+              <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-3.5">
+                <div className="font-semibold text-sky-800 mb-1">{t('discovery.previewWorthFor')}</div>
+                <div className="text-sky-950">{previewCard.preview.worth_deep_reading_for}</div>
               </div>
             </div>
 
@@ -717,7 +719,7 @@ export function DiscoveryPage() {
               <button
                 type="button"
                 onClick={() => setPreviewCard(null)}
-                className="rounded-xl border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800"
+                className="rounded-xl border border-[#c59b48]/35 bg-white px-4 py-2 text-xs text-[#4e2d3b] hover:bg-rose-50"
               >
                 {t('discovery.previewClose')}
               </button>
@@ -729,7 +731,7 @@ export function DiscoveryPage() {
                     setPreviewCard(null)
                     await handleSaveToStardust(target)
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] px-4 py-2 text-xs font-semibold text-white hover:brightness-105"
                 >
                   <BookmarkPlus className="h-3.5 w-3.5" />
                   {t('discovery.saveToLibrary')}
@@ -743,14 +745,14 @@ export function DiscoveryPage() {
       {/* Dismiss Reason Modal */}
       {dismissTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 px-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#3d1e2b]/35 px-4 backdrop-blur-sm"
           onClick={() => setDismissTarget(null)}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-4"
+            className="w-full max-w-md rounded-3xl border border-[#c59b48]/45 bg-[#fffcf9] p-5 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-sm font-semibold text-white">{t('discovery.dismissModalTitle')}</h3>
+            <h3 className="font-serif-display text-sm font-bold text-[#3d1e2b]">{t('discovery.dismissModalTitle')}</h3>
             <div className="flex flex-wrap gap-1.5">
               {dismissReasons.map((preset) => (
                 <button
@@ -759,8 +761,8 @@ export function DiscoveryPage() {
                   onClick={() => setDismissReason(preset)}
                   className={`rounded-lg border px-2.5 py-1 text-[11px] transition ${
                     dismissReason === preset
-                      ? 'border-indigo-500 bg-indigo-500/20 text-indigo-200'
-                      : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      ? 'border-[#d6336c] bg-[#fceef3] text-[#9d174d] font-medium'
+                      : 'border-[#c59b48]/30 bg-white text-[#5e3646] hover:bg-rose-50'
                   }`}
                 >
                   {preset}
@@ -772,13 +774,13 @@ export function DiscoveryPage() {
               value={dismissReason}
               onChange={(e) => setDismissReason(e.target.value)}
               placeholder={t('discovery.dismissPlaceholder')}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3 py-2 text-xs text-[#3d1e2b] focus:border-[#d6336c] focus:outline-none"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setDismissTarget(null)}
-                className="rounded-xl border border-slate-700 px-3.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                className="rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-1.5 text-xs text-[#4e2d3b] hover:bg-rose-50"
               >
                 {t('common.cancel')}
               </button>
@@ -786,7 +788,7 @@ export function DiscoveryPage() {
                 type="button"
                 disabled={busyCardId === dismissTarget.id}
                 onClick={handleConfirmDismiss}
-                className="rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                className="rounded-xl bg-[#d6336c] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#be185d] disabled:opacity-50"
               >
                 {t('discovery.dismissConfirm')}
               </button>

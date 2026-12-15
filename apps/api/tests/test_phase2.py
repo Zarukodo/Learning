@@ -1093,3 +1093,74 @@ async def test_ui_language_persistence_and_ai_sync(monkeypatch):
         assert r_macro.status_code == 200
         assert any("natural English" in p["system_prompt"] for p in seen_prompts)
 
+
+@pytest.mark.asyncio
+async def test_shelf_categories_persistence():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r_reg = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "shelf_tax@example.com", "password": "password123", "display_name": "ShelfTester"},
+        )
+        headers = {"Authorization": f"Bearer {r_reg.json()['access_token']}"}
+
+        r_empty = await client.get("/api/v1/profile/shelf-categories", headers=headers)
+        assert r_empty.status_code == 200
+        assert r_empty.json() == {"categories": [], "manual_overrides": {}}
+
+        payload = {
+            "categories": [
+                {
+                    "id": "ai",
+                    "name": "AI 與計算",
+                    "color_hex": "#233c63",
+                    "keywords": ["LLM", "Transformer"],
+                    "stages": ["stardust", "star"],
+                    "source_types": [],
+                    "is_default": False,
+                },
+                {
+                    "id": "general",
+                    "name": "綜合典藏",
+                    "color_hex": "#6b252b",
+                    "keywords": [],
+                    "stages": [],
+                    "source_types": [],
+                    "is_default": True,
+                },
+            ],
+            "manual_overrides": {"paper-123": "ai"},
+        }
+        r_put = await client.put("/api/v1/profile/shelf-categories", headers=headers, json=payload)
+        assert r_put.status_code == 200
+        assert len(r_put.json()["categories"]) == 2
+        assert r_put.json()["manual_overrides"] == {"paper-123": "ai"}
+
+        # Saving onboarding must preserve existing shelf_taxonomy
+        r_ob = await client.put(
+            "/api/v1/profile/onboarding",
+            headers=headers,
+            json={
+                "interest_domains": ["Machine Learning"],
+                "familiar_domains": ["Physics"],
+                "familiar_background_note": "",
+                "reading_preferences": {"language": "zh-TW"},
+            },
+        )
+        assert r_ob.status_code == 200
+
+        r_get = await client.get("/api/v1/profile/shelf-categories", headers=headers)
+        assert r_get.status_code == 200
+        assert r_get.json()["categories"][0]["id"] == "ai"
+        assert r_get.json()["manual_overrides"] == {"paper-123": "ai"}
+
+
+@pytest.mark.asyncio
+async def test_system_shutdown_endpoint():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r = await client.post("/api/v1/system/shutdown")
+        assert r.status_code == 200
+        assert r.json() == {"status": "shutting_down", "test_mode": True}
+
+

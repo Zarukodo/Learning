@@ -1,7 +1,10 @@
 import asyncio
 import mimetypes
+import os
+import signal
+import threading
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -75,6 +78,25 @@ app.include_router(taste.router)
 @app.get("/health")
 async def health():
     return {"status": "ok", "phase": 2}
+
+
+@app.post("/api/v1/system/shutdown")
+async def shutdown_application(request: Request):
+    """Shut down the desktop app window, FastAPI server, and background tasks cleanly."""
+    client_host = request.client.host if request.client else ""
+    if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+        raise HTTPException(status_code=403, detail="Shutdown is restricted to local desktop clients")
+
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return {"status": "shutting_down", "test_mode": True}
+
+    handler = getattr(app.state, "shutdown_handler", None)
+    if callable(handler):
+        threading.Timer(0.2, handler).start()
+    else:
+        threading.Timer(0.25, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
+
+    return {"status": "shutting_down"}
 
 
 def _mount_frontend_dist(fastapi_app: FastAPI) -> None:

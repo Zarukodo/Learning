@@ -21,6 +21,7 @@ import { MarkdownMath } from '../../components/MarkdownMath'
 import { MermaidDiagram } from '../../components/MermaidDiagram'
 import { useAuthStore } from '../../stores/authStore'
 import { useI18nStore } from '../../stores/i18nStore'
+import { useSpatialStore } from '../../stores/spatialStore'
 import {
   NormalizedRect,
   PdfHighlightItem,
@@ -320,6 +321,7 @@ export function ReaderPage() {
       body: JSON.stringify({ lifecycle_stage: stage }),
     })
     setPaper({ ...paper, lifecycle_stage: stage })
+    void useSpatialStore.getState().refreshShelves()
   }
 
   const streamMicro = async (params: { sectionKey?: string; pageNumber?: number }) => {
@@ -577,50 +579,50 @@ export function ReaderPage() {
   }, [translationsByKey, targetLanguage, activeWebScopeKey])
 
   if (loading) {
-    return <div className="p-12 text-center text-sm text-slate-400">{t('reader.loadingDoc')}</div>
+    return <div className="p-12 text-center text-sm text-[#7d5a68]">{t('reader.loadingDoc')}</div>
   }
   if (!paper) {
-    return <div className="p-12 text-center text-sm text-rose-300">{error || t('reader.notFound')}</div>
+    return <div className="p-12 text-center text-sm text-[#be185d]">{error || t('reader.notFound')}</div>
   }
 
   if (paper.parse_status === 'processing' || paper.parse_status === 'pending') {
     return (
       <div className="mx-auto max-w-2xl px-4 py-20">
-        <div className="rounded-3xl border border-indigo-500/30 bg-slate-900/75 backdrop-blur-xl p-10 text-center space-y-6 shadow-2xl shadow-indigo-950/40">
+        <div className="salon-surface rounded-3xl p-10 text-center space-y-6">
           <div className="relative mx-auto h-20 w-20 flex items-center justify-center">
-            <div className="absolute inset-0 rounded-full border-2 border-indigo-500/30 animate-ping" />
-            <div className="absolute inset-2 rounded-full border-2 border-t-indigo-400 border-r-violet-400 border-b-transparent border-l-transparent animate-spin" />
-            <Sparkles className="h-7 w-7 text-indigo-300 animate-pulse" />
+            <div className="absolute inset-0 rounded-full border-2 border-rose-300/60 animate-ping" />
+            <div className="absolute inset-2 rounded-full border-2 border-t-[#d6336c] border-r-[#c59b48] border-b-transparent border-l-transparent animate-spin" />
+            <Sparkles className="h-7 w-7 text-[#d6336c] animate-pulse" />
           </div>
 
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 px-3 py-1 text-xs text-indigo-300">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-[#fceef3] border border-rose-200 px-3 py-1 text-xs font-medium text-[#9d174d]">
               {t('reader.parsingBadge')}
             </div>
-            <h2 className="text-xl font-bold text-white">{paper.title}</h2>
+            <h2 className="font-serif-display text-xl font-bold text-[#3d1e2b]">{paper.title}</h2>
             {paper.source_url && (
-              <p className="text-xs text-slate-400 truncate max-w-md mx-auto">{paper.source_url}</p>
+              <p className="text-xs text-[#7d5a68] truncate max-w-md mx-auto">{paper.source_url}</p>
             )}
           </div>
 
-          <div className="mx-auto max-w-md space-y-2 text-left text-xs text-slate-300 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+          <div className="mx-auto max-w-md space-y-2 text-left text-xs text-[#5e3646] rounded-2xl border border-[#c59b48]/30 bg-white/85 p-4">
             <div className="flex items-center gap-2">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400 shrink-0" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600 shrink-0" />
               <span>{t('reader.parsingStep1')}</span>
             </div>
-            <div className="flex items-center gap-2 text-slate-400">
-              <span className="h-3.5 w-3.5 inline-flex items-center justify-center">○</span>
+            <div className="flex items-center gap-2 text-[#7d5a68]">
+              <span className="h-3.5 w-3.5 inline-flex items-center justify-center text-[#c59b48]">○</span>
               <span>{t('reader.parsingStep2')}</span>
             </div>
-            <div className="flex items-center gap-2 text-slate-400">
-              <span className="h-3.5 w-3.5 inline-flex items-center justify-center">○</span>
+            <div className="flex items-center gap-2 text-[#7d5a68]">
+              <span className="h-3.5 w-3.5 inline-flex items-center justify-center text-[#c59b48]">○</span>
               <span>{t('reader.parsingStep3', { domain: user?.familiar_domains?.[0] || t('reader.yourFamiliarDomain') })}</span>
             </div>
           </div>
 
           <Link
             to="/library"
-            className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white"
+            className="inline-flex items-center gap-1.5 text-xs text-[#7d5a68] hover:text-[#d6336c]"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> {t('reader.backWhileParsing')}
           </Link>
@@ -632,23 +634,23 @@ export function ReaderPage() {
   if (paper.parse_status === 'failed') {
     return (
       <div className="mx-auto max-w-xl px-4 py-20">
-        <div className="rounded-3xl border border-amber-500/40 bg-slate-900/80 p-8 space-y-5 shadow-2xl">
+        <div className="salon-surface rounded-3xl p-8 space-y-5">
           <div className="flex items-start gap-3">
-            <AlertTriangle className="h-6 w-6 text-amber-400 shrink-0 mt-0.5" />
+            <AlertTriangle className="h-6 w-6 text-amber-600 shrink-0 mt-0.5" />
             <div className="space-y-1.5">
-              <h2 className="text-lg font-bold text-white">{t('reader.failedTitle')}</h2>
-              <p className="text-xs text-slate-400 break-all">{paper.source_url}</p>
+              <h2 className="font-serif-display text-lg font-bold text-[#3d1e2b]">{t('reader.failedTitle')}</h2>
+              <p className="text-xs text-[#7d5a68] break-all">{paper.source_url}</p>
             </div>
           </div>
 
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100 leading-relaxed">
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 leading-relaxed">
             {paper.parse_error || t('reader.failedFallbackError')}
           </div>
 
           <div className="flex flex-wrap gap-3 justify-end pt-2">
             <Link
               to="/library"
-              className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+              className="rounded-xl border border-[#c59b48]/35 bg-white px-4 py-2 text-xs font-medium text-[#4e2d3b] hover:bg-rose-50"
             >
               {t('reader.backToLibrary')}
             </Link>
@@ -658,7 +660,7 @@ export function ReaderPage() {
                 await apiFetch(`/api/v1/papers/${paper.id}`, { method: 'DELETE' })
                 navigate('/library')
               }}
-              className="rounded-xl bg-rose-600/80 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+              className="rounded-xl bg-[#d6336c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#be185d]"
             >
               {t('reader.deleteAndRetry')}
             </button>
@@ -691,22 +693,22 @@ export function ReaderPage() {
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-5">
       {/* Top Paper Bar */}
-      <div className="mb-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 rounded-2xl border border-slate-800/80 bg-slate-900/70 px-5 py-4">
+      <div className="mb-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 salon-surface rounded-3xl px-5 py-4">
         <div className="space-y-1 min-w-0">
-          <div className="flex items-center gap-3 text-xs text-slate-400">
-            <Link to="/library" className="inline-flex items-center gap-1 hover:text-white">
+          <div className="flex items-center gap-3 text-xs text-[#7d5a68]">
+            <Link to="/library" className="inline-flex items-center gap-1 hover:text-[#d6336c] font-medium">
               <ArrowLeft className="h-3.5 w-3.5" /> {t('reader.backToLibrary')}
             </Link>
-            <span>·</span>
-            <span className="rounded bg-slate-800 px-2 py-0.5 text-indigo-300">
+            <span className="text-[#c59b48]">·</span>
+            <span className="rounded-md bg-[#fffaf0] border border-[#c59b48]/35 px-2 py-0.5 text-[#8f6318] font-medium">
               {paper.primary_discipline}
             </span>
           </div>
-          <h1 className="text-lg sm:text-xl font-bold text-white truncate">{paper.title}</h1>
+          <h1 className="font-serif-display text-lg sm:text-xl font-bold text-[#3d1e2b] truncate">{paper.title}</h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="flex rounded-xl bg-slate-950/80 p-1 border border-slate-800 text-xs">
+          <div className="flex rounded-xl bg-[#fceef3] p-1 border border-rose-200/80 text-xs">
             {(
               [
                 ['stardust', t('reader.stageStardust')],
@@ -719,8 +721,8 @@ export function ReaderPage() {
                 onClick={() => handleLifecycleChange(stageKey)}
                 className={`rounded-lg px-2.5 py-1 font-medium transition ${
                   paper.lifecycle_stage === stageKey
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[#d6336c] text-white shadow-sm'
+                    : 'text-[#6e4556] hover:text-[#3d1e2b]'
                 }`}
               >
                 {label}
@@ -733,7 +735,7 @@ export function ReaderPage() {
               href={paper.source_url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#c59b48]/40 bg-white px-3 py-1.5 text-xs font-medium text-[#4e2d3b] hover:bg-rose-50 shadow-sm"
             >
               {t('reader.openSourceUrl')}
             </a>
@@ -742,9 +744,9 @@ export function ReaderPage() {
       </div>
 
       {error && (
-        <div className="mb-4 flex items-center justify-between rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+        <div className="mb-4 flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <span>⚠️ {error}</span>
-          <Link to="/settings/models" className="underline font-semibold ml-3">
+          <Link to="/settings/models" className="underline font-semibold ml-3 text-[#d6336c]">
             {t('reader.gotoApiSettings')}
           </Link>
         </div>
@@ -755,13 +757,13 @@ export function ReaderPage() {
         {/* Left: 3-Layer Reading Cabin */}
         <div className="lg:col-span-7 space-y-4">
           {/* 3-Scale Focus Bar */}
-          <div className="flex items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-1.5">
+          <div className="flex items-center gap-2 salon-surface rounded-2xl p-1.5">
             <button
               onClick={() => switchLayer('macro')}
               className={`flex-1 inline-flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs sm:text-sm font-medium transition ${
                 focusLayer === 'macro'
-                  ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-gradient-to-r from-[#d6336c] to-[#ec4899] text-white shadow-md shadow-rose-500/20'
+                  : 'text-[#6e4556] hover:text-[#3d1e2b] hover:bg-rose-50/70'
               }`}
             >
               <Sparkles className="h-4 w-4" /> {t('reader.tabMacro')}
@@ -770,8 +772,8 @@ export function ReaderPage() {
               onClick={() => switchLayer('anchors')}
               className={`flex-1 inline-flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs sm:text-sm font-medium transition ${
                 focusLayer === 'anchors'
-                  ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-gradient-to-r from-[#d6336c] to-[#ec4899] text-white shadow-md shadow-rose-500/20'
+                  : 'text-[#6e4556] hover:text-[#3d1e2b] hover:bg-rose-50/70'
               }`}
             >
               <Anchor className="h-4 w-4" /> {t('reader.tabAnchors')}
@@ -780,8 +782,8 @@ export function ReaderPage() {
               onClick={() => switchLayer('micro')}
               className={`flex-1 inline-flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs sm:text-sm font-medium transition ${
                 focusLayer === 'micro'
-                  ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-gradient-to-r from-[#d6336c] to-[#ec4899] text-white shadow-md shadow-rose-500/20'
+                  : 'text-[#6e4556] hover:text-[#3d1e2b] hover:bg-rose-50/70'
               }`}
             >
               <Microscope className="h-4 w-4" />
@@ -795,15 +797,15 @@ export function ReaderPage() {
 
           {/* Layer 1: Macro Overview */}
           {focusLayer === 'macro' && (
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-5">
+            <div className="salon-surface rounded-3xl p-6 space-y-5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-indigo-300 flex items-center gap-1.5">
-                  <Layers className="h-3.5 w-3.5" /> {t('reader.macroTitle')}
+                <span className="text-xs font-semibold text-[#9d174d] flex items-center gap-1.5">
+                  <Layers className="h-3.5 w-3.5 text-[#c59b48]" /> {t('reader.macroTitle')}
                 </span>
                 <button
                   onClick={() => triggerMacro(true)}
                   disabled={macroLoading}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:text-white disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-xl border border-[#c59b48]/35 bg-white px-2.5 py-1 text-xs text-[#5e3646] hover:bg-rose-50 disabled:opacity-40 shadow-sm"
                 >
                   <RefreshCw className={`h-3 w-3 ${macroLoading ? 'animate-spin' : ''}`} />
                   {t('reader.macroRegenerate')}
@@ -812,30 +814,30 @@ export function ReaderPage() {
 
               {macroLoading ? (
                 <div className="py-12 text-center space-y-3">
-                  <Loader2 className="h-7 w-7 animate-spin text-indigo-400 mx-auto" />
-                  <p className="text-sm text-slate-300">
+                  <Loader2 className="h-7 w-7 animate-spin text-[#d6336c] mx-auto" />
+                  <p className="text-sm text-[#5e3646]">
                     {t('reader.macroGenerating', { domains: user?.familiar_domains?.join(locale === 'en' ? ', ' : '、') || t('reader.yourFamiliarDomain') })}
                   </p>
                 </div>
               ) : macroArtifact ? (
                 <div className="space-y-4">
                   {macroJson.one_line_hook && (
-                    <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-4">
-                      <div className="text-[11px] uppercase tracking-wider text-indigo-300 mb-1">
+                    <div className="rounded-2xl border border-rose-200 bg-[#fceef3]/80 p-4">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#be185d] mb-1">
                         {t('reader.macroOneLiner')}
                       </div>
-                      <div className="text-base font-semibold text-white leading-relaxed">
+                      <div className="font-serif-display text-base font-bold text-[#3d1e2b] leading-relaxed">
                         {macroJson.one_line_hook}
                       </div>
                     </div>
                   )}
 
                   {macroJson.familiar_analogy && (
-                    <div className="rounded-xl border border-violet-500/30 bg-violet-500/10 p-4">
-                      <div className="text-[11px] uppercase tracking-wider text-violet-300 mb-1">
+                    <div className="rounded-2xl border border-[#c59b48]/40 bg-[#fffaf0] p-4">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9a6b1b] mb-1">
                         {t('reader.macroAnalogyTarget', { domains: user?.familiar_domains?.join(' / ') || '' })}
                       </div>
-                      <p className="text-sm text-slate-200 leading-relaxed">
+                      <p className="text-sm text-[#4e2d3b] leading-relaxed">
                         {macroJson.familiar_analogy}
                       </p>
                     </div>
@@ -843,17 +845,17 @@ export function ReaderPage() {
 
                   <div className="grid sm:grid-cols-2 gap-4">
                     {macroJson.pain_point_story && (
-                      <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-                        <div className="text-xs font-semibold text-slate-200 mb-1.5">{t('reader.macroContributions')}</div>
-                        <p className="text-xs text-slate-300 leading-relaxed">
+                      <div className="rounded-2xl border border-[#c59b48]/25 bg-white/90 p-4">
+                        <div className="text-xs font-semibold text-[#5b1831] mb-1.5">{t('reader.macroContributions')}</div>
+                        <p className="text-xs text-[#5e3646] leading-relaxed">
                           {macroJson.pain_point_story}
                         </p>
                       </div>
                     )}
                     {macroJson.core_trick && (
-                      <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-                        <div className="text-xs font-semibold text-slate-200 mb-1.5">{t('reader.macroGaps')}</div>
-                        <p className="text-xs text-slate-300 leading-relaxed">
+                      <div className="rounded-2xl border border-[#c59b48]/25 bg-white/90 p-4">
+                        <div className="text-xs font-semibold text-[#5b1831] mb-1.5">{t('reader.macroGaps')}</div>
+                        <p className="text-xs text-[#5e3646] leading-relaxed">
                           {macroJson.core_trick}
                         </p>
                       </div>
@@ -862,19 +864,19 @@ export function ReaderPage() {
 
                   {macroJson.mermaid_diagram && (
                     <div>
-                      <div className="text-xs font-medium text-slate-400 mb-2">{t('reader.macroFlowchart')}</div>
+                      <div className="text-xs font-medium text-[#7d5a68] mb-2">{t('reader.macroFlowchart')}</div>
                       <MermaidDiagram chart={macroJson.mermaid_diagram} />
                     </div>
                   )}
 
                   {macroJson.worth_deep_reading_for && (
-                    <div className="rounded-xl border border-emerald-500/20 bg-emerald-950/20 px-4 py-3 text-xs text-emerald-200">
+                    <div className="rounded-2xl border border-sky-300/70 bg-sky-50/80 px-4 py-3 text-xs text-sky-900">
                       🎯 <strong>{t('reader.macroWorthFor')}</strong> {macroJson.worth_deep_reading_for}
                     </div>
                   )}
                 </div>
               ) : (
-                <div className="py-10 text-center text-xs text-slate-400">
+                <div className="py-10 text-center text-xs text-[#7d5a68]">
                   {t('reader.macroEmptyHint')}
                 </div>
               )}
@@ -883,18 +885,18 @@ export function ReaderPage() {
 
           {/* Layer 2: Personal Memory Anchors */}
           {focusLayer === 'anchors' && (
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
+            <div className="salon-surface rounded-3xl p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-sm font-semibold text-white">{t('reader.anchorsTitle')}</h2>
-                  <p className="text-xs text-slate-400 mt-0.5">
+                  <h2 className="font-serif-display text-base font-bold text-[#3d1e2b]">{t('reader.anchorsTitle')}</h2>
+                  <p className="text-xs text-[#7d5a68] mt-0.5">
                     {t('reader.anchorsDesc')}
                   </p>
                 </div>
                 <button
                   onClick={triggerAnchors}
                   disabled={anchorLoading}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                  className="inline-flex items-center gap-1 rounded-xl border border-[#c59b48]/35 bg-white px-3 py-1.5 text-xs text-[#4e2d3b] hover:bg-rose-50 shadow-sm"
                 >
                   <RefreshCw className={`h-3 w-3 ${anchorLoading ? 'animate-spin' : ''}`} />
                   {t('reader.anchorsRegenerate')}
@@ -902,8 +904,8 @@ export function ReaderPage() {
               </div>
 
               {anchorLoading ? (
-                <div className="py-10 text-center text-sm text-slate-400">
-                  <Loader2 className="h-6 w-6 animate-spin text-indigo-400 mx-auto mb-2" />
+                <div className="py-10 text-center text-sm text-[#7d5a68]">
+                  <Loader2 className="h-6 w-6 animate-spin text-[#d6336c] mx-auto mb-2" />
                   {t('reader.anchorsGenerating')}
                 </div>
               ) : anchorArtifact?.content_json?.anchors?.length ? (
@@ -911,26 +913,26 @@ export function ReaderPage() {
                   {anchorArtifact.content_json.anchors.map((anc: any, i: number) => (
                     <div
                       key={i}
-                      className="rounded-xl border border-indigo-500/25 bg-slate-950/60 p-4 space-y-1.5"
+                      className="rounded-2xl border border-[#c59b48]/30 bg-white/90 p-4 space-y-1.5 shadow-sm"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 text-[11px] font-medium text-indigo-300">
+                        <span className="rounded-full bg-[#fceef3] border border-rose-200 px-2.5 py-0.5 text-[11px] font-medium text-[#9d174d]">
                           {anc.relation}
                         </span>
                         <Link
                           to={`/papers/${anc.related_paper_id}`}
-                          className="text-xs text-indigo-400 hover:underline"
+                          className="text-xs font-medium text-sky-700 hover:underline"
                         >
                           {t('reader.anchorsJump')}
                         </Link>
                       </div>
-                      <div className="text-sm font-semibold text-white">{anc.related_title}</div>
-                      <p className="text-xs text-slate-300 leading-relaxed">{anc.explanation}</p>
+                      <div className="font-serif-display text-sm font-bold text-[#3d1e2b]">{anc.related_title}</div>
+                      <p className="text-xs text-[#5e3646] leading-relaxed">{anc.explanation}</p>
                     </div>
                   ))}
                 </div>
               ) : (
-                <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-5 text-xs text-slate-300 leading-relaxed">
+                <div className="rounded-2xl border border-[#c59b48]/25 bg-white/80 p-5 text-xs text-[#5e3646] leading-relaxed">
                   {anchorArtifact?.content_md || t('reader.anchorsEmpty')}
                 </div>
               )}
@@ -1048,61 +1050,61 @@ export function ReaderPage() {
         </div>
 
         {/* Right: Contextual Analogy Chat & Notes */}
-        <div className="lg:col-span-5 lg:sticky lg:top-20 space-y-4">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/75 backdrop-blur-xl flex flex-col h-[calc(100vh-11rem)]">
-            <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+        <div className="lg:col-span-5 lg:sticky lg:top-6 space-y-4">
+          <div className="salon-surface rounded-3xl flex flex-col h-[calc(100vh-8.5rem)]">
+            <div className="px-4 py-3 border-b border-[#c59b48]/25 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <MessageSquarePlus className="h-4 w-4 text-violet-400" />
-                <span className="text-sm font-semibold text-white">{t('reader.sidebarTitle')}</span>
+                <MessageSquarePlus className="h-4 w-4 text-[#d6336c]" />
+                <span className="font-serif-display text-sm font-bold text-[#3d1e2b]">{t('reader.sidebarTitle')}</span>
               </div>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-[11px] text-[#7d5a68]">
                 {t('reader.sidebarFamiliar', { domain: user?.familiar_domains?.[0] || t('reader.sidebarUnset') })}
               </span>
             </div>
 
             {activeQuote && (
-              <div className="mx-4 mt-3 rounded-xl border border-indigo-500/25 bg-indigo-950/30 p-3 text-xs text-indigo-200 relative">
+              <div className="mx-4 mt-3 rounded-xl border border-[#d6336c]/25 bg-[#fceef3]/90 p-3 text-xs text-[#5b1831] relative">
                 <button
                   onClick={() => {
                     setActiveQuote('')
                     setActiveBlockId(null)
                     setActiveNoteMeta(null)
                   }}
-                  className="absolute right-2 top-2 text-slate-400 hover:text-white"
+                  className="absolute right-2 top-2 text-[#9e7c89] hover:text-[#d6336c]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
-                <div className="text-[10px] text-indigo-300 mb-1">{t('reader.chatQuoteLabel')}</div>
+                <div className="text-[10px] font-semibold text-[#be185d] mb-1">{t('reader.chatQuoteLabel')}</div>
                 <div className="line-clamp-3 pr-4 italic">"{activeQuote}"</div>
               </div>
             )}
 
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
               {chatHistory.length === 0 ? (
-                <div className="py-8 text-center space-y-2 text-xs text-slate-400">
-                  <Sparkles className="h-6 w-6 text-violet-400/60 mx-auto" />
+                <div className="py-8 text-center space-y-2 text-xs text-[#7d5a68]">
+                  <Sparkles className="h-6 w-6 text-[#c59b48] mx-auto" />
                   <p>{t('reader.chatEmptyRich')}</p>
                 </div>
               ) : (
                 chatHistory.map((m, idx) => (
                   <div
                     key={idx}
-                    className={`rounded-xl p-3.5 text-sm ${
+                    className={`rounded-2xl p-3.5 text-sm ${
                       m.role === 'user'
-                        ? 'bg-indigo-600/20 border border-indigo-500/30 text-indigo-100 ml-6'
-                        : 'bg-slate-950/70 border border-slate-800 text-slate-200 mr-2'
+                        ? 'bg-gradient-to-r from-[#fceef3] to-rose-50 border border-rose-200 text-[#5b1831] ml-6'
+                        : 'bg-white/95 border border-[#c59b48]/30 text-[#3d1e2b] mr-2 shadow-sm'
                     }`}
                   >
                     {m.role === 'assistant' ? (
                       <>
                         <MarkdownMath content={m.content || '...'} />
                         {m.content && !chatStreaming && (
-                          <div className="mt-2 pt-2 border-t border-slate-800/80 flex justify-end">
+                          <div className="mt-2 pt-2 border-t border-[#c59b48]/20 flex justify-end">
                             <button
                               onClick={() =>
                                 saveNote('qa_note', m.content, activeBlockId, activeNoteMeta)
                               }
-                              className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#d6336c] hover:text-[#be185d]"
                             >
                               <Bookmark className="h-3 w-3" /> {t('reader.saveReplyAsNote')}
                             </button>
@@ -1118,21 +1120,21 @@ export function ReaderPage() {
 
               {/* Saved Highlights & Notes */}
               {savedNotes.length > 0 && (
-                <div className="pt-3 border-t border-slate-800 space-y-2">
-                  <div className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                    <Bookmark className="h-3.5 w-3.5 text-amber-400" />
+                <div className="pt-3 border-t border-[#c59b48]/25 space-y-2">
+                  <div className="text-xs font-semibold text-[#4e2d3b] flex items-center gap-1.5">
+                    <Bookmark className="h-3.5 w-3.5 text-[#c59b48]" />
                     {t('reader.savedNotesHeading', { count: savedNotes.length })}
                   </div>
                   {savedNotes.map((n) => (
                     <div
                       key={n.id}
-                      className="group rounded-xl border border-amber-500/20 bg-amber-950/15 p-3 text-xs text-slate-200 space-y-1.5"
+                      className="group rounded-2xl border border-[#c59b48]/35 bg-[#fffaf0]/90 p-3 text-xs text-[#3d1e2b] space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => handleJumpToNoteSource(n)}
-                          className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9a6b1b] hover:text-[#d6336c]"
                         >
                           {n.content_json?.pdf_highlight?.page ? (
                             <>{t('reader.jumpPdfPage', { page: n.content_json.pdf_highlight.page })}</>
@@ -1149,7 +1151,7 @@ export function ReaderPage() {
                         <button
                           type="button"
                           onClick={() => deleteNote(n.id)}
-                          className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 transition"
+                          className="opacity-0 group-hover:opacity-100 text-[#9e7c89] hover:text-[#d6336c] transition"
                           title={t('reader.deleteNoteTooltip')}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -1162,19 +1164,19 @@ export function ReaderPage() {
               )}
             </div>
 
-            <form onSubmit={handleChatSubmit} className="p-3 border-t border-slate-800 flex gap-2">
+            <form onSubmit={handleChatSubmit} className="p-3 border-t border-[#c59b48]/25 flex gap-2">
               <input
                 type="text"
                 value={questionInput}
                 onChange={(e) => setQuestionInput(e.target.value)}
                 disabled={chatStreaming}
                 placeholder={t('reader.chatPlaceholder')}
-                className="flex-1 rounded-xl border border-slate-700 bg-slate-950/80 px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
+                className="flex-1 rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2 text-xs text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={chatStreaming || !questionInput.trim()}
-                className="rounded-xl bg-violet-600 px-3.5 py-2 text-white hover:bg-violet-500 transition disabled:opacity-40"
+                className="rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] px-3.5 py-2 text-white shadow-sm hover:brightness-105 transition disabled:opacity-40"
               >
                 <Send className="h-4 w-4" />
               </button>
@@ -1188,7 +1190,7 @@ export function ReaderPage() {
         <div
           ref={selectionBubbleRef}
           style={{ top: selectionBubble.top, left: selectionBubble.left }}
-          className="fixed z-50 flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-slate-900/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-md"
+          className="fixed z-50 flex items-center gap-1.5 rounded-2xl border border-[#c59b48]/50 bg-[#fffcf9]/95 px-2.5 py-1.5 shadow-2xl shadow-rose-900/15 backdrop-blur-md"
         >
           <button
             onClick={() => {
@@ -1202,7 +1204,7 @@ export function ReaderPage() {
                 meta,
               )
             }}
-            className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+            className="rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] px-3 py-1 text-xs font-semibold text-white shadow-sm hover:brightness-105"
           >
             {t('reader.selectionExplainBtn')}
           </button>
@@ -1212,7 +1214,7 @@ export function ReaderPage() {
                 await deleteNote(matchingHighlight.id)
                 setSelectionBubble(null)
               }}
-              className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200 hover:bg-rose-500/20 hover:border-rose-500/40 hover:text-rose-200 transition"
+              className="rounded-xl border border-[#c59b48]/45 bg-[#fffaf0] px-2.5 py-1 text-xs font-medium text-[#9a6b1b] hover:bg-rose-50 hover:border-rose-300 hover:text-[#be185d] transition"
             >
               {t('reader.selectionClearHighlight')}
             </button>
@@ -1224,7 +1226,7 @@ export function ReaderPage() {
                 if (selectionBubble.startSec !== undefined) meta.start_sec = selectionBubble.startSec
                 saveNote('user_highlight', `> ${selectionBubble.text}`, selectionBubble.blockId, meta)
               }}
-              className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800"
+              className="rounded-xl border border-[#c59b48]/40 bg-white px-2.5 py-1 text-xs font-medium text-[#4e2d3b] hover:bg-rose-50"
             >
               {t('reader.selectionSaveHighlight')}
             </button>

@@ -50,6 +50,17 @@ class DailyDiscoveryResponse(BaseModel):
     catalog_size: int = 0
 
 
+class CatalogPoolItemOut(BaseModel):
+    catalog_paper: CatalogPaperSummary
+    saved_paper_id: str | None = None
+
+
+class CatalogSaveResponse(BaseModel):
+    catalog_paper_id: str
+    saved_paper_id: str
+    title: str
+
+
 class DiscoveryJobStatusResponse(BaseModel):
     status: Literal["idle", "running", "completed", "failed"] = "idle"
     stage: str = "idle"

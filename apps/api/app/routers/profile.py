@@ -22,6 +22,21 @@ class LanguageUpdateResponse(BaseModel):
     reading_preferences: dict
 
 
+class ShelfCategoryItem(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(..., min_length=1, max_length=80)
+    color_hex: str = Field(default="#6b252b", max_length=16)
+    keywords: list[str] = Field(default_factory=list)
+    stages: list[str] = Field(default_factory=list)
+    source_types: list[str] = Field(default_factory=list)
+    is_default: bool = False
+
+
+class ShelfTaxonomyPayload(BaseModel):
+    categories: list[ShelfCategoryItem] = Field(default_factory=list, max_length=180)
+    manual_overrides: dict[str, str] = Field(default_factory=dict)
+
+
 @router.get("/onboarding", response_model=OnboardingResponse)
 async def get_onboarding(
     current_user: User = Depends(get_current_user),
@@ -66,7 +81,9 @@ async def save_onboarding(
     profile.interest_domains = [x.strip() for x in payload.interest_domains if x.strip()]
     profile.familiar_domains = [x.strip() for x in payload.familiar_domains if x.strip()]
     profile.familiar_background_note = payload.familiar_background_note.strip()
-    profile.reading_preferences = payload.reading_preferences
+    merged_prefs = dict(profile.reading_preferences or {})
+    merged_prefs.update(payload.reading_preferences or {})
+    profile.reading_preferences = merged_prefs
     profile.onboarding_completed = True
 
     await db.commit()
@@ -103,3 +120,41 @@ async def update_ui_language(
     await db.commit()
     await db.refresh(profile)
     return LanguageUpdateResponse(language=clean_lang, reading_preferences=profile.reading_preferences or {})
+
+
+@router.get("/shelf-categories", response_model=ShelfTaxonomyPayload)
+async def get_shelf_categories(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    profile = (
+        await db.execute(select(UserProfile).where(UserProfile.user_id == current_user.id))
+    ).scalar_one_or_none()
+    raw = (profile.reading_preferences or {}).get("shelf_taxonomy") if profile else None
+    if not isinstance(raw, dict):
+        return ShelfTaxonomyPayload(categories=[], manual_overrides={})
+    return ShelfTaxonomyPayload.model_validate(raw)
+
+
+@router.put("/shelf-categories", response_model=ShelfTaxonomyPayload)
+async def update_shelf_categories(
+    payload: ShelfTaxonomyPayload,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    profile = (
+        await db.execute(select(UserProfile).where(UserProfile.user_id == current_user.id))
+    ).scalar_one_or_none()
+    if not profile:
+        profile = UserProfile(
+            user_id=current_user.id,
+            model_preferences={"task_configs": DEFAULT_TASK_CONFIGS, "api_keys": {}, "endpoints": {}},
+        )
+        db.add(profile)
+
+    prefs = dict(profile.reading_preferences or {})
+    prefs["shelf_taxonomy"] = payload.model_dump()
+    profile.reading_preferences = prefs
+    await db.commit()
+    await db.refresh(profile)
+    return ShelfTaxonomyPayload.model_validate(prefs["shelf_taxonomy"])

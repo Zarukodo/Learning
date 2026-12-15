@@ -192,6 +192,46 @@ def _is_profile_locked(profile_dir: Path) -> bool:
     return True
 
 
+def _terminate_app_browser(proc: subprocess.Popen[bytes] | None, profile_dir: Path) -> None:
+    """Close only the isolated app browser window launched for LearningLibrary."""
+    time.sleep(0.35)
+    if proc is not None and proc.poll() is None:
+        if sys.platform == "win32":
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                check=False,
+            )
+        else:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1.0)
+            except Exception:
+                proc.kill()
+
+    if sys.platform == "win32" and _is_profile_locked(profile_dir):
+        ps_script = (
+            "$p = $env:NEBULA_PROFILE_DIR; "
+            "if ($p) { "
+            "Get-CimInstance Win32_Process | "
+            "Where-Object { $_.CommandLine -and $_.CommandLine.Contains($p) } | "
+            "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } "
+            "}"
+        )
+        env = os.environ.copy()
+        env["NEBULA_PROFILE_DIR"] = str(profile_dir)
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            check=False,
+        )
+
+
 def _shutdown_server_and_exit(server: Any, state_file: Path) -> None:
     server.should_exit = True
     deadline = time.monotonic() + 2.5
@@ -214,8 +254,8 @@ def _notify_and_manage_window(
     port: int,
     app_dir: Path,
     no_browser: bool,
-    server: Any,
-    state_file: Path,
+    runtime_state: dict[str, Any],
+    trigger_full_shutdown: Any,
 ) -> None:
     deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
@@ -243,16 +283,17 @@ def _notify_and_manage_window(
         print("         關閉應用程式視窗後，本機伺服器將自動結束。", flush=True)
         print("-" * 60, flush=True)
         proc = _launch_app_window(browser, url, app_dir)
+        runtime_state["browser_proc"] = proc
         started_at = time.monotonic()
         proc.wait()
         # If Edge delegated to an existing instance using browser_profile, wait until
         # the profile lockfile is actually released before shutting down the server.
-        if time.monotonic() - started_at < 1.5:
+        if time.monotonic() - started_at < 1.5 and not runtime_state.get("shutting_down"):
             profile_dir = app_dir / "data" / "browser_profile"
             time.sleep(1.0)
-            while _is_profile_locked(profile_dir):
+            while _is_profile_locked(profile_dir) and not runtime_state.get("shutting_down"):
                 time.sleep(0.5)
-        _shutdown_server_and_exit(server, state_file)
+        trigger_full_shutdown()
         return
 
     # Fallback when neither Edge nor Chrome is available on the system.
@@ -333,9 +374,23 @@ def main() -> None:
         )
     )
 
+    runtime_state: dict[str, Any] = {"browser_proc": None, "shutting_down": False}
+    shutdown_lock = threading.Lock()
+    profile_dir = app_dir / "data" / "browser_profile"
+
+    def trigger_full_shutdown() -> None:
+        with shutdown_lock:
+            if runtime_state["shutting_down"]:
+                return
+            runtime_state["shutting_down"] = True
+        _terminate_app_browser(runtime_state["browser_proc"], profile_dir)
+        _shutdown_server_and_exit(server, state_file)
+
+    fastapi_app.state.shutdown_handler = trigger_full_shutdown
+
     threading.Thread(
         target=_notify_and_manage_window,
-        args=(base_url, port, app_dir, args.no_browser, server, state_file),
+        args=(base_url, port, app_dir, args.no_browser, runtime_state, trigger_full_shutdown),
         daemon=True,
     ).start()
 

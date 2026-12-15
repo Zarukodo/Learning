@@ -155,7 +155,7 @@ export function WebSnapshotReaderView({
           matched.dataset.trAttached = '1'
           const box = document.createElement('div')
           box.className =
-            'my-1.5 rounded-lg border-l-2 border-cyan-400 bg-cyan-950/35 px-3 py-1.5 text-xs leading-relaxed text-cyan-100 select-none'
+            'my-1.5 rounded-xl border-l-2 border-sky-500 bg-sky-50/90 px-3 py-1.5 text-xs leading-relaxed text-sky-950 select-none'
           box.textContent = item.translated
           matched.insertAdjacentElement('afterend', box)
         }
@@ -191,12 +191,12 @@ export function WebSnapshotReaderView({
   return (
     <div className="space-y-4">
       {/* Sticky Universal Translation Toolbar */}
-      <div className="sticky top-16 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/92 backdrop-blur-md px-4 py-2.5">
+      <div className="sticky top-4 z-20 flex flex-wrap items-center justify-between gap-2 salon-surface rounded-2xl px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="text-slate-400 mr-0.5">{t('reader.webTranslateLabel')}</span>
+          <span className="text-[#7d5a68] mr-0.5">{t('reader.webTranslateLabel')}</span>
           <LanguagePicker value={targetLanguage} onChange={onChangeTargetLanguage} />
 
-          <div className="flex rounded-lg bg-slate-900 p-0.5 border border-slate-800 ml-1">
+          <div className="flex rounded-lg bg-[#fceef3] p-0.5 border border-rose-200 ml-1">
             {(
               [
                 ['off', t('reader.pdfModeOriginal')],
@@ -210,8 +210,8 @@ export function WebSnapshotReaderView({
                 onClick={() => onChangeTranslationMode(m)}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                   translationMode === m
-                    ? 'bg-cyan-600 text-white'
-                    : 'text-slate-300 hover:text-white'
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'text-[#5e3646] hover:text-[#3d1e2b]'
                 }`}
               >
                 {label}
@@ -225,7 +225,7 @@ export function WebSnapshotReaderView({
             <select
               value={selectedSection}
               onChange={(e) => setSelectedSection(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 max-w-[150px]"
+              className="rounded-xl border border-[#c59b48]/35 bg-white px-2.5 py-1 text-xs text-[#3d1e2b] max-w-[150px]"
             >
               <option value="__ALL__">{t('reader.webAllSections', { count: blocks.length })}</option>
               {sections.map((sec) => (
@@ -244,7 +244,7 @@ export function WebSnapshotReaderView({
                 Boolean(translationItems && translationItems.length > 0),
               )
             }
-            className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 transition disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 transition disabled:opacity-40 shadow-sm"
           >
             {translating ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -264,23 +264,23 @@ export function WebSnapshotReaderView({
 
       {/* Mode A: Bilingual Comparison Panel */}
       {translationMode === 'panel' && translationItems && translationItems.length > 0 && (
-        <div className="rounded-2xl border border-cyan-500/30 bg-slate-950/90 p-5 space-y-3">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-            <span className="text-xs font-semibold text-cyan-300">
+        <div className="salon-surface rounded-2xl border-sky-300/60 p-5 space-y-3">
+          <div className="flex items-center justify-between border-b border-sky-200/70 pb-2">
+            <span className="text-xs font-semibold text-sky-800">
               🌐 {t('reader.webBilingualTitle', { lang: targetLanguage })}
             </span>
-            <span className="text-[11px] text-slate-400">{t('reader.webBilingualTip')}</span>
+            <span className="text-[11px] text-[#7d5a68]">{t('reader.webBilingualTip')}</span>
           </div>
           <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
             {translationItems.map((it) => (
               <div
                 key={it.block_id}
-                className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-xl border border-slate-800/80 bg-slate-900/50 p-3 text-xs leading-relaxed"
+                className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-xl border border-[#c59b48]/25 bg-white/90 p-3 text-xs leading-relaxed"
               >
-                <div className="text-slate-400 border-b md:border-b-0 md:border-r border-slate-800 pb-2 md:pb-0 md:pr-3">
+                <div className="text-[#7d5a68] border-b md:border-b-0 md:border-r border-[#c59b48]/20 pb-2 md:pb-0 md:pr-3">
                   {it.original}
                 </div>
-                <div className="text-slate-100">
+                <div className="text-[#3d1e2b]">
                   <MarkdownMath content={it.translated} />
                 </div>
               </div>
@@ -291,8 +291,8 @@ export function WebSnapshotReaderView({
 
       {/* Section-level Micro Rigor Bar */}
       {sections.length > 0 && (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
-          <div className="text-xs font-medium text-indigo-300">
+        <div className="salon-surface rounded-2xl p-4 space-y-3">
+          <div className="text-xs font-semibold text-[#881337]">
             🔍 {t('reader.webSectionAnalysisTitle')}
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -302,7 +302,7 @@ export function WebSnapshotReaderView({
                 type="button"
                 disabled={Boolean(streamingSec)}
                 onClick={() => onAnalyzeSection(sec)}
-                className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs text-indigo-200 hover:bg-indigo-500/20 disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded-xl border border-[#d6336c]/30 bg-[#fceef3] px-2.5 py-1 text-xs text-[#9d174d] hover:bg-rose-100 disabled:opacity-40 transition"
               >
                 {streamingSec === sec ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -318,9 +318,9 @@ export function WebSnapshotReaderView({
             md || streamingSec === sec ? (
               <div
                 key={sec}
-                className="rounded-xl border border-violet-500/30 bg-slate-950/85 p-4"
+                className="rounded-xl border border-[#c59b48]/35 bg-[#fffcf9] p-4 shadow-sm"
               >
-                <div className="text-[11px] font-semibold text-violet-300 mb-2">
+                <div className="text-[11px] font-semibold text-[#d6336c] mb-2">
                   {t('reader.webDeepAnalysis', { sec })}
                 </div>
                 <MarkdownMath content={md || t('reader.webAnalyzingSec')} />
@@ -350,12 +350,12 @@ export function WebSnapshotReaderView({
               Math.min(window.innerWidth - 320, Math.max(20, rect.left)),
             )
           }}
-          className="nebula-snapshot rounded-2xl border border-slate-800 bg-slate-900/60 p-6 sm:p-8 select-text"
+          className="nebula-snapshot salon-surface rounded-3xl p-6 sm:p-8 select-text"
         />
       ) : (
         <div
           onMouseUp={handleMouseUp}
-          className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-3 select-text"
+          className="salon-surface rounded-3xl p-6 space-y-3 select-text"
         >
           {blocks.map((blk) => {
             const trItem = translationMap[blk.id]
@@ -364,14 +364,14 @@ export function WebSnapshotReaderView({
                 <p
                   className={
                     blk.block_type === 'heading'
-                      ? 'text-base font-bold text-indigo-200 pt-3'
-                      : 'text-sm leading-7 text-slate-200'
+                      ? 'font-serif-display text-base font-bold text-[#6e1f3a] pt-3'
+                      : 'text-sm leading-7 text-[#3d1e2b]'
                   }
                 >
                   {blk.content_md}
                 </p>
                 {translationMode === 'inline' && trItem && (
-                  <div className="rounded-lg border-l-2 border-cyan-400 bg-cyan-950/35 px-3 py-1.5 text-xs leading-relaxed text-cyan-100">
+                  <div className="rounded-xl border-l-2 border-sky-500 bg-sky-50/90 px-3 py-1.5 text-xs leading-relaxed text-sky-950">
                     {trItem.translated}
                   </div>
                 )}

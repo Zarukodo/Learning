@@ -1,22 +1,75 @@
 import { Link, Outlet, useLocation } from 'react-router-dom'
-import { BookOpen, Cpu, Download, Loader2, LogOut, Sparkles, Compass } from 'lucide-react'
-import { useState } from 'react'
+import { BookOpen, ChevronDown, Compass, Cpu, Download, Eye, EyeOff, Loader2, LogOut, Sparkles } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { apiDownloadBlob } from '../api/client'
 import { useAuthStore } from '../stores/authStore'
 import { useDiscoveryStore } from '../stores/discoveryStore'
 import { useI18nStore } from '../stores/i18nStore'
+import { useSpatialStore } from '../stores/spatialStore'
 import { LocaleSwitcher } from './LocaleSwitcher'
 
 export function Layout() {
   const { user, logout } = useAuthStore()
   const discoveryRunning = useDiscoveryStore((s) => s.jobStatus?.status === 'running')
   const resetDiscovery = useDiscoveryStore((s) => s.reset)
+  const { exploreMode, toggleExploreMode, setExploreMode, resetSpatial } = useSpatialStore()
   const t = useI18nStore((s) => s.t)
   const location = useLocation()
   const [exporting, setExporting] = useState(false)
+  const [navVisible, setNavVisible] = useState(false)
+  const hideTimerRef = useRef<number | null>(null)
+  const headerRef = useRef<HTMLElement | null>(null)
+  const prevPathRef = useRef<string | null>(null)
+
+  const clearHideTimer = () => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current)
+      hideTimerRef.current = null
+    }
+  }
+
+  const showNav = () => {
+    clearHideTimer()
+    setNavVisible(true)
+  }
+
+  const scheduleHideNav = () => {
+    clearHideTimer()
+    hideTimerRef.current = window.setTimeout(() => {
+      if (headerRef.current?.contains(document.activeElement)) return
+      setNavVisible(false)
+    }, 360)
+  }
+
+  // Reveal top navbar automatically when mouse moves to the top edge of viewport (suppressed during crosshair look)
+  useEffect(() => {
+    const onWindowMouseMove = (e: MouseEvent) => {
+      const s = useSpatialStore.getState()
+      if (s.exploreMode && s.mouseMode === 'look') return
+      if (e.clientY <= 16) {
+        showNav()
+      }
+    }
+    window.addEventListener('mousemove', onWindowMouseMove, { passive: true })
+    return () => {
+      window.removeEventListener('mousemove', onWindowMouseMove)
+      clearHideTimer()
+    }
+  }, [])
+
+  // Return to UI panel when user switches routes after initial launch (preserving direct-hall entry)
+  useEffect(() => {
+    const prev = prevPathRef.current
+    prevPathRef.current = location.pathname
+    if (prev === null || prev === '/' || prev === location.pathname) {
+      return
+    }
+    setExploreMode(false)
+  }, [location.pathname, setExploreMode])
 
   const handleLogout = () => {
     resetDiscovery()
+    resetSpatial()
     logout()
   }
 
@@ -36,22 +89,55 @@ export function Layout() {
   }
 
   const navLinkClass = (active: boolean) =>
-    `inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+    `inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-medium transition ${
       active
-        ? 'bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-500/40'
-        : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+        ? 'bg-gradient-to-r from-[#d6336c]/15 to-[#f472b6]/15 text-[#9d174d] ring-1 ring-[#c59b48]/45 shadow-sm'
+        : 'text-[#5e3646] hover:bg-rose-100/60 hover:text-[#3d1e2b]'
     }`
 
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-md">
+      {/* Top Edge Hover Trigger + Gilded Pull-Tab Indicator */}
+      <div
+        onMouseEnter={showNav}
+        className="fixed top-0 inset-x-0 z-40 h-5 flex justify-center pointer-events-auto"
+      >
+        <button
+          type="button"
+          onClick={showNav}
+          aria-label={t('nav.navHandle')}
+          className={`inline-flex items-center gap-1.5 rounded-b-xl border border-t-0 border-[#c59b48]/45 bg-[#fffcf9]/85 backdrop-blur-md px-3.5 py-0.5 text-[10px] font-medium text-[#7d5a68] shadow-sm transition-all duration-300 ${
+            navVisible ? 'opacity-0 -translate-y-full pointer-events-none' : 'opacity-80 hover:opacity-100 hover:text-[#d6336c]'
+          }`}
+        >
+          <Sparkles className="h-2.5 w-2.5 text-[#c59b48]" />
+          <span>{t('nav.navHandle')}</span>
+          <ChevronDown className="h-2.5 w-2.5" />
+        </button>
+      </div>
+
+      {/* Auto-Hiding Top Navigation Bar */}
+      <header
+        ref={headerRef}
+        onMouseEnter={showNav}
+        onMouseLeave={scheduleHideNav}
+        onFocus={showNav}
+        onBlur={scheduleHideNav}
+        className={`fixed top-0 inset-x-0 z-50 border-b border-[#c59b48]/35 bg-[#fffcf9]/92 backdrop-blur-xl shadow-lg shadow-rose-900/10 transition-all duration-300 ${
+          navVisible
+            ? 'translate-y-0 opacity-100 pointer-events-auto'
+            : '-translate-y-full opacity-0 pointer-events-none'
+        }`}
+      >
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-6">
-            <Link to="/library" className="flex items-center gap-2 text-slate-100 font-semibold">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 shadow-lg shadow-indigo-500/25">
+            <Link to="/library" className="flex items-center gap-2.5 text-[#3d1e2b] font-semibold">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#d6336c] via-[#ec4899] to-[#d4af57] shadow-md shadow-rose-500/25 ring-1 ring-[#c59b48]/40">
                 <Sparkles className="h-4 w-4 text-white" />
               </span>
-              <span className="tracking-tight">{t('common.appName')}</span>
+              <span className="font-serif-display text-base tracking-tight text-[#4a1226]">
+                {t('common.appName')}
+              </span>
             </Link>
 
             <nav className="flex items-center gap-1.5">
@@ -61,13 +147,13 @@ export function Layout() {
               </Link>
               <Link to="/discovery" className={navLinkClass(location.pathname.startsWith('/discovery'))}>
                 {discoveryRunning ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-amber-300" />
+                  <Loader2 className="h-4 w-4 animate-spin text-sky-600" />
                 ) : (
                   <Sparkles className="h-4 w-4" />
                 )}
                 {t('nav.discovery')}
                 {discoveryRunning && (
-                  <span className="ml-0.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200 border border-amber-400/35">
+                  <span className="ml-0.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-700 border border-sky-300">
                     {t('nav.searching')}
                   </span>
                 )}
@@ -93,18 +179,18 @@ export function Layout() {
             <button
               onClick={handleExport}
               disabled={exporting}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-indigo-500/50 hover:text-white transition disabled:opacity-50"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[#c59b48]/35 bg-[#fffcf9]/90 px-3 py-1.5 text-xs font-medium text-[#4e2d3b] hover:border-[#d6336c]/45 hover:bg-rose-50/70 transition disabled:opacity-50 shadow-sm"
               title={t('nav.exportTooltip')}
             >
-              <Download className="h-3.5 w-3.5 text-indigo-400" />
+              <Download className="h-3.5 w-3.5 text-[#c59b48]" />
               {exporting ? t('nav.exporting') : t('nav.exportMd')}
             </button>
 
-            <div className="flex items-center gap-2 pl-2 border-l border-slate-800">
-              <span className="text-xs text-slate-400 hidden md:inline">{user?.display_name}</span>
+            <div className="flex items-center gap-2 pl-2 border-l border-[#c59b48]/30">
+              <span className="text-xs text-[#7d5a68] hidden md:inline">{user?.display_name}</span>
               <button
                 onClick={handleLogout}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 transition"
+                className="rounded-xl p-1.5 text-[#7d5a68] hover:bg-rose-100/70 hover:text-[#881337] transition"
                 title={t('nav.logout')}
               >
                 <LogOut className="h-4 w-4" />
@@ -114,9 +200,36 @@ export function Layout() {
         </div>
       </header>
 
-      <main className="flex-1">
+      {/* Main Content Stage — smoothly fades out when user enters 3D Hall Roam Mode */}
+      <main
+        className={`flex-1 pt-4 transition-all duration-300 ${
+          exploreMode ? 'opacity-0 pointer-events-none scale-[0.985]' : 'opacity-100'
+        }`}
+      >
         <Outlet />
       </main>
+
+      {/* Minimal Floating Bottom-Right 3D Roam Toggle */}
+      <div data-spatial-hud="true" className="fixed bottom-5 right-5 z-40">
+        <button
+          type="button"
+          onClick={() => {
+            const entering = !exploreMode
+            toggleExploreMode()
+            if (entering) {
+              window.dispatchEvent(new Event('spatial:request-look-lock'))
+            }
+          }}
+          className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold shadow-xl backdrop-blur-md transition ${
+            exploreMode
+              ? 'border-[#d6336c] bg-gradient-to-r from-[#d6336c] to-[#ec4899] text-white'
+              : 'border-[#c59b48]/50 bg-[#fffcf9]/90 text-[#4e2d3b] hover:border-[#d6336c]/60 hover:bg-rose-50'
+          }`}
+        >
+          {exploreMode ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5 text-[#c59b48]" />}
+          <span>{exploreMode ? t('nav.spatialReturnUi') : t('nav.spatialExplore')}</span>
+        </button>
+      </div>
     </div>
   )
 }

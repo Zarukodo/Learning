@@ -137,49 +137,49 @@ export function AuthPage() {
       <div className="grid w-full max-w-5xl grid-cols-1 lg:grid-cols-12 gap-8 items-center">
         {/* Left Vision Showcase */}
         <div className="lg:col-span-7 space-y-6 pr-2">
-          <div className="inline-flex items-center gap-2 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">
-            <Sparkles className="h-3.5 w-3.5" />
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#c59b48]/45 bg-[#fffcf9]/90 px-3.5 py-1 text-xs font-medium text-[#881337] shadow-sm">
+            <Sparkles className="h-3.5 w-3.5 text-[#c59b48]" />
             {t('auth.badge')}
           </div>
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white leading-tight">
+          <h1 className="font-serif-display text-3xl sm:text-4xl font-bold tracking-tight text-[#3d1e2b] leading-tight">
             {t('auth.heroTitleLine1')}<br />
-            <span className="bg-gradient-to-r from-indigo-400 via-violet-300 to-cyan-300 bg-clip-text text-transparent">
+            <span className="bg-gradient-to-r from-[#d6336c] via-[#ec4899] to-[#0284c7] bg-clip-text text-transparent">
               {t('auth.heroTitleHighlight')}
             </span>
           </h1>
-          <p className="text-slate-300 leading-relaxed max-w-xl">
+          <p className="text-[#5e3646] leading-relaxed max-w-xl">
             {t('auth.heroDesc')}<br />
           </p>
 
           <div className="grid sm:grid-cols-3 gap-4 pt-2">
-            <div className="rounded-xl border border-slate-800/80 bg-slate-900/50 p-4">
-              <Compass className="h-5 w-5 text-indigo-400 mb-2" />
-              <div className="text-sm font-semibold text-slate-100">{t('auth.feature1Title')}</div>
-              <p className="mt-1 text-xs text-slate-400">{t('auth.feature1Desc')}</p>
+            <div className="salon-surface rounded-2xl p-4">
+              <Compass className="h-5 w-5 text-[#d6336c] mb-2" />
+              <div className="font-serif-display text-sm font-semibold text-[#3d1e2b]">{t('auth.feature1Title')}</div>
+              <p className="mt-1 text-xs text-[#7d5a68]">{t('auth.feature1Desc')}</p>
             </div>
-            <div className="rounded-xl border border-slate-800/80 bg-slate-900/50 p-4">
-              <Layers className="h-5 w-5 text-violet-400 mb-2" />
-              <div className="text-sm font-semibold text-slate-100">{t('auth.feature2Title')}</div>
-              <p className="mt-1 text-xs text-slate-400">{t('auth.feature2Desc')}</p>
+            <div className="salon-surface rounded-2xl p-4">
+              <Layers className="h-5 w-5 text-[#c59b48] mb-2" />
+              <div className="font-serif-display text-sm font-semibold text-[#3d1e2b]">{t('auth.feature2Title')}</div>
+              <p className="mt-1 text-xs text-[#7d5a68]">{t('auth.feature2Desc')}</p>
             </div>
-            <div className="rounded-xl border border-slate-800/80 bg-slate-900/50 p-4">
-              <Share2 className="h-5 w-5 text-cyan-400 mb-2" />
-              <div className="text-sm font-semibold text-slate-100">{t('auth.feature3Title')}</div>
-              <p className="mt-1 text-xs text-slate-400">{t('auth.feature3Desc')}</p>
+            <div className="salon-surface rounded-2xl p-4">
+              <Share2 className="h-5 w-5 text-sky-600 mb-2" />
+              <div className="font-serif-display text-sm font-semibold text-[#3d1e2b]">{t('auth.feature3Title')}</div>
+              <p className="mt-1 text-xs text-[#7d5a68]">{t('auth.feature3Desc')}</p>
             </div>
           </div>
         </div>
 
         {/* Right Auth Card */}
         <div className="lg:col-span-5">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 backdrop-blur-xl p-6 sm:p-8 shadow-2xl shadow-indigo-950/30 space-y-5">
+          <div className="salon-surface rounded-3xl p-6 sm:p-8 space-y-5">
             {providers.google_enabled && (
               <>
                 {/* Google OAuth Button (shown only when configured on server) */}
                 <button
                   type="button"
                   onClick={handleGoogleLogin}
-                  className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl border border-slate-700 bg-white/95 px-4 py-2.5 text-sm font-semibold text-slate-900 hover:bg-white transition"
+                  className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl border border-[#c59b48]/35 bg-white px-4 py-2.5 text-sm font-semibold text-[#3d1e2b] hover:bg-rose-50/70 transition shadow-sm"
                 >
                   <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
                     <path
@@ -203,14 +203,14 @@ export function AuthPage() {
                 </button>
 
                 <div className="relative flex items-center py-1">
-                  <div className="flex-grow border-t border-slate-800" />
-                  <span className="mx-3 shrink text-[11px] text-slate-500">{t('auth.orEmail')}</span>
-                  <div className="flex-grow border-t border-slate-800" />
+                  <div className="flex-grow border-t border-[#c59b48]/25" />
+                  <span className="mx-3 shrink text-[11px] text-[#7d5a68]">{t('auth.orEmail')}</span>
+                  <div className="flex-grow border-t border-[#c59b48]/25" />
                 </div>
               </>
             )}
 
-            <div className="flex rounded-xl bg-slate-950/70 p-1 border border-slate-800 text-xs">
+            <div className="flex rounded-xl bg-[#fceef3] p-1 border border-rose-200/80 text-xs">
               <button
                 type="button"
                 onClick={() => {
@@ -219,7 +219,7 @@ export function AuthPage() {
                   setInfoMsg('')
                 }}
                 className={`flex-1 rounded-lg py-2 font-medium transition ${
-                  mode === 'login' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  mode === 'login' ? 'bg-[#d6336c] text-white shadow-sm' : 'text-[#6e4556] hover:text-[#3d1e2b]'
                 }`}
               >
                 {t('auth.tabPassword')}
@@ -233,7 +233,7 @@ export function AuthPage() {
                     setInfoMsg('')
                   }}
                   className={`flex-1 rounded-lg py-2 font-medium transition ${
-                    mode === 'otp' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                    mode === 'otp' ? 'bg-[#d6336c] text-white shadow-sm' : 'text-[#6e4556] hover:text-[#3d1e2b]'
                   }`}
                 >
                   {t('auth.tabOtp')}
@@ -247,7 +247,7 @@ export function AuthPage() {
                   setInfoMsg('')
                 }}
                 className={`flex-1 rounded-lg py-2 font-medium transition ${
-                  mode === 'register' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  mode === 'register' ? 'bg-[#d6336c] text-white shadow-sm' : 'text-[#6e4556] hover:text-[#3d1e2b]'
                 }`}
               >
                 {t('auth.tabRegister')}
@@ -257,7 +257,7 @@ export function AuthPage() {
             {mode === 'otp' ? (
               <form onSubmit={handleVerifyOtp} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">{t('auth.emailLabel')}</label>
+                  <label className="block text-xs font-medium text-[#5e3646] mb-1.5">{t('auth.emailLabel')}</label>
                   <div className="flex gap-2">
                     <input
                       type="email"
@@ -265,13 +265,13 @@ export function AuthPage() {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder={t('auth.emailPlaceholder')}
-                      className="flex-1 rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                      className="flex-1 rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2.5 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none"
                     />
                     <button
                       type="button"
                       disabled={submitting}
                       onClick={handleRequestOtp}
-                      className="inline-flex items-center gap-1 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3 py-2 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25 whitespace-nowrap"
+                      className="inline-flex items-center gap-1 rounded-xl border border-sky-300 bg-sky-50 px-3 py-2 text-xs font-medium text-sky-700 hover:bg-sky-100 whitespace-nowrap transition"
                     >
                       <Mail className="h-3.5 w-3.5" />
                       {otpSent ? t('auth.resendOtp') : t('auth.sendOtp')}
@@ -282,7 +282,7 @@ export function AuthPage() {
                 {otpSent && (
                   <>
                     <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                      <label className="block text-xs font-medium text-[#5e3646] mb-1.5">
                         {t('auth.otpLabel')}
                       </label>
                       <input
@@ -291,11 +291,11 @@ export function AuthPage() {
                         value={otpCode}
                         onChange={(e) => setOtpCode(e.target.value)}
                         placeholder={t('auth.otpPlaceholder')}
-                        className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none tracking-widest"
+                        className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2.5 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none tracking-widest"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                      <label className="block text-xs font-medium text-[#5e3646] mb-1.5">
                         {t('auth.displayNameOptionalLabel')}
                       </label>
                       <input
@@ -303,19 +303,19 @@ export function AuthPage() {
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
                         placeholder={t('auth.displayNamePlaceholder')}
-                        className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                        className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2.5 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none"
                       />
                     </div>
                   </>
                 )}
 
                 {infoMsg && (
-                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-300">
+                  <div className="rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-800">
                     {infoMsg}
                   </div>
                 )}
                 {error && (
-                  <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
+                  <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
                     {error}
                   </div>
                 )}
@@ -324,7 +324,7 @@ export function AuthPage() {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 hover:from-indigo-500 hover:to-violet-500 transition disabled:opacity-50"
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] py-2.5 text-sm font-semibold text-white shadow-lg shadow-rose-500/25 hover:brightness-105 transition disabled:opacity-50"
                   >
                     <KeyRound className="h-4 w-4" />
                     {submitting ? t('auth.verifying') : t('auth.verifyOtpLogin')}
@@ -335,7 +335,7 @@ export function AuthPage() {
               <form onSubmit={handlePasswordOrRegister} className="space-y-4">
                 {mode === 'register' && (
                   <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    <label className="block text-xs font-medium text-[#5e3646] mb-1.5">
                       {t('auth.displayNameLabel')}
                     </label>
                     <input
@@ -344,25 +344,25 @@ export function AuthPage() {
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       placeholder={t('auth.displayNamePlaceholder')}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                      className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2.5 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none"
                     />
                   </div>
                 )}
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">{t('auth.emailSimpleLabel')}</label>
+                  <label className="block text-xs font-medium text-[#5e3646] mb-1.5">{t('auth.emailSimpleLabel')}</label>
                   <input
                     type="email"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder={t('auth.emailPlaceholder')}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2.5 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">{t('auth.passwordLabel')}</label>
+                  <label className="block text-xs font-medium text-[#5e3646] mb-1.5">{t('auth.passwordLabel')}</label>
                   <input
                     type="password"
                     required
@@ -370,12 +370,12 @@ export function AuthPage() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder={t('auth.passwordMinHint')}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2.5 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none"
                   />
                 </div>
 
                 {error && (
-                  <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
+                  <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
                     {error}
                   </div>
                 )}
@@ -383,7 +383,7 @@ export function AuthPage() {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 hover:from-indigo-500 hover:to-violet-500 transition disabled:opacity-50"
+                  className="w-full rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] py-2.5 text-sm font-semibold text-white shadow-lg shadow-rose-500/25 hover:brightness-105 transition disabled:opacity-50"
                 >
                   {submitting ? t('auth.processing') : mode === 'login' ? t('auth.loginButton') : t('auth.registerButton')}
                 </button>

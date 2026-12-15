@@ -127,7 +127,7 @@ export function VideoTranscriptView({
   return (
     <div className="space-y-4">
       {/* Embedded Player */}
-      <div className="rounded-2xl border border-slate-800 bg-black overflow-hidden shadow-xl">
+      <div className="rounded-2xl border border-[#c59b48]/40 bg-black overflow-hidden shadow-xl">
         {ytId ? (
           <div className="aspect-video w-full">
             <iframe
@@ -150,10 +150,10 @@ export function VideoTranscriptView({
             />
           </div>
         ) : (
-          <div className="p-6 text-xs text-slate-400">
+          <div className="p-6 text-xs text-rose-100">
             {t('reader.videoEmbedError')}
             {sourceUrl && (
-              <a href={sourceUrl} target="_blank" rel="noreferrer" className="text-indigo-400 underline ml-1">
+              <a href={sourceUrl} target="_blank" rel="noreferrer" className="text-sky-300 underline ml-1">
                 {t('reader.videoOpenOriginal')}
               </a>
             )}
@@ -162,14 +162,14 @@ export function VideoTranscriptView({
       </div>
 
       {/* Transcript + Translation + Micro Analysis */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
+      <div className="salon-surface rounded-3xl p-5 space-y-4">
         {/* Translation & Micro Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#c59b48]/25">
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-slate-400">{t('reader.videoBarLabel')}</span>
+            <span className="text-[#7d5a68]">{t('reader.videoBarLabel')}</span>
             <LanguagePicker value={targetLanguage} onChange={onChangeTargetLanguage} />
 
-            <div className="flex rounded-lg bg-slate-950 p-0.5 border border-slate-800 ml-1">
+            <div className="flex rounded-lg bg-[#fceef3] p-0.5 border border-rose-200 ml-1">
               {(
                 [
                   ['off', t('reader.videoModeOriginal')],
@@ -183,8 +183,8 @@ export function VideoTranscriptView({
                   onClick={() => onChangeTranslationMode(m)}
                   className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
                     translationMode === m
-                      ? 'bg-cyan-600 text-white'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-[#5e3646] hover:text-[#3d1e2b]'
                   }`}
                 >
                   {label}
@@ -198,7 +198,7 @@ export function VideoTranscriptView({
               type="button"
               disabled={translating}
               onClick={() => onTranslateTranscript(Boolean(translationItems?.length))}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-40 shadow-sm"
             >
               {translating ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -216,7 +216,7 @@ export function VideoTranscriptView({
               type="button"
               onClick={onAnalyzeTranscript}
               disabled={isStreamingMicro}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#d6336c]/35 bg-[#fceef3] px-3 py-1.5 text-xs font-medium text-[#9d174d] hover:bg-rose-100 disabled:opacity-40"
             >
               {isStreamingMicro ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -228,13 +228,13 @@ export function VideoTranscriptView({
           </div>
         </div>
 
-        <div className="text-xs text-indigo-200">
+        <div className="text-xs text-[#6e4556]">
           💡 {t('reader.videoTip')}
         </div>
 
         {(microMd || isStreamingMicro) && (
-          <div className="rounded-xl border border-violet-500/30 bg-slate-950/85 p-4">
-            <div className="text-[11px] font-semibold text-violet-300 mb-2">
+          <div className="rounded-2xl border border-[#c59b48]/35 bg-[#fffcf9] p-4 shadow-sm">
+            <div className="text-[11px] font-semibold text-[#d6336c] mb-2">
               {t('reader.videoAnalysisTitle')}
             </div>
             <MarkdownMath content={microMd || t('reader.videoAnalyzing')} />
@@ -253,14 +253,14 @@ export function VideoTranscriptView({
                 onMouseUp={() => handleMouseUp(blk)}
                 className={`group flex gap-3 rounded-xl border p-3 transition ${
                   isCurrent
-                    ? 'border-indigo-500/50 bg-indigo-500/10'
-                    : 'border-slate-800/80 bg-slate-950/50 hover:border-slate-700'
+                    ? 'border-[#d6336c]/55 bg-[#fceef3]'
+                    : 'border-[#c59b48]/25 bg-white/85 hover:border-[#d6336c]/35'
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => seekTo(start)}
-                  className="shrink-0 h-7 inline-flex items-center gap-1 rounded-lg bg-indigo-600/20 border border-indigo-500/30 px-2 text-[11px] font-mono text-indigo-300 hover:bg-indigo-600 hover:text-white transition"
+                  className="shrink-0 h-7 inline-flex items-center gap-1 rounded-lg bg-[#fceef3] border border-rose-200 px-2 text-[11px] font-mono text-[#9d174d] hover:bg-[#d6336c] hover:text-white transition"
                   title={t('reader.videoSeekTip')}
                 >
                   <Play className="h-2.5 w-2.5" />
@@ -268,14 +268,14 @@ export function VideoTranscriptView({
                 </button>
                 <div className="space-y-1.5 flex-1">
                   {translationMode !== 'translated_only' && (
-                    <p className="text-sm leading-6 text-slate-200">{cleanText}</p>
+                    <p className="text-sm leading-6 text-[#3d1e2b]">{cleanText}</p>
                   )}
                   {translationMode !== 'off' && trText && (
                     <p
                       className={
                         translationMode === 'translated_only'
-                          ? 'text-sm leading-6 text-cyan-100'
-                          : 'text-xs leading-6 text-cyan-200 border-l-2 border-cyan-500/60 pl-2.5'
+                          ? 'text-sm leading-6 text-sky-900'
+                          : 'text-xs leading-6 text-sky-800 border-l-2 border-sky-400 pl-2.5'
                       }
                     >
                       {trText}

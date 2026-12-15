@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { apiFetch, getStoredToken, setStoredToken } from '../api/client'
+import { DIRECT_HALL_STORAGE_KEY } from './spatialStore'
 
 export interface UserProfileMe {
   id: string
@@ -41,11 +42,21 @@ export const useAuthStore = create<AuthState>((set) => ({
       set({ user: me, loading: false })
     } catch {
       setStoredToken(null)
+      try {
+        localStorage.removeItem(DIRECT_HALL_STORAGE_KEY)
+      } catch {
+        // ignore storage errors
+      }
       set({ token: null, user: null, loading: false })
     }
   },
   logout: () => {
     setStoredToken(null)
+    try {
+      localStorage.removeItem(DIRECT_HALL_STORAGE_KEY)
+    } catch {
+      // ignore storage errors
+    }
     set({ token: null, user: null, loading: false })
   },
 }))

@@ -71,7 +71,7 @@ function TasteRadarChart({ dimensions }: { dimensions: Record<string, number> })
             key={lvl}
             points={ring}
             fill="none"
-            stroke="rgba(148, 163, 184, 0.2)"
+            stroke="rgba(197, 155, 72, 0.35)"
             strokeWidth="1"
           />
         )
@@ -89,7 +89,7 @@ function TasteRadarChart({ dimensions }: { dimensions: Record<string, number> })
               y1={cy}
               x2={outer.x}
               y2={outer.y}
-              stroke="rgba(148, 163, 184, 0.2)"
+              stroke="rgba(197, 155, 72, 0.32)"
               strokeWidth="1"
             />
             <text
@@ -97,7 +97,7 @@ function TasteRadarChart({ dimensions }: { dimensions: Record<string, number> })
               y={lbl.y}
               textAnchor="middle"
               dominantBaseline="middle"
-              className="fill-slate-300 text-[10px]"
+              className="fill-[#4e2d3b] text-[10px] font-medium"
             >
               {label}
             </text>
@@ -106,8 +106,8 @@ function TasteRadarChart({ dimensions }: { dimensions: Record<string, number> })
       })}
       <polygon
         points={polygonPts}
-        fill="rgba(99, 102, 241, 0.28)"
-        stroke="rgba(129, 140, 248, 0.95)"
+        fill="rgba(214, 51, 108, 0.22)"
+        stroke="#d6336c"
         strokeWidth="2"
       />
       {DIMENSION_KEYS.map((key, i) => {
@@ -117,8 +117,9 @@ function TasteRadarChart({ dimensions }: { dimensions: Record<string, number> })
             key={key}
             cx={pt.x}
             cy={pt.y}
-            r="3.5"
-            className="fill-amber-400"
+            r="3.8"
+            className="fill-[#c59b48] stroke-white"
+            strokeWidth="1"
           />
         )
       })}
@@ -195,8 +196,8 @@ export function TastePage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20 text-sm text-slate-400 gap-2">
-        <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+      <div className="flex items-center justify-center py-20 text-sm text-[#7d5a68] gap-2">
+        <Loader2 className="h-4 w-4 animate-spin text-[#d6336c]" />
         {t('taste.loadingMsg')}
       </div>
     )
@@ -208,12 +209,12 @@ export function TastePage() {
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-medium text-indigo-300">
+          <div className="flex items-center gap-2 text-xs font-medium text-[#d6336c]">
             <Compass className="h-3.5 w-3.5" />
             <span>{t('taste.badge')}</span>
           </div>
-          <h1 className="text-2xl font-bold text-white mt-1">{t('taste.title')}</h1>
-          <p className="text-xs text-slate-400 mt-1">
+          <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#3d1e2b] mt-1">{t('taste.title')}</h1>
+          <p className="text-xs text-[#6e4556] mt-1">
             {t('taste.subtitle')}
           </p>
         </div>
@@ -222,7 +223,7 @@ export function TastePage() {
           type="button"
           disabled={refreshing}
           onClick={() => loadTaste(true)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-4 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50 transition"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#d6336c]/35 bg-[#fceef3] px-4 py-2 text-xs font-semibold text-[#9d174d] hover:bg-rose-100 disabled:opacity-50 transition shadow-sm"
         >
           {refreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
           {t('taste.refreshBtn')}
@@ -230,13 +231,13 @@ export function TastePage() {
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+        <div className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-800">
           {error}
         </div>
       )}
       {msg && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200 flex items-center gap-2">
-          <Check className="h-3.5 w-3.5" />
+        <div className="rounded-xl border border-sky-300 bg-sky-50 px-4 py-3 text-xs text-sky-900 flex items-center gap-2">
+          <Check className="h-3.5 w-3.5 text-sky-600" />
           {msg}
         </div>
       )}
@@ -244,13 +245,13 @@ export function TastePage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Radar + Signal Stats */}
         <div className="lg:col-span-5 space-y-5">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 space-y-4">
+          <div className="salon-surface rounded-3xl p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-amber-400" />
+              <h2 className="font-serif-display text-sm font-bold text-[#3d1e2b] flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-[#c59b48]" />
                 {t('taste.radarTitle')}
               </h2>
-              <span className="text-[11px] text-slate-400">{t('taste.radarHint')}</span>
+              <span className="text-[11px] text-[#7d5a68]">{t('taste.radarHint')}</span>
             </div>
             <TasteRadarChart dimensions={dimsDraft} />
 
@@ -261,13 +262,13 @@ export function TastePage() {
                 const description = t(`taste.dimensions.${key}.description`)
                 return (
                   <div key={key} className="relative group/pill">
-                    <span className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-950/60 px-2 py-1 text-[11px] text-slate-300 cursor-help hover:border-indigo-500/50 hover:text-white transition">
+                    <span className="inline-flex items-center gap-1 rounded-lg border border-[#c59b48]/35 bg-white px-2 py-1 text-[11px] text-[#4e2d3b] cursor-help hover:border-[#d6336c]/50 hover:text-[#9d174d] transition">
                       {label}
-                      <HelpCircle className="h-3 w-3 text-slate-400" />
+                      <HelpCircle className="h-3 w-3 text-[#9e7c89]" />
                     </span>
-                    <div className="pointer-events-none opacity-0 group-hover/pill:opacity-100 transition-opacity duration-150 absolute left-0 bottom-full mb-2 w-64 rounded-xl border border-slate-700 bg-slate-950/95 p-3 text-[11px] text-slate-200 shadow-2xl z-30 leading-relaxed">
-                      <p className="font-semibold text-indigo-300 mb-1">{label}</p>
-                      <p className="text-slate-300">{description}</p>
+                    <div className="pointer-events-none opacity-0 group-hover/pill:opacity-100 transition-opacity duration-150 absolute left-0 bottom-full mb-2 w-64 rounded-xl border border-[#c59b48]/45 bg-[#fffcf9] p-3 text-[11px] text-[#4e2d3b] shadow-2xl z-30 leading-relaxed">
+                      <p className="font-semibold text-[#be185d] mb-1">{label}</p>
+                      <p className="text-[#5e3646]">{description}</p>
                     </div>
                   </div>
                 )
@@ -275,27 +276,27 @@ export function TastePage() {
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-slate-400">{t('taste.statDwell')}</div>
-                <div className="text-base font-semibold text-white mt-0.5">
+              <div className="rounded-xl border border-[#c59b48]/25 bg-white/85 p-3">
+                <div className="text-[#7d5a68]">{t('taste.statDwell')}</div>
+                <div className="text-base font-semibold text-[#3d1e2b] mt-0.5">
                   {t('taste.statDwellUnit', { min: Math.round((stats.total_dwell_seconds || 0) / 60) })}
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-slate-400">{t('taste.statAsksNotes')}</div>
-                <div className="text-base font-semibold text-white mt-0.5">
+              <div className="rounded-xl border border-[#c59b48]/25 bg-white/85 p-3">
+                <div className="text-[#7d5a68]">{t('taste.statAsksNotes')}</div>
+                <div className="text-base font-semibold text-[#3d1e2b] mt-0.5">
                   {t('taste.statAsksNotesVal', { asks: stats.analogy_count || 0, notes: stats.highlight_count || 0 })}
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-slate-400">{t('taste.statRecFeedback')}</div>
-                <div className="text-base font-semibold text-white mt-0.5">
+              <div className="rounded-xl border border-[#c59b48]/25 bg-white/85 p-3">
+                <div className="text-[#7d5a68]">{t('taste.statRecFeedback')}</div>
+                <div className="text-base font-semibold text-[#3d1e2b] mt-0.5">
                   {stats.accepted_count || 0} / {stats.dismissed_count || 0}
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-slate-400">{t('taste.statTotalEvents')}</div>
-                <div className="text-base font-semibold text-white mt-0.5">
+              <div className="rounded-xl border border-[#c59b48]/25 bg-white/85 p-3">
+                <div className="text-[#7d5a68]">{t('taste.statTotalEvents')}</div>
+                <div className="text-base font-semibold text-[#3d1e2b] mt-0.5">
                   {t('taste.statEventsUnit', { count: stats.total_events || 0 })}
                 </div>
               </div>
@@ -303,27 +304,27 @@ export function TastePage() {
           </div>
 
           {/* Evolution History */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 space-y-3">
-            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-              <History className="h-4 w-4 text-cyan-400" />
+          <div className="salon-surface rounded-3xl p-5 space-y-3">
+            <h2 className="font-serif-display text-sm font-bold text-[#3d1e2b] flex items-center gap-2">
+              <History className="h-4 w-4 text-sky-600" />
               {t('taste.historyTitle')}
             </h2>
             {!profile?.history || profile.history.length === 0 ? (
-              <p className="text-xs text-slate-400">{t('taste.historyEmpty')}</p>
+              <p className="text-xs text-[#7d5a68]">{t('taste.historyEmpty')}</p>
             ) : (
               <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
                 {[...profile.history].reverse().map((h, i) => (
                   <div
                     key={`${h.timestamp}-${i}`}
-                    className="rounded-xl border border-slate-800/80 bg-slate-950/50 p-3 text-xs space-y-1"
+                    className="rounded-xl border border-[#c59b48]/25 bg-white/85 p-3 text-xs space-y-1"
                   >
-                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <div className="flex items-center justify-between text-[11px] text-[#7d5a68]">
                       <span>{new Date(h.timestamp).toLocaleString()}</span>
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                      <span className="rounded bg-[#fceef3] px-1.5 py-0.5 text-[10px] text-[#9d174d]">
                         {t('taste.historyMeta', { trigger: h.trigger, count: h.event_count })}
                       </span>
                     </div>
-                    <p className="text-slate-200 leading-relaxed">{h.summary}</p>
+                    <p className="text-[#4e2d3b] leading-relaxed">{h.summary}</p>
                   </div>
                 ))}
               </div>
@@ -334,19 +335,19 @@ export function TastePage() {
         {/* Right: Editable Override Panel */}
         <form
           onSubmit={handleOverride}
-          className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900/75 p-6 space-y-5"
+          className="lg:col-span-7 salon-surface rounded-3xl p-6 space-y-5"
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-white">{t('taste.overrideTitle')}</h2>
+            <h2 className="font-serif-display text-sm font-bold text-[#3d1e2b]">{t('taste.overrideTitle')}</h2>
             {profile?.taste_updated_at && (
-              <span className="text-[11px] text-slate-400">
+              <span className="text-[11px] text-[#7d5a68]">
                 {t('taste.lastUpdated', { time: new Date(profile.taste_updated_at).toLocaleString() })}
               </span>
             )}
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-slate-300">
+            <label className="text-xs font-medium text-[#5e3646]">
               {t('taste.summaryPromptLabel')}
             </label>
             <textarea
@@ -354,12 +355,12 @@ export function TastePage() {
               value={summaryDraft}
               onChange={(e) => setSummaryDraft(e.target.value)}
               placeholder={t('taste.summaryPlaceholder')}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs leading-relaxed text-white focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2.5 text-xs leading-relaxed text-[#3d1e2b] focus:border-[#d6336c] focus:outline-none"
             />
           </div>
 
           <div className="space-y-3">
-            <div className="text-xs font-medium text-slate-300">
+            <div className="text-xs font-medium text-[#5e3646]">
               {t('taste.slidersLabel')}
             </div>
             {DIMENSION_KEYS.map((key) => {
@@ -370,22 +371,22 @@ export function TastePage() {
                 <div key={key} className="space-y-1">
                   <div className="flex items-center justify-between text-xs">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-slate-200 font-medium">{label}</span>
+                      <span className="text-[#3d1e2b] font-medium">{label}</span>
                       <div className="relative group/dim">
                         <button
                           type="button"
                           aria-label={t('taste.dimExplainAria', { label })}
-                          className="rounded-full p-0.5 text-slate-400 hover:text-indigo-300 focus:text-indigo-300 transition"
+                          className="rounded-full p-0.5 text-[#9e7c89] hover:text-[#d6336c] focus:text-[#d6336c] transition"
                         >
                           <HelpCircle className="h-3.5 w-3.5" />
                         </button>
-                        <div className="pointer-events-none opacity-0 group-hover/dim:opacity-100 group-focus-within/dim:opacity-100 transition-opacity duration-150 absolute left-0 bottom-full mb-2 w-64 rounded-xl border border-slate-700 bg-slate-950/95 p-3 text-[11px] text-slate-200 shadow-2xl z-30 leading-relaxed">
-                          <p className="font-semibold text-indigo-300 mb-1">{label}</p>
-                          <p className="text-slate-300">{description}</p>
+                        <div className="pointer-events-none opacity-0 group-hover/dim:opacity-100 group-focus-within/dim:opacity-100 transition-opacity duration-150 absolute left-0 bottom-full mb-2 w-64 rounded-xl border border-[#c59b48]/45 bg-[#fffcf9] p-3 text-[11px] text-[#4e2d3b] shadow-2xl z-30 leading-relaxed">
+                          <p className="font-semibold text-[#be185d] mb-1">{label}</p>
+                          <p className="text-[#5e3646]">{description}</p>
                         </div>
                       </div>
                     </div>
-                    <span className="font-mono text-indigo-300">{val}%</span>
+                    <span className="font-mono font-semibold text-[#be185d]">{val}%</span>
                   </div>
                   <input
                     type="range"
@@ -399,7 +400,7 @@ export function TastePage() {
                         [key]: Number(e.target.value) / 100,
                       }))
                     }
-                    className="w-full accent-indigo-500 cursor-pointer"
+                    className="w-full accent-[#d6336c] cursor-pointer"
                   />
                 </div>
               )
@@ -407,7 +408,7 @@ export function TastePage() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-slate-300">
+            <label className="text-xs font-medium text-[#5e3646]">
               {t('taste.mechsLabel')}
             </label>
             <input
@@ -415,7 +416,7 @@ export function TastePage() {
               value={mechsDraft}
               onChange={(e) => setMechsDraft(e.target.value)}
               placeholder={t('taste.mechsPlaceholder')}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2 text-xs text-[#3d1e2b] focus:border-[#d6336c] focus:outline-none"
             />
           </div>
 
@@ -423,7 +424,7 @@ export function TastePage() {
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] px-5 py-2.5 text-xs font-semibold text-white shadow-md shadow-rose-500/20 hover:brightness-105 disabled:opacity-50 transition"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
               {t('taste.saveBtn')}

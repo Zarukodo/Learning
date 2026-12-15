@@ -32,15 +32,15 @@ function renderTextWithMath(text: string): string {
   })
 
   // Basic bold & inline code
-  escaped = escaped.replace(/\*\*(.+?)\*\*/g, '<strong class="text-slate-100 font-semibold">$1</strong>')
-  escaped = escaped.replace(/`([^`]+?)`/g, '<code class="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-indigo-300">$1</code>')
+  escaped = escaped.replace(/\*\*(.+?)\*\*/g, '<strong class="text-[#5b1831] font-semibold">$1</strong>')
+  escaped = escaped.replace(/`([^`]+?)`/g, '<code class="rounded bg-rose-100/80 px-1.5 py-0.5 text-xs text-rose-800 border border-rose-200/70">$1</code>')
   return escaped
 }
 
 export function MarkdownMath({ content }: { content: string }) {
   const lines = content.split('\n')
   return (
-    <div className="space-y-2 text-sm leading-relaxed text-slate-300">
+    <div className="space-y-2 text-sm leading-relaxed text-[#3d1e2b]">
       {lines.map((line, i) => {
         const trimmed = line.trim()
         if (!trimmed) return <div key={i} className="h-1" />
@@ -48,7 +48,7 @@ export function MarkdownMath({ content }: { content: string }) {
           return (
             <h4
               key={i}
-              className="pt-2 text-sm font-semibold text-indigo-300"
+              className="pt-2 text-sm font-semibold text-rose-800"
               dangerouslySetInnerHTML={{ __html: renderTextWithMath(trimmed.slice(4)) }}
             />
           )
@@ -57,7 +57,7 @@ export function MarkdownMath({ content }: { content: string }) {
           return (
             <h3
               key={i}
-              className="pt-3 text-base font-semibold text-slate-100"
+              className="pt-3 text-base font-serif-display font-semibold text-[#5b1831]"
               dangerouslySetInnerHTML={{ __html: renderTextWithMath(trimmed.slice(3)) }}
             />
           )
@@ -66,7 +66,7 @@ export function MarkdownMath({ content }: { content: string }) {
           return (
             <h2
               key={i}
-              className="pt-3 text-lg font-bold text-white"
+              className="pt-3 text-lg font-serif-display font-bold text-[#4a1226]"
               dangerouslySetInnerHTML={{ __html: renderTextWithMath(trimmed.slice(2)) }}
             />
           )
@@ -74,7 +74,7 @@ export function MarkdownMath({ content }: { content: string }) {
         if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
           return (
             <div key={i} className="flex gap-2 pl-2">
-              <span className="text-indigo-400">•</span>
+              <span className="text-[#c59b48]">✦</span>
               <span
                 dangerouslySetInnerHTML={{ __html: renderTextWithMath(trimmed.slice(2)) }}
               />

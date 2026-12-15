@@ -875,16 +875,14 @@ async def _create_abstract_fallback_paper(
     return paper
 
 
-async def save_recommendation_to_library(
+async def save_catalog_paper_to_library(
     db: AsyncSession,
     *,
     user_id: str,
-    rec: DailyRecommendation,
+    cp: PublicCatalogPaper,
+    source_origin: str = "system_recommended",
 ) -> Paper:
-    """Save recommended catalog paper into user's library (stardust), reusing skeleton & compatible vectors."""
-    cp = (
-        await db.execute(select(PublicCatalogPaper).where(PublicCatalogPaper.id == rec.catalog_paper_id))
-    ).scalar_one()
+    """Save a PublicCatalogPaper into user's library (stardust), reusing skeleton & compatible vectors."""
     profile = (
         await db.execute(select(UserProfile).where(UserProfile.user_id == user_id))
     ).scalar_one_or_none()
@@ -896,8 +894,6 @@ async def save_recommendation_to_library(
         )
     ).scalar_one_or_none()
     if existing:
-        rec.saved_paper_id = existing.id
-        await db.commit()
         return existing
 
     paper: Paper | None = None
@@ -924,7 +920,7 @@ async def save_recommendation_to_library(
                         "primary_discipline": cp.primary_discipline,
                     },
                 )
-                paper.source_origin = "system_recommended"
+                paper.source_origin = source_origin
             else:
                 fallback_note = (
                     f"外部來源未提供公開免費全文 PDF（HTTP {resp.status_code}），"
@@ -946,6 +942,7 @@ async def save_recommendation_to_library(
         paper = await _create_abstract_fallback_paper(
             db, user_id=user_id, cp=cp, fallback_note=fallback_note
         )
+        paper.source_origin = source_origin
 
     # Copy precomputed skeleton from PublicCatalogPaper to PaperSkeleton (save LLM tokens!)
     existing_skel = (
@@ -975,7 +972,6 @@ async def save_recommendation_to_library(
         paper.structure_embedding = cp_str_vec
         paper.structure_embedding_model = cp.structure_embedding_model
 
-    rec.saved_paper_id = paper.id
     await db.commit()
     await db.refresh(paper)
 
@@ -983,4 +979,21 @@ async def save_recommendation_to_library(
     if not to_float_list(paper.domain_embedding) or not to_float_list(paper.structure_embedding):
         await embed_user_paper(db, paper, profile, spaces=("domain", "structure"), force=False)
 
+    return paper
+
+
+async def save_recommendation_to_library(
+    db: AsyncSession,
+    *,
+    user_id: str,
+    rec: DailyRecommendation,
+) -> Paper:
+    """Save recommended catalog paper into user's library (stardust), reusing skeleton & compatible vectors."""
+    cp = (
+        await db.execute(select(PublicCatalogPaper).where(PublicCatalogPaper.id == rec.catalog_paper_id))
+    ).scalar_one()
+    paper = await save_catalog_paper_to_library(db, user_id=user_id, cp=cp)
+    rec.saved_paper_id = paper.id
+    await db.commit()
+    await db.refresh(paper)
     return paper
