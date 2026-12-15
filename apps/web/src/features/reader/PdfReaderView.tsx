@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import * as pdfjsLib from 'pdfjs-dist'
 import { TextLayer, setLayerDimensions } from 'pdfjs-dist'
 import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { Languages, Loader2, Microscope, ZoomIn, ZoomOut } from 'lucide-react'
+import { Languages, Link2, Loader2, Microscope, ZoomIn, ZoomOut } from 'lucide-react'
 import { apiDownloadBlob } from '../../api/client'
 import { LanguagePicker } from '../../components/LanguagePicker'
 import { MarkdownMath } from '../../components/MarkdownMath'
 import { useI18nStore } from '../../stores/i18nStore'
+import { GraphAnchorItem } from '../nebula/types'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl
 
@@ -48,6 +50,7 @@ interface PdfPageCanvasProps {
   pageNum: number
   scale: number
   highlights: PdfHighlightItem[]
+  pageAnchors?: GraphAnchorItem[]
   microMd?: string
   isStreamingMicro: boolean
   translationItems?: TranslatedBlockItem[]
@@ -65,6 +68,7 @@ function PdfPageCanvas({
   pageNum,
   scale,
   highlights,
+  pageAnchors = [],
   microMd,
   isStreamingMicro,
   translationItems,
@@ -247,6 +251,39 @@ function PdfPageCanvas({
         </div>
       )}
 
+      {pageAnchors.length > 0 && (
+        <div className="space-y-1.5">
+          {pageAnchors.map((anc) => (
+            <div
+              key={anc.edge_id}
+              className="rounded-2xl border border-amber-300/80 bg-[#fffaf0]/95 px-3.5 py-2.5 text-xs text-[#4e2d3b] flex flex-wrap items-center justify-between gap-2 shadow-2xs"
+            >
+              <div className="space-y-0.5 flex-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-[#fceef3] border border-rose-200 px-1.5 py-0.5 text-[10px] font-semibold text-[#9d174d]">
+                    <Link2 className="h-2.5 w-2.5" />
+                    {t(`nebula.relations.${anc.relation_type}`)}
+                  </span>
+                  <span className="font-semibold text-[#3d1e2b]">《{anc.related_title}》</span>
+                </div>
+                {anc.block_excerpt && (
+                  <div className="text-[10px] text-[#7d5a68] italic truncate">
+                    “{anc.block_excerpt}”
+                  </div>
+                )}
+                <p className="text-[11px] text-[#5e3646] leading-snug">{anc.explanation_md}</p>
+              </div>
+              <Link
+                to={`/papers/${anc.related_paper_id}`}
+                className="shrink-0 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100"
+              >
+                {t('reader.anchorsJump')}
+              </Link>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* PDF Canvas + TextLayer + Highlight Overlay + Optional In-Place Translation Overlay */}
       <div className="overflow-x-auto flex justify-center">
         <div
@@ -349,6 +386,7 @@ function PdfPageCanvas({
 interface PdfReaderViewProps {
   paperId: string
   highlights: PdfHighlightItem[]
+  graphAnchors?: GraphAnchorItem[]
   microByPage: Record<string, string>
   streamingPageKey: string | null
   translationsByPage: Record<number, TranslatedBlockItem[]>
@@ -367,6 +405,7 @@ interface PdfReaderViewProps {
 export function PdfReaderView({
   paperId,
   highlights,
+  graphAnchors = [],
   microByPage,
   streamingPageKey,
   translationsByPage,
@@ -541,6 +580,7 @@ export function PdfReaderView({
               pageNum={pageNum}
               scale={scale}
               highlights={highlights.filter((h) => h.page === pageNum)}
+              pageAnchors={graphAnchors.filter((a) => a.page_number === pageNum)}
               microMd={microByPage[key]}
               isStreamingMicro={streamingPageKey === key}
               translationItems={translationsByPage[pageNum]}

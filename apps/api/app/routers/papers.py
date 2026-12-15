@@ -12,6 +12,7 @@ from app.core.storage import storage_backend
 from app.models.event import InteractionEvent
 from app.models.paper import Paper, PaperArtifact, PaperBlock
 from app.models.user import User, UserProfile
+from app.schemas.nebula import DeepAnchorScanResponse
 from app.schemas.paper import (
     AskAnalogyRequest,
     ImportByUrlRequest,
@@ -25,6 +26,10 @@ from app.schemas.paper import (
 from app.services.doc_parser import DocumentParseError
 from app.services.isomorphism.embedding_service import embed_user_paper
 from app.services.link_extractor import LinkExtractionError
+from app.services.nebula.anchor_service import (
+    deep_scan_paper_anchors,
+    get_paper_graph_anchors,
+)
 from app.services.paper_service import (
     SUPPORTED_UPLOAD_EXTS,
     build_markdown_vault_zip,
@@ -319,6 +324,8 @@ async def get_paper_detail(
             macro_hook = art.content_json.get("one_line_hook")
             break
 
+    graph_anchors = await get_paper_graph_anchors(db, current_user.id, paper.id)
+
     return PaperDetailResponse(
         id=paper.id,
         source_type=paper.source_type,
@@ -364,6 +371,7 @@ async def get_paper_detail(
             )
             for a in artifacts
         ],
+        graph_anchors=graph_anchors,
     )
 
 
@@ -476,6 +484,31 @@ async def generate_anchors(
     )
 
 
+@router.post("/papers/{paper_id}/anchors/deep-scan", response_model=DeepAnchorScanResponse)
+async def deep_scan_anchors(
+    paper_id: str,
+    force: bool = Query(default=True),
+    auto: bool = Query(default=False),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    paper = await _get_user_paper(db, paper_id, current_user.id)
+    profile = await _get_user_profile(db, current_user.id)
+    try:
+        res = await deep_scan_paper_anchors(
+            db,
+            paper,
+            profile,
+            force=force and not auto,
+            raise_on_missing_key=not auto,
+        )
+    except ModelConfigError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"段落級歷史關聯掃描失敗: {e}")
+    return DeepAnchorScanResponse(**res)
+
+
 @router.post("/papers/{paper_id}/micro")
 async def stream_micro(
     paper_id: str,
@@ -569,7 +602,7 @@ async def translate_page(
     except ModelConfigError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"解析失敗: {e}")
+        raise HTTPException(status_code=502, detail=f"翻譯失敗: {e}")
 
     return PaperArtifactOut(
         id=art.id or "empty",

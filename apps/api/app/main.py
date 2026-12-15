@@ -13,8 +13,10 @@ from app.core.config import resolve_web_dist_dir, settings
 from app.core.database import init_db
 from app.routers import (
     auth,
+    collision,
     discovery,
     events,
+    nebula,
     papers,
     profile,
     settings as settings_router,
@@ -54,7 +56,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title=settings.APP_NAME,
-    version="0.2.0-phase2",
+    version="0.3.0-phase3",
     lifespan=lifespan,
 )
 
@@ -73,11 +75,13 @@ app.include_router(papers.router)
 app.include_router(events.router)
 app.include_router(discovery.router)
 app.include_router(taste.router)
+app.include_router(nebula.router)
+app.include_router(collision.router)
 
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "phase": 2}
+    return {"status": "ok", "phase": 3}
 
 
 @app.post("/api/v1/system/shutdown")

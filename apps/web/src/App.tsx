@@ -6,9 +6,11 @@ import { ShelfTaxonomyWorkbench } from './components/ShelfTaxonomyWorkbench'
 import { SpatialTutorialOrb } from './components/SpatialTutorialOrb'
 import { LibrarySceneMode, ThreeLibraryHall } from './components/ThreeLibraryHall'
 import { AuthPage } from './features/auth/AuthPage'
+import { CollisionPage } from './features/collision/CollisionPage'
 import { DiscoveryPage } from './features/discovery/DiscoveryPage'
 import { TastePage } from './features/discovery/TastePage'
 import { LibraryPage } from './features/library/LibraryPage'
+import { NebulaPage } from './features/nebula/NebulaPage'
 import { OnboardingPage } from './features/onboarding/OnboardingPage'
 import { ReaderPage } from './features/reader/ReaderPage'
 import { ModelSettingsPage } from './features/settings/ModelSettingsPage'
@@ -16,12 +18,15 @@ import { useAuthStore } from './stores/authStore'
 import { useDiscoveryStore } from './stores/discoveryStore'
 import { useI18nStore } from './stores/i18nStore'
 import { setDirectHallPreference, useSpatialStore } from './stores/spatialStore'
+import { useNebulaStore } from './stores/nebulaStore'
 
 function resolveSceneMode(pathname: string): LibrarySceneMode {
   if (pathname.startsWith('/auth')) return 'auth'
   if (pathname === '/onboarding') return 'onboarding'
   if (pathname.startsWith('/papers')) return 'reader'
   if (pathname.startsWith('/discovery')) return 'discovery'
+  if (pathname.startsWith('/nebula')) return 'nebula'
+  if (pathname.startsWith('/collision')) return 'collision'
   if (pathname.startsWith('/taste')) return 'taste'
   if (pathname.startsWith('/settings')) return 'settings'
   return 'library'
@@ -63,6 +68,7 @@ function SpatialBackdrop() {
     if (shouldLogout) {
       setDirectHallPreference(false)
       useDiscoveryStore.getState().reset()
+      useNebulaStore.getState().resetGuides()
       resetSpatial()
       logout()
     } else {
@@ -160,14 +166,14 @@ function SpatialBackdrop() {
         </div>
       )}
 
-      {/* Top-Right Glowing Tutorial Orb */}
-      <SpatialTutorialOrb />
+      {/* Top-Right Glowing Tutorial Orb (auto-opens on first use after login/launch) */}
+      {token && user && <SpatialTutorialOrb />}
 
       {/* Custom Bookshelf Classification Workbench */}
       <ShelfTaxonomyWorkbench />
 
       {/* Projected 3D Hover Tooltip (Stations / User Books / Exploration Pool Books) */}
-      {hoveredTarget && !inspectedCatalogItem && !exitDoorStep && (
+      {hoveredTarget && exploreMode && !tutorialOpen && !taxonomyOpen && !inspectedCatalogItem && !exitDoorStep && (
         <div
           style={{
             left: Math.min(window.innerWidth - 150, Math.max(150, hoveredTarget.x)),
@@ -553,6 +559,8 @@ export default function App() {
           <Route element={<ProtectedApp />}>
             <Route path="/onboarding" element={<OnboardingPage />} />
             <Route path="/library" element={<LibraryPage />} />
+            <Route path="/nebula" element={<NebulaPage />} />
+            <Route path="/collision" element={<CollisionPage />} />
             <Route path="/discovery" element={<DiscoveryPage />} />
             <Route path="/taste" element={<TastePage />} />
             <Route path="/papers/:id" element={<ReaderPage />} />

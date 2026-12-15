@@ -115,7 +115,7 @@ Read the paper abstract and key opening/closing sections below and produce the 1
         )
         prompt = f"""{user_ctx}
 
-請閱讀以下論文摘要與首尾重點，產出解析解析：
+請閱讀以下論文摘要與首尾重點，產出白話總覽解析：
 {context_text}
 """
     result = await model_router.complete(
@@ -567,7 +567,7 @@ async def translate_paper_page(
                 "target_language": target_language,
                 "items": [],
             },
-            content_md="此區段無可解析的文字區塊。",
+            content_md="此區段無可翻譯的文字區塊。",
             model_used="system/none",
         )
 
@@ -582,7 +582,7 @@ async def translate_paper_page(
 
     prefs = get_effective_model_prefs(profile)
     system_prompt = (
-        f"你是一位精準的多語專業解析專家。請將提供的段落逐一解析為流暢自然的「{target_language}」。"
+        f"你是一位精準的多語專業翻譯專家。請將提供的段落逐一翻譯為流暢自然的「{target_language}」。"
         "若目標語言為中文或非英文，請在必要時保留關鍵專有名詞英文於括號中以利對照；數學變數、時間戳 [mm:ss] 與公式維持原樣不可亂改。"
         "請嚴格回傳 JSON，每個輸入的 block_id 都要有一筆對應的 translated_text。"
     )
@@ -599,7 +599,7 @@ async def translate_paper_page(
         ]
         prompt = (
             f"作品：《{paper.title}》{scope_label}\n\n"
-            f"請將以下 JSON 陣列中的每一個區塊解析為「{target_language}」：\n"
+            f"請將以下 JSON 陣列中的每一個區塊翻譯為「{target_language}」：\n"
             f"{json.dumps(input_items, ensure_ascii=False)}"
         )
         result = await model_router.complete(

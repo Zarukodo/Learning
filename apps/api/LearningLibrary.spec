@@ -54,6 +54,16 @@ hiddenimports = [
     "yt_dlp",
     "arq",
     "redis",
+    "numpy",
+    "scipy",
+    "sklearn",
+    "sklearn.cluster",
+    "sklearn.decomposition",
+    "umap",
+    "pynndescent",
+    "numba",
+    "llvmlite",
+    "joblib",
 ]
 hiddenimports += collect_submodules("app")
 hiddenimports += collect_submodules("passlib.handlers")

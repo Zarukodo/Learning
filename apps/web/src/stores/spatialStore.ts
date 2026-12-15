@@ -129,7 +129,7 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
   exploreMode: initialDirectHall,
   mouseMode: 'interact',
   qualityMode: 'high',
-  tutorialOpen: !initialDirectHall,
+  tutorialOpen: true,
   lastPaperId: null,
   hoveredTarget: null,
   inspectedCatalogItem: null,

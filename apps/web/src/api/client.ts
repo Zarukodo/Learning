@@ -116,3 +116,62 @@ export async function streamSsePost(
     }
   }
 }
+
+export async function streamTypedSsePost<T = Record<string, any>>(
+  path: string,
+  body: unknown,
+  onEvent: (event: T) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const token = getStoredToken()
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  }
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`
+  }
+  const res = await fetch(path, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!res.ok || !res.body) {
+    let msg = `HTTP ${res.status}`
+    try {
+      const err = await res.json()
+      msg = err.detail || msg
+    } catch {
+      // ignore
+    }
+    throw new Error(msg)
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buffer = ''
+
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() || ''
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim()
+      if (!line.startsWith('data: ')) continue
+      const payloadStr = line.slice(6)
+      let parsed: any
+      try {
+        parsed = JSON.parse(payloadStr)
+      } catch {
+        continue
+      }
+      if (parsed?.error) {
+        throw new Error(parsed.error)
+      }
+      onEvent(parsed as T)
+    }
+  }
+}

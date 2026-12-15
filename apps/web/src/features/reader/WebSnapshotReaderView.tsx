@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Languages, Loader2, Microscope } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Languages, Link2, Loader2, Microscope } from 'lucide-react'
 import { LanguagePicker } from '../../components/LanguagePicker'
 import { MarkdownMath } from '../../components/MarkdownMath'
 import { useI18nStore } from '../../stores/i18nStore'
+import { GraphAnchorItem } from '../nebula/types'
 import { TranslatedBlockItem } from './PdfReaderView'
 
 export interface WebHighlightQuote {
@@ -21,6 +23,7 @@ interface WebSnapshotReaderViewProps {
     content_md: string
   }>
   highlights: WebHighlightQuote[]
+  graphAnchors?: GraphAnchorItem[]
   microBySection: Record<string, string>
   streamingSec: string | null
   translationItems: TranslatedBlockItem[] | null
@@ -44,6 +47,7 @@ export function WebSnapshotReaderView({
   snapshotHtml,
   blocks,
   highlights,
+  graphAnchors = [],
   microBySection,
   streamingSec,
   translationItems,
@@ -161,18 +165,69 @@ export function WebSnapshotReaderView({
         }
       }
     }
-  }, [snapshotHtml, highlights, translationMode, translationItems])
+
+    // 3. Paragraph-level Historical Graph Anchor Marginalia (Phase 3)
+    if (graphAnchors.length > 0) {
+      const domBlocks = Array.from(root.querySelectorAll('p, li, blockquote, h2, h3'))
+      for (const anc of graphAnchors) {
+        const needle = (anc.block_excerpt || '').replace(/\s+/g, ' ').trim().slice(0, 44).toLowerCase()
+        if (!needle) continue
+        const matched = domBlocks.find((el) => {
+          const elTxt = (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase()
+          return elTxt.includes(needle)
+        }) as HTMLElement | undefined
+        if (matched) {
+          const relBadge = t(`nebula.relations.${anc.relation_type}`)
+          const card = document.createElement('div')
+          card.className =
+            'my-2 rounded-xl border border-amber-300/80 bg-[#fffaf0]/95 px-3 py-2 text-xs text-[#4e2d3b] shadow-2xs select-none flex flex-wrap items-center justify-between gap-2'
+          const left = document.createElement('div')
+          left.className = 'space-y-0.5 min-w-0 flex-1'
+          const badge = document.createElement('span')
+          badge.className =
+            'inline-block rounded-md bg-[#fceef3] border border-rose-200 px-1.5 py-0.5 text-[10px] font-semibold text-[#9d174d] mr-1.5'
+          badge.textContent = `🔗 ${relBadge}`
+          const titleSpan = document.createElement('span')
+          titleSpan.className = 'font-semibold text-[#3d1e2b]'
+          titleSpan.textContent = `《${anc.related_title}》`
+          const expP = document.createElement('div')
+          expP.className = 'text-[11px] text-[#5e3646] leading-snug'
+          expP.textContent = anc.explanation_md
+          left.appendChild(badge)
+          left.appendChild(titleSpan)
+          left.appendChild(expP)
+
+          const link = document.createElement('a')
+          link.href = `/papers/${anc.related_paper_id}`
+          link.className =
+            'shrink-0 rounded-lg border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 no-underline'
+          link.textContent = t('reader.anchorsJump')
+          card.appendChild(left)
+          card.appendChild(link)
+          matched.insertAdjacentElement('afterend', card)
+        }
+      }
+    }
+  }, [snapshotHtml, highlights, graphAnchors, translationMode, translationItems, t])
 
   useEffect(() => {
     if (!scrollToQuoteRequest || !containerRef.current) return
+    const needle = scrollToQuoteRequest.quote.slice(0, 40).toLowerCase()
     const targetMark = Array.from(containerRef.current.querySelectorAll('mark.nebula-mark')).find(
       (el) =>
         (el as HTMLElement).dataset.quote
           ?.toLowerCase()
-          .includes(scrollToQuoteRequest.quote.slice(0, 40).toLowerCase()),
+          .includes(needle),
     )
     if (targetMark) {
       targetMark.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      return
+    }
+    const targetPara = Array.from(containerRef.current.querySelectorAll('p, li, blockquote, h2, h3')).find(
+      (el) => (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase().includes(needle),
+    )
+    if (targetPara) {
+      targetPara.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }
   }, [scrollToQuoteRequest])
 
@@ -359,6 +414,7 @@ export function WebSnapshotReaderView({
         >
           {blocks.map((blk) => {
             const trItem = translationMap[blk.id]
+            const blkAnchors = graphAnchors.filter((a) => a.anchor_block_id === blk.id)
             return (
               <div key={blk.id} className="space-y-1">
                 <p
@@ -375,6 +431,27 @@ export function WebSnapshotReaderView({
                     {trItem.translated}
                   </div>
                 )}
+                {blkAnchors.map((anc) => (
+                  <div
+                    key={anc.edge_id}
+                    className="rounded-xl border border-amber-300/80 bg-[#fffaf0]/95 px-3 py-2 text-xs text-[#4e2d3b] flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="space-y-0.5 flex-1 min-w-0">
+                      <span className="inline-flex items-center gap-1 rounded-md bg-[#fceef3] border border-rose-200 px-1.5 py-0.5 text-[10px] font-semibold text-[#9d174d] mr-1.5">
+                        <Link2 className="h-2.5 w-2.5" />
+                        {t(`nebula.relations.${anc.relation_type}`)}
+                      </span>
+                      <span className="font-semibold text-[#3d1e2b]">《{anc.related_title}》</span>
+                      <p className="text-[11px] text-[#5e3646]">{anc.explanation_md}</p>
+                    </div>
+                    <Link
+                      to={`/papers/${anc.related_paper_id}`}
+                      className="shrink-0 rounded-lg border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100"
+                    >
+                      {t('reader.anchorsJump')}
+                    </Link>
+                  </div>
+                ))}
               </div>
             )
           })}

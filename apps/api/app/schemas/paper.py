@@ -52,6 +52,7 @@ class PaperDetailResponse(PaperListItem):
     reader_snapshot_html: str | None = None
     blocks: list[PaperBlockOut] = []
     artifacts: list[PaperArtifactOut] = []
+    graph_anchors: list[dict] = Field(default_factory=list)
 
 
 class ImportByUrlRequest(BaseModel):

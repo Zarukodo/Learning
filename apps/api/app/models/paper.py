@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base, JSONType, VectorType
@@ -46,6 +46,17 @@ class Paper(Base):
     structure_embedding_model: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
     domain_space_version: Mapped[int] = mapped_column(Integer, default=1)
     structure_space_version: Mapped[int] = mapped_column(Integer, default=1)
+
+    # Phase 3 Nebula 2D map coordinates & cluster assignments
+    nebula_x: Mapped[float | None] = mapped_column(Float, nullable=True)
+    nebula_y: Mapped[float | None] = mapped_column(Float, nullable=True)
+    nebula_struct_x: Mapped[float | None] = mapped_column(Float, nullable=True)
+    nebula_struct_y: Mapped[float | None] = mapped_column(Float, nullable=True)
+    nebula_hybrid_x: Mapped[float | None] = mapped_column(Float, nullable=True)
+    nebula_hybrid_y: Mapped[float | None] = mapped_column(Float, nullable=True)
+    nebula_cluster_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    nebula_struct_cluster_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    nebula_hybrid_cluster_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(

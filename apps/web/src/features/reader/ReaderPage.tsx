@@ -5,12 +5,18 @@ import {
   Anchor,
   ArrowLeft,
   Bookmark,
+  Check,
+  FlaskConical,
+  HelpCircle,
   Layers,
+  Lightbulb,
   Loader2,
+  MapPin,
   MessageSquarePlus,
   Microscope,
   Play,
   RefreshCw,
+  ScanSearch,
   Send,
   Sparkles,
   Trash2,
@@ -21,7 +27,9 @@ import { MarkdownMath } from '../../components/MarkdownMath'
 import { MermaidDiagram } from '../../components/MermaidDiagram'
 import { useAuthStore } from '../../stores/authStore'
 import { useI18nStore } from '../../stores/i18nStore'
+import { useNebulaStore } from '../../stores/nebulaStore'
 import { useSpatialStore } from '../../stores/spatialStore'
+import { GraphAnchorItem } from '../nebula/types'
 import {
   NormalizedRect,
   PdfHighlightItem,
@@ -76,6 +84,7 @@ interface PaperDetail {
   parse_error: string | null
   blocks: PaperBlock[]
   artifacts: PaperArtifact[]
+  graph_anchors?: GraphAnchorItem[]
 }
 
 interface ChatMessage {
@@ -108,6 +117,9 @@ export function ReaderPage() {
   const navigate = useNavigate()
   const { user } = useAuthStore()
   const { locale, t } = useI18nStore()
+  const readerAnchorGuideDismissed = useNebulaStore((s) => s.readerAnchorGuideDismissed)
+  const markReaderAnchorGuideDismissed = useNebulaStore((s) => s.markReaderAnchorGuideDismissed)
+  const [anchorGuideOpen, setAnchorGuideOpen] = useState(() => !readerAnchorGuideDismissed)
 
   const [paper, setPaper] = useState<PaperDetail | null>(null)
   const [loading, setLoading] = useState(true)
@@ -119,6 +131,11 @@ export function ReaderPage() {
   const [macroLoading, setMacroLoading] = useState(false)
   const [anchorArtifact, setAnchorArtifact] = useState<PaperArtifact | null>(null)
   const [anchorLoading, setAnchorLoading] = useState(false)
+  const [graphAnchors, setGraphAnchors] = useState<GraphAnchorItem[]>([])
+  const [deepScanLoading, setDeepScanLoading] = useState(false)
+  const [deepScanNote, setDeepScanNote] = useState('')
+  const autoScanAttemptedRef = useRef<Record<string, boolean>>({})
+  const [savedInsightIdxMap, setSavedInsightIdxMap] = useState<Record<number, boolean>>({})
 
   // Micro per-section or per-page streaming cache
   const [microCache, setMicroCache] = useState<Record<string, string>>({})
@@ -161,6 +178,7 @@ export function ReaderPage() {
 
       const anchors = data.artifacts.find((a) => a.layer_type === 'memory_anchors') || null
       setAnchorArtifact(anchors)
+      setGraphAnchors(data.graph_anchors || [])
 
       const microMap: Record<string, string> = {}
       const transMap: Record<string, TranslatedBlockItem[]> = {}
@@ -176,6 +194,28 @@ export function ReaderPage() {
 
       if (data.parse_status === 'ready' && !macro) {
         triggerMacro(false, data.id)
+      }
+      const alreadyDeepScanned = Boolean(anchors?.content_json?.deep_scanned)
+      if (
+        data.parse_status === 'ready' &&
+        !alreadyDeepScanned &&
+        !(data.graph_anchors && data.graph_anchors.length > 0) &&
+        !autoScanAttemptedRef.current[data.id]
+      ) {
+        autoScanAttemptedRef.current[data.id] = true
+        void apiFetch<{ anchors: GraphAnchorItem[]; note?: string }>(
+          `/api/v1/papers/${data.id}/anchors/deep-scan?auto=true&force=false`,
+          { method: 'POST' },
+        )
+          .then((res) => {
+            if (res.anchors && res.anchors.length > 0) {
+              setGraphAnchors(res.anchors)
+            }
+            if (res.note) {
+              setDeepScanNote(res.note)
+            }
+          })
+          .catch(() => {})
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t('reader.loadContentError'))
@@ -295,6 +335,62 @@ export function ReaderPage() {
       setError(err instanceof Error ? err.message : t('reader.anchorsError'))
     } finally {
       setAnchorLoading(false)
+    }
+  }
+
+  const triggerDeepScan = async (force = true) => {
+    if (!id) return
+    setDeepScanLoading(true)
+    setError('')
+    try {
+      const res = await apiFetch<{ anchors: GraphAnchorItem[]; note: string }>(
+        `/api/v1/papers/${id}/anchors/deep-scan?force=${force}`,
+        { method: 'POST' },
+      )
+      setGraphAnchors(res.anchors || [])
+      setDeepScanNote(res.note || '')
+      const refreshed = await apiFetch<PaperDetail>(`/api/v1/papers/${id}`)
+      setPaper(refreshed)
+      const anchors = refreshed.artifacts.find((a) => a.layer_type === 'memory_anchors') || null
+      setAnchorArtifact(anchors)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('reader.anchorsError'))
+    } finally {
+      setDeepScanLoading(false)
+    }
+  }
+
+  const handleJumpToGraphAnchor = (anc: GraphAnchorItem) => {
+    setFocusLayer('micro')
+    if (paper?.has_pdf && anc.page_number) {
+      setPdfJumpReq({ page: anc.page_number, seq: Date.now() })
+    } else if (anc.block_excerpt) {
+      setWebJumpReq({ quote: anc.block_excerpt, seq: Date.now() })
+    }
+  }
+
+  const saveReplyAsInsightCard = async (replyMd: string, msgIdx: number) => {
+    if (!paper) return
+    const titleSnippet = activeQuote
+      ? `${paper.title.slice(0, 26)}：${activeQuote.slice(0, 24)}`
+      : `${paper.title.slice(0, 36)} — ${t('reader.insightTitleSuffix')}`
+    try {
+      await apiFetch('/api/v1/insights', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: titleSnippet,
+          card_type: 'reading_insight',
+          content_md: activeQuote ? `> ${activeQuote}\n\n${replyMd}` : replyMd,
+          content_json: {
+            quote: activeQuote || null,
+            block_id: activeBlockId,
+          },
+          source_paper_ids: [paper.id],
+        }),
+      })
+      setSavedInsightIdxMap((prev) => ({ ...prev, [msgIdx]: true }))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('common.unknownError'))
     }
   }
 
@@ -730,6 +826,23 @@ export function ReaderPage() {
             ))}
           </div>
 
+          <button
+            type="button"
+            onClick={() => {
+              useNebulaStore.getState().setSlotA({
+                id: paper.id,
+                title: paper.title,
+                primary_discipline: paper.primary_discipline,
+                lifecycle_stage: paper.lifecycle_stage,
+              })
+              navigate(`/collision?a=${encodeURIComponent(paper.id)}`)
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#c59b48]/45 bg-[#fffaf0] px-3 py-1.5 text-xs font-medium text-[#8f6318] hover:bg-amber-100/60 shadow-sm"
+          >
+            <FlaskConical className="h-3.5 w-3.5 text-[#d6336c]" />
+            {t('reader.bringToCollision')}
+          </button>
+
           {paper.source_url && (
             <a
               href={paper.source_url}
@@ -883,30 +996,131 @@ export function ReaderPage() {
             </div>
           )}
 
-          {/* Layer 2: Personal Memory Anchors */}
+          {/* Layer 2: Personal Memory Anchors (Upgraded with GraphAnchorService Paragraph Links) */}
           {focusLayer === 'anchors' && (
             <div className="salon-surface rounded-3xl p-6 space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="font-serif-display text-base font-bold text-[#3d1e2b]">{t('reader.anchorsTitle')}</h2>
                   <p className="text-xs text-[#7d5a68] mt-0.5">
                     {t('reader.anchorsDesc')}
                   </p>
                 </div>
-                <button
-                  onClick={triggerAnchors}
-                  disabled={anchorLoading}
-                  className="inline-flex items-center gap-1 rounded-xl border border-[#c59b48]/35 bg-white px-3 py-1.5 text-xs text-[#4e2d3b] hover:bg-rose-50 shadow-sm"
-                >
-                  <RefreshCw className={`h-3 w-3 ${anchorLoading ? 'animate-spin' : ''}`} />
-                  {t('reader.anchorsRegenerate')}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => triggerDeepScan(true)}
+                    disabled={deepScanLoading || anchorLoading}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:brightness-105 disabled:opacity-40"
+                  >
+                    {deepScanLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ScanSearch className="h-3.5 w-3.5" />
+                    )}
+                    {t('reader.anchorsDeepScanBtn')}
+                  </button>
+                  <button
+                    onClick={triggerAnchors}
+                    disabled={anchorLoading || deepScanLoading}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#c59b48]/35 bg-white px-3 py-1.5 text-xs text-[#4e2d3b] hover:bg-rose-50 shadow-sm"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${anchorLoading ? 'animate-spin' : ''}`} />
+                    {t('reader.anchorsRegenerate')}
+                  </button>
+                </div>
               </div>
 
-              {anchorLoading ? (
+              {/* Plain-Language Explainer: How Paragraph-Level Cross-Referencing Works (Open on first visit) */}
+              <div className="rounded-2xl border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-xs text-sky-950 space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAnchorGuideOpen((prev) => {
+                      if (prev) markReaderAnchorGuideDismissed()
+                      return !prev
+                    })
+                  }}
+                  className="w-full font-bold flex items-center justify-between gap-2 text-sky-900 text-left"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <HelpCircle className="h-3.5 w-3.5 text-sky-700 shrink-0" />
+                    <span>{t('reader.anchorsHowItWorksTitle')}</span>
+                  </span>
+                  <span className="text-[10px] font-medium text-sky-700">
+                    {anchorGuideOpen ? '▲' : '▼'}
+                  </span>
+                </button>
+                {anchorGuideOpen && (
+                  <p className="text-[11px] leading-relaxed text-[#4e2d3b]">
+                    {t('reader.anchorsHowItWorksBody')}
+                  </p>
+                )}
+              </div>
+
+              {deepScanNote && graphAnchors.length === 0 && (
+                <div className="rounded-xl border border-[#c59b48]/35 bg-[#fffaf0] px-3.5 py-2.5 text-[11px] text-[#754f11] leading-relaxed">
+                  {deepScanNote}
+                </div>
+              )}
+
+              {anchorLoading || deepScanLoading ? (
                 <div className="py-10 text-center text-sm text-[#7d5a68]">
                   <Loader2 className="h-6 w-6 animate-spin text-[#d6336c] mx-auto mb-2" />
-                  {t('reader.anchorsGenerating')}
+                  {deepScanLoading ? t('reader.anchorsDeepScanning') : t('reader.anchorsGenerating')}
+                </div>
+              ) : graphAnchors.length > 0 ? (
+                <div className="space-y-3">
+                  {graphAnchors.map((anc) => (
+                    <div
+                      key={anc.edge_id}
+                      className="rounded-2xl border border-[#c59b48]/35 bg-white/95 p-4 space-y-2 shadow-sm"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-full bg-sky-100 border border-sky-200 px-2 py-0.5 text-[10px] font-semibold text-sky-800">
+                            {t('reader.anchorsParagraphTag')}
+                          </span>
+                          <span className="rounded-full bg-[#fceef3] border border-rose-200 px-2.5 py-0.5 text-[11px] font-semibold text-[#9d174d]">
+                            {t(`nebula.relations.${anc.relation_type}`)}
+                          </span>
+                          {anc.section_path && (
+                            <span className="rounded-md bg-[#fffaf0] border border-[#c59b48]/30 px-2 py-0.5 text-[10px] text-[#8f6318]">
+                              {anc.section_path}
+                              {anc.page_number ? ` · p.${anc.page_number}` : ''}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {(anc.page_number || anc.block_excerpt) && (
+                            <button
+                              type="button"
+                              onClick={() => handleJumpToGraphAnchor(anc)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-[#9a6b1b] hover:text-[#d6336c]"
+                            >
+                              <MapPin className="h-3 w-3" />
+                              {t('reader.anchorsLocatePara')}
+                            </button>
+                          )}
+                          <Link
+                            to={`/papers/${anc.related_paper_id}`}
+                            className="text-xs font-semibold text-sky-700 hover:underline"
+                          >
+                            {t('reader.anchorsJump')}
+                          </Link>
+                        </div>
+                      </div>
+                      <div className="font-serif-display text-sm font-bold text-[#3d1e2b]">
+                        《{anc.related_title}》
+                      </div>
+                      {anc.block_excerpt && (
+                        <div className="rounded-xl bg-[#fceef3]/60 border border-rose-200/70 px-3 py-1.5 text-[11px] text-[#5b1831] italic line-clamp-2">
+                          “{anc.block_excerpt}”
+                        </div>
+                      )}
+                      <p className="text-xs text-[#5e3646] leading-relaxed">{anc.explanation_md}</p>
+                    </div>
+                  ))}
                 </div>
               ) : anchorArtifact?.content_json?.anchors?.length ? (
                 <div className="space-y-3">
@@ -916,9 +1130,14 @@ export function ReaderPage() {
                       className="rounded-2xl border border-[#c59b48]/30 bg-white/90 p-4 space-y-1.5 shadow-sm"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="rounded-full bg-[#fceef3] border border-rose-200 px-2.5 py-0.5 text-[11px] font-medium text-[#9d174d]">
-                          {anc.relation}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded-full bg-[#fffaf0] border border-[#c59b48]/35 px-2 py-0.5 text-[10px] font-semibold text-[#8f6318]">
+                            {t('reader.anchorsOverviewTag')}
+                          </span>
+                          <span className="rounded-full bg-[#fceef3] border border-rose-200 px-2.5 py-0.5 text-[11px] font-medium text-[#9d174d]">
+                            {anc.relation}
+                          </span>
+                        </div>
                         <Link
                           to={`/papers/${anc.related_paper_id}`}
                           className="text-xs font-medium text-sky-700 hover:underline"
@@ -932,8 +1151,20 @@ export function ReaderPage() {
                   ))}
                 </div>
               ) : (
-                <div className="rounded-2xl border border-[#c59b48]/25 bg-white/80 p-5 text-xs text-[#5e3646] leading-relaxed">
-                  {anchorArtifact?.content_md || t('reader.anchorsEmpty')}
+                <div className="rounded-2xl border border-[#c59b48]/25 bg-white/80 p-5 text-xs text-[#5e3646] leading-relaxed space-y-3">
+                  <p>{deepScanNote || anchorArtifact?.content_md || t('reader.anchorsEmpty')}</p>
+                  {paper.lifecycle_stage === 'stardust' && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#c59b48]/20">
+                      <span className="text-[11px] text-[#7d5a68]">{t('reader.anchorsQuickPromoteTip')}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleLifecycleChange('star')}
+                        className="rounded-xl bg-[#d6336c] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#be185d]"
+                      >
+                        {t('reader.markAsStarBtn')}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -946,6 +1177,7 @@ export function ReaderPage() {
                 <PdfReaderView
                   paperId={paper.id}
                   highlights={pdfHighlights}
+                  graphAnchors={graphAnchors}
                   microByPage={microCache}
                   streamingPageKey={microStreamingKey}
                   translationsByPage={pdfTranslationsForCurrentLang}
@@ -984,6 +1216,7 @@ export function ReaderPage() {
                   externalId={paper.external_id}
                   sourceUrl={paper.source_url}
                   blocks={paper.blocks}
+                  graphAnchors={graphAnchors}
                   microMd={microCache['影片逐字稿內容']}
                   isStreamingMicro={microStreamingKey === '影片逐字稿內容'}
                   translationItems={activeAllOrScopeTranslations}
@@ -1012,6 +1245,7 @@ export function ReaderPage() {
                   snapshotHtml={paper.reader_snapshot_html}
                   blocks={paper.blocks}
                   highlights={webHighlights}
+                  graphAnchors={graphAnchors}
                   microBySection={microCache}
                   streamingSec={microStreamingKey}
                   translationItems={activeAllOrScopeTranslations}
@@ -1099,7 +1333,23 @@ export function ReaderPage() {
                       <>
                         <MarkdownMath content={m.content || '...'} />
                         {m.content && !chatStreaming && (
-                          <div className="mt-2 pt-2 border-t border-[#c59b48]/20 flex justify-end">
+                          <div className="mt-2 pt-2 border-t border-[#c59b48]/20 flex flex-wrap items-center justify-end gap-3">
+                            {savedInsightIdxMap[idx] ? (
+                              <Link
+                                to="/nebula"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-700 hover:underline"
+                              >
+                                <Check className="h-3 w-3" /> {t('reader.savedToNebulaLink')}
+                              </Link>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => saveReplyAsInsightCard(m.content, idx)}
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-purple-700 hover:text-purple-900"
+                              >
+                                <Lightbulb className="h-3 w-3" /> {t('reader.saveReplyAsInsight')}
+                              </button>
+                            )}
                             <button
                               onClick={() =>
                                 saveNote('qa_note', m.content, activeBlockId, activeNoteMeta)

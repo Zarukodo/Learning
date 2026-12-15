@@ -6,10 +6,11 @@ import zipfile
 from urllib.parse import urlparse
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.storage import storage_backend
+from app.models.nebula import GraphEdge, InsightCard
 from app.models.paper import Paper, PaperArtifact, PaperBlock
 from app.services.doc_parser import (
     DocumentParseError,
@@ -713,10 +714,23 @@ async def build_markdown_vault_zip(db: AsyncSession, user_id: str) -> bytes:
         select(Paper).where(Paper.user_id == user_id).order_by(Paper.created_at.desc())
     )
     papers = list(papers_res.scalars().all())
+    papers_by_id = {p.id: p for p in papers}
+    paper_filenames = {p.id: f"{_slugify(p.title)}_{p.id[:8]}.md" for p in papers}
+
+    insights_res = await db.execute(
+        select(InsightCard).where(InsightCard.user_id == user_id).order_by(InsightCard.created_at.desc())
+    )
+    insights = list(insights_res.scalars().all())
+    insight_filenames = {c.id: f"{_slugify(c.title)}_{c.id[:8]}.md" for c in insights}
+
+    edges_res = await db.execute(
+        select(GraphEdge).where(GraphEdge.user_id == user_id).order_by(GraphEdge.created_at.desc())
+    )
+    edges = list(edges_res.scalars().all())
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        index_lines = ["# LearningLibrary 匯出筆記\n"]
+        index_lines = ["# LearningLibrary 匯出筆記\n", "## 文獻庫 (Papers)\n"]
         for p in papers:
             arts_res = await db.execute(
                 select(PaperArtifact)
@@ -724,8 +738,8 @@ async def build_markdown_vault_zip(db: AsyncSession, user_id: str) -> bytes:
                 .order_by(PaperArtifact.created_at)
             )
             artifacts = list(arts_res.scalars().all())
-            safe_name = f"{_slugify(p.title)}_{p.id[:8]}.md"
-            index_lines.append(f"- [[{safe_name}]] — {p.title} (`{p.lifecycle_stage}`)")
+            safe_name = paper_filenames[p.id]
+            index_lines.append(f"- [[papers/{safe_name}]] — {p.title} (`{p.lifecycle_stage}`)")
 
             authors_yaml = ", ".join(f'"{a}"' for a in (p.authors or []))
             frontmatter = (
@@ -754,7 +768,73 @@ async def build_markdown_vault_zip(db: AsyncSession, user_id: str) -> bytes:
                 elif art.layer_type in ("user_highlight", "qa_note"):
                     sections.append(f"## 個人筆記 ({art.layer_type})\n{art.content_md}\n")
 
+            paper_edges = [
+                e
+                for e in edges
+                if (e.source_node_type == "paper" and e.source_node_id == p.id)
+                or (e.target_node_type == "paper" and e.target_node_id == p.id)
+            ]
+            if paper_edges:
+                edge_lines = ["## 知識關聯圖連線 (Graph Links)"]
+                for e in paper_edges:
+                    other_type = (
+                        e.target_node_type if e.source_node_id == p.id else e.source_node_type
+                    )
+                    other_id = e.target_node_id if e.source_node_id == p.id else e.source_node_id
+                    if other_type == "paper" and other_id in papers_by_id:
+                        target_ref = f"[[papers/{paper_filenames[other_id]}]] ({papers_by_id[other_id].title})"
+                    elif other_type == "insight_card" and other_id in insight_filenames:
+                        target_ref = f"[[insights/{insight_filenames[other_id]}]]"
+                    else:
+                        target_ref = other_id
+                    edge_lines.append(
+                        f"- **[{e.relation_type}]** {target_ref}"
+                        + (f" — {e.explanation_md}" if e.explanation_md else "")
+                    )
+                sections.append("\n".join(edge_lines) + "\n")
+
             zf.writestr(f"papers/{safe_name}", "\n".join(sections))
+
+        if insights:
+            index_lines.append("\n## 想法卡片 (Insight Cards)\n")
+            for card in insights:
+                c_name = insight_filenames[card.id]
+                index_lines.append(f"- [[insights/{c_name}]] — {card.title} (`{card.card_type}`)")
+
+                src_ids = list((card.content_json or {}).get("source_paper_ids") or [])
+                for e in edges:
+                    if (
+                        e.source_node_type == "insight_card"
+                        and e.source_node_id == card.id
+                        and e.target_node_type == "paper"
+                        and e.target_node_id not in src_ids
+                    ):
+                        src_ids.append(e.target_node_id)
+
+                src_yaml = ", ".join(f'"{pid}"' for pid in src_ids)
+                c_frontmatter = (
+                    "---\n"
+                    f'id: "{card.id}"\n'
+                    f'title: "{card.title.replace(chr(34), "")}"\n'
+                    f'card_type: "{card.card_type}"\n'
+                    f"source_papers: [{src_yaml}]\n"
+                    f'created_at: "{card.created_at.isoformat()}"\n'
+                    "---\n\n"
+                )
+                c_sections = [c_frontmatter, f"# {card.title}\n"]
+                if src_ids:
+                    link_lines = ["## 來源論文 (Collided From)"]
+                    for pid in src_ids:
+                        if pid in papers_by_id:
+                            link_lines.append(
+                                f"- [[papers/{paper_filenames[pid]}]] — {papers_by_id[pid].title}"
+                            )
+                        else:
+                            link_lines.append(f"- `{pid}`")
+                    c_sections.append("\n".join(link_lines) + "\n")
+                if card.content_md:
+                    c_sections.append(card.content_md + "\n")
+                zf.writestr(f"insights/{c_name}", "\n".join(c_sections))
 
         zf.writestr("INDEX.md", "\n".join(index_lines))
     return buf.getvalue()

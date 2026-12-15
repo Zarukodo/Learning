@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Languages, Loader2, Microscope, Play } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Languages, Link2, Loader2, Microscope, Play } from 'lucide-react'
 import { LanguagePicker } from '../../components/LanguagePicker'
 import { MarkdownMath } from '../../components/MarkdownMath'
 import { useI18nStore } from '../../stores/i18nStore'
+import { GraphAnchorItem } from '../nebula/types'
 import { TranslatedBlockItem } from './PdfReaderView'
 
 interface TranscriptBlock {
@@ -20,6 +22,7 @@ interface VideoTranscriptViewProps {
   externalId: string | null
   sourceUrl: string | null
   blocks: TranscriptBlock[]
+  graphAnchors?: GraphAnchorItem[]
   microMd?: string
   isStreamingMicro: boolean
   translationItems: TranslatedBlockItem[] | null
@@ -56,6 +59,7 @@ export function VideoTranscriptView({
   externalId,
   sourceUrl,
   blocks,
+  graphAnchors = [],
   microMd,
   isStreamingMicro,
   translationItems,
@@ -281,6 +285,29 @@ export function VideoTranscriptView({
                       {trText}
                     </p>
                   )}
+                  {graphAnchors
+                    .filter((a) => a.anchor_block_id === blk.id)
+                    .map((anc) => (
+                      <div
+                        key={anc.edge_id}
+                        className="mt-1 rounded-xl border border-amber-300/80 bg-[#fffaf0]/95 px-2.5 py-1.5 text-[11px] flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div className="flex-1 min-w-0">
+                          <span className="inline-flex items-center gap-1 rounded bg-[#fceef3] px-1.5 py-0.5 text-[10px] font-semibold text-[#9d174d] mr-1">
+                            <Link2 className="h-2.5 w-2.5" />
+                            {t(`nebula.relations.${anc.relation_type}`)}
+                          </span>
+                          <span className="font-semibold text-[#3d1e2b]">《{anc.related_title}》</span>
+                          <span className="text-[#5e3646] ml-1">{anc.explanation_md}</span>
+                        </div>
+                        <Link
+                          to={`/papers/${anc.related_paper_id}`}
+                          className="shrink-0 text-sky-700 font-semibold hover:underline"
+                        >
+                          {t('reader.anchorsJump')}
+                        </Link>
+                      </div>
+                    ))}
                 </div>
               </div>
             )

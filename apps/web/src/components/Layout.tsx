@@ -1,10 +1,11 @@
 import { Link, Outlet, useLocation } from 'react-router-dom'
-import { BookOpen, ChevronDown, Compass, Cpu, Download, Eye, EyeOff, Loader2, LogOut, Sparkles } from 'lucide-react'
+import { BookOpen, ChevronDown, Compass, Cpu, Download, Eye, EyeOff, FlaskConical, Loader2, LogOut, Network, Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { apiDownloadBlob } from '../api/client'
 import { useAuthStore } from '../stores/authStore'
 import { useDiscoveryStore } from '../stores/discoveryStore'
 import { useI18nStore } from '../stores/i18nStore'
+import { useNebulaStore } from '../stores/nebulaStore'
 import { useSpatialStore } from '../stores/spatialStore'
 import { LocaleSwitcher } from './LocaleSwitcher'
 
@@ -69,6 +70,7 @@ export function Layout() {
 
   const handleLogout = () => {
     resetDiscovery()
+    useNebulaStore.getState().resetGuides()
     resetSpatial()
     logout()
   }
@@ -99,6 +101,7 @@ export function Layout() {
     <div className="min-h-screen flex flex-col">
       {/* Top Edge Hover Trigger + Gilded Pull-Tab Indicator */}
       <div
+        data-spatial-hud="true"
         onMouseEnter={showNav}
         className="fixed top-0 inset-x-0 z-40 h-5 flex justify-center pointer-events-auto"
       >
@@ -119,6 +122,7 @@ export function Layout() {
       {/* Auto-Hiding Top Navigation Bar */}
       <header
         ref={headerRef}
+        data-spatial-hud="true"
         onMouseEnter={showNav}
         onMouseLeave={scheduleHideNav}
         onFocus={showNav}
@@ -144,6 +148,14 @@ export function Layout() {
               <Link to="/library" className={navLinkClass(location.pathname.startsWith('/library') || location.pathname.startsWith('/papers'))}>
                 <BookOpen className="h-4 w-4" />
                 {t('nav.library')}
+              </Link>
+              <Link to="/nebula" className={navLinkClass(location.pathname.startsWith('/nebula'))}>
+                <Network className="h-4 w-4" />
+                {t('nav.nebula')}
+              </Link>
+              <Link to="/collision" className={navLinkClass(location.pathname.startsWith('/collision'))}>
+                <FlaskConical className="h-4 w-4" />
+                {t('nav.collision')}
               </Link>
               <Link to="/discovery" className={navLinkClass(location.pathname.startsWith('/discovery'))}>
                 {discoveryRunning ? (
@@ -202,6 +214,7 @@ export function Layout() {
 
       {/* Main Content Stage — smoothly fades out when user enters 3D Hall Roam Mode */}
       <main
+        data-functional-ui={!exploreMode ? 'true' : undefined}
         className={`flex-1 pt-4 transition-all duration-300 ${
           exploreMode ? 'opacity-0 pointer-events-none scale-[0.985]' : 'opacity-100'
         }`}

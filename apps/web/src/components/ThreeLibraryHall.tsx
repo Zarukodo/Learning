@@ -57,6 +57,8 @@ export type LibrarySceneMode =
   | 'library'
   | 'reader'
   | 'discovery'
+  | 'nebula'
+  | 'collision'
   | 'taste'
   | 'settings'
 
@@ -108,6 +110,8 @@ const CAMERA_PRESETS: Record<LibrarySceneMode, CameraTarget> = {
   library: { pos: [0.2, 2.3, 10.0], lookAt: [-0.4, 3.6, -13.0] },
   reader: { pos: [-0.6, 1.72, -0.5], lookAt: [-3.5, 0.95, -2.8] },
   discovery: { pos: [0, 1.95, -10.2], lookAt: [0, 1.9, -16.4] },
+  nebula: { pos: [0, 2.05, -9.8], lookAt: [0, 2.1, -16.0] },
+  collision: { pos: [-1.1, 1.82, -0.8], lookAt: [-3.5, 1.0, -2.8] },
   taste: { pos: [0.6, 1.78, 2.2], lookAt: [3.2, 0.95, -1.6] },
   settings: { pos: [-0.6, 1.78, 5.6], lookAt: [-3.2, 0.95, 2.6] },
 }
@@ -2264,6 +2268,8 @@ export function ThreeLibraryHall({
     let climbCooldown = 0
     let lastPointerLockExitAt = 0
     let suppressNextMouseUp = false
+    let mouseDownStartedInHall = false
+    let managedHallCursor = false
 
     const climbAnim: ClimbAnimState = {
       active: false,
@@ -2341,13 +2347,21 @@ export function ThreeLibraryHall({
     }
 
     const isInteractiveUiTarget = (target: EventTarget | null) => {
-      if (!(target instanceof HTMLElement)) return false
+      if (!(target instanceof Element)) return false
       return Boolean(
         target.closest(
-          'button, a, input, textarea, select, [role="button"], [data-spatial-hud="true"]',
+          'button, a, input, textarea, select, [role="button"], [data-spatial-hud="true"], [data-functional-ui="true"], header, nav',
         ),
       )
     }
+
+    const isHallInteractive = (s = useSpatialStore.getState()) =>
+      s.exploreMode &&
+      targetModeRef.current !== 'auth' &&
+      !s.tutorialOpen &&
+      !s.inspectedCatalogItem &&
+      !s.taxonomyOpen &&
+      s.exitDoorStep === null
 
     const onRequestLookLock = () => {
       const state = useSpatialStore.getState()
@@ -2374,17 +2388,11 @@ export function ThreeLibraryHall({
 
     const onKeyDown = (e: KeyboardEvent) => {
       const state = useSpatialStore.getState()
-      if (
-        isTypingFocused() ||
-        state.tutorialOpen ||
-        state.inspectedCatalogItem ||
-        state.taxonomyOpen ||
-        state.exitDoorStep !== null
-      ) {
+      if (isTypingFocused() || !isHallInteractive(state)) {
         return
       }
 
-      if (e.code === 'Tab' && state.exploreMode) {
+      if (e.code === 'Tab') {
         e.preventDefault()
         const nextMode = state.mouseMode === 'look' ? 'interact' : 'look'
         state.setMouseMode(nextMode)
@@ -2455,18 +2463,13 @@ export function ThreeLibraryHall({
       keysHeld.clear()
       shiftHoldTimer = 0
       hasLastMouse = false
+      mouseDownStartedInHall = false
     }
 
     const onMouseDown = (e: MouseEvent) => {
-      if (isInteractiveUiTarget(e.target)) return
       const state = useSpatialStore.getState()
-      if (
-        !state.exploreMode ||
-        state.tutorialOpen ||
-        state.inspectedCatalogItem ||
-        state.taxonomyOpen ||
-        state.exitDoorStep !== null
-      ) {
+      if (!isHallInteractive(state) || isInteractiveUiTarget(e.target)) {
+        mouseDownStartedInHall = false
         return
       }
 
@@ -2476,20 +2479,36 @@ export function ThreeLibraryHall({
         state.mouseMode === 'look' &&
         document.pointerLockElement !== renderer.domElement
       ) {
+        mouseDownStartedInHall = false
         suppressNextMouseUp = true
         tryAcquirePointerLock()
+        return
+      }
+
+      if (e.button === 0) {
+        mouseDownStartedInHall = true
       }
     }
 
     const onMouseMove = (e: MouseEvent) => {
-      cursorOverUi = isInteractiveUiTarget(e.target)
+      const state = useSpatialStore.getState()
+      if (!isHallInteractive(state)) {
+        cursorOverUi = true
+        hasLastMouse = false
+        pointer.x = 0
+        pointer.y = 0
+        mouseNdc.set(99, 99)
+        return
+      }
+
+      const overUi = state.mouseMode !== 'look' && isInteractiveUiTarget(e.target)
+      cursorOverUi = overUi
       rawCursorX = e.clientX
       rawCursorY = e.clientY
       pointer.x = (e.clientX / window.innerWidth - 0.5) * 2
       pointer.y = (e.clientY / window.innerHeight - 0.5) * 2
 
-      const state = useSpatialStore.getState()
-      if (state.exploreMode && state.mouseMode === 'look') {
+      if (state.mouseMode === 'look') {
         if (document.pointerLockElement === renderer.domElement) {
           camYaw -= e.movementX * 0.0024
           camPitch = Math.max(-1.42, Math.min(1.42, camPitch - e.movementY * 0.002))
@@ -2507,6 +2526,9 @@ export function ThreeLibraryHall({
           hasLastMouse = true
         }
         mouseNdc.set(0, 0)
+      } else if (overUi) {
+        hasLastMouse = false
+        mouseNdc.set(99, 99)
       } else {
         hasLastMouse = false
         mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1
@@ -2516,16 +2538,9 @@ export function ThreeLibraryHall({
 
     const onWheel = (e: WheelEvent) => {
       const state = useSpatialStore.getState()
-      if (
-        !state.exploreMode ||
-        state.tutorialOpen ||
-        state.inspectedCatalogItem ||
-        state.taxonomyOpen ||
-        state.exitDoorStep !== null
-      ) {
+      if (!isHallInteractive(state) || isInteractiveUiTarget(e.target)) {
         return
       }
-      if (isInteractiveUiTarget(e.target)) return
       camFov = Math.max(30, Math.min(64, camFov + e.deltaY * 0.025))
     }
 
@@ -2575,16 +2590,20 @@ export function ThreeLibraryHall({
     }
 
     const onMouseUp = (e: MouseEvent) => {
-      if (e.button !== 0 || isInteractiveUiTarget(e.target)) {
+      const startedInHall = mouseDownStartedInHall
+      mouseDownStartedInHall = false
+      const state = useSpatialStore.getState()
+      if (
+        e.button !== 0 ||
+        !startedInHall ||
+        !isHallInteractive(state) ||
+        isInteractiveUiTarget(e.target)
+      ) {
         suppressNextMouseUp = false
         return
       }
       if (suppressNextMouseUp) {
         suppressNextMouseUp = false
-        return
-      }
-      const state = useSpatialStore.getState()
-      if (state.tutorialOpen || state.inspectedCatalogItem || state.taxonomyOpen || state.exitDoorStep !== null) {
         return
       }
 
@@ -2741,6 +2760,14 @@ export function ThreeLibraryHall({
             document.exitPointerLock?.()
           }
         }
+      }
+
+      const hallInteractive = isHallInteractive(state)
+      if (!hallInteractive) {
+        keysHeld.clear()
+        mouseDownStartedInHall = false
+        pointer.x = 0
+        pointer.y = 0
       }
 
       if (climbCooldown > 0) climbCooldown -= dt
@@ -3059,16 +3086,10 @@ export function ThreeLibraryHall({
         motes.position.y = Math.sin(elapsed * 0.35) * 0.08
       }
 
-      // Raycasting in both Look mode (center crosshair) and Interact mode (pointer)
-      const isLookMode = exploring && state.mouseMode === 'look'
+      // Raycasting is ONLY active inside interactive 3D Hall Roam mode (completely dormant when any UI page or modal is active)
+      const isLookMode = hallInteractive && state.mouseMode === 'look'
       const activeNdc = isLookMode ? ZERO_NDC : mouseNdc
-      const canRaycast =
-        !state.tutorialOpen &&
-        !state.inspectedCatalogItem &&
-        !state.taxonomyOpen &&
-        state.exitDoorStep === null &&
-        (exploring || !cursorOverUi) &&
-        Math.abs(activeNdc.x) <= 1
+      const canRaycast = hallInteractive && !cursorOverUi && Math.abs(activeNdc.x) <= 1
 
       let nextHovered: HoveredRef = null
       if (canRaycast) {
@@ -3138,13 +3159,20 @@ export function ThreeLibraryHall({
       }
       hoveredRef = nextHovered
       if (isLookMode) {
+        managedHallCursor = true
         document.documentElement.style.cursor = 'none'
         document.body.style.cursor = 'none'
         renderer.domElement.style.cursor = 'none'
-      } else {
+      } else if (hallInteractive) {
+        managedHallCursor = true
         document.documentElement.style.cursor = ''
         document.body.style.cursor = nextHovered ? 'pointer' : ''
         renderer.domElement.style.cursor = nextHovered ? 'pointer' : ''
+      } else if (managedHallCursor) {
+        managedHallCursor = false
+        document.documentElement.style.cursor = ''
+        document.body.style.cursor = ''
+        renderer.domElement.style.cursor = ''
       }
 
       leftBooksHandle?.updateHover(

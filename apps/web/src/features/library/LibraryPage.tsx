@@ -16,6 +16,7 @@ import {
   FolderKanban,
   LayoutGrid,
   Library,
+  Network,
 } from 'lucide-react'
 import { apiFetch } from '../../api/client'
 import { useAuthStore } from '../../stores/authStore'
@@ -222,6 +223,13 @@ export function LibraryPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          <Link
+            to="/nebula"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#d6336c]/35 bg-[#fceef3] px-3 py-1.5 text-xs font-semibold text-[#9d174d] shadow-sm hover:bg-rose-100 transition"
+          >
+            <Network className="h-3.5 w-3.5 text-[#d6336c]" />
+            {t('nav.nebula')}
+          </Link>
           <button
             type="button"
             onClick={() => useSpatialStore.getState().setTaxonomyOpen(true)}
