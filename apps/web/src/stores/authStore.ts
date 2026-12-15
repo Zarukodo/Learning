@@ -6,6 +6,9 @@ export interface UserProfileMe {
   id: string
   email: string
   display_name: string
+  avatar_url?: string | null
+  has_password?: boolean
+  google_linked?: boolean
   onboarding_completed: boolean
   interest_domains: string[]
   familiar_domains: string[]

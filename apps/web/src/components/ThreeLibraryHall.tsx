@@ -26,17 +26,19 @@ import {
   createAubussonRugTexture,
   createBrushedBrassPBR,
   createCarvedFriezePanelPBR,
+  createCelestialGlobeTexture,
   createChineseMoonWindowTexture,
   createChineseScrollTexture,
   createCreamUpholsteryPBR,
   createDarkEspressoWoodPBR,
   createDarkSlateStonePBR,
   createDustParticleTexture,
+  createEnamelBlueMeridianTexture,
   createFireplaceFlameMaterial,
   createFloralPillowTexture,
-  createFresnelCoreMaterial,
   createGlassDomeSkyTexture,
   createHoneyWalnutPBR,
+  createLuopanDialTexture,
   createMarquetryWoodPBR,
   createPolishedHardwoodFloorPBR,
   createWoodBalusterPanelTexture,
@@ -1972,29 +1974,130 @@ export function ThreeLibraryHall({
 
     const stationHitMeshes: THREE.Mesh[] = []
     const animatedProps: {
-      armillary?: THREE.Group
-      compassNeedle?: THREE.Mesh
-      gears?: THREE.Mesh[]
+      celestialGlobe?: THREE.Mesh
+      celestialGlobeAssembly?: THREE.Group
+      compassNeedle?: THREE.Object3D
+      robot?: {
+        group: THREE.Group
+        head: THREE.Group
+        rightArm: THREE.Group
+        baseY: number
+      }
     } = {}
 
-    const mapRingMat = new THREE.MeshStandardMaterial({
-      color: '#d4af57',
-      emissive: '#b88828',
-      emissiveIntensity: 0.25,
-      roughness: 0.18,
-      metalness: 0.9,
-    })
-    const mapCoreMat = createFresnelCoreMaterial()
-    const compassRimMat = brassMat.clone()
-    const compassNeedleMat = new THREE.MeshStandardMaterial({
-      color: '#9d2b3b',
-      emissive: '#7a1c28',
-      emissiveIntensity: 0.15,
-      roughness: 0.25,
-      metalness: 0.35,
-    })
-    const workbenchGearMat = brassMat.clone()
-    const workbenchCrystalMat = crystalMat.clone()
+    const luopanTex = createLuopanDialTexture()
+    const celestialGlobeTex = createCelestialGlobeTexture()
+    const enamelBlueTex = createEnamelBlueMeridianTexture()
+    disposables.push(luopanTex, celestialGlobeTex, enamelBlueTex)
+
+    const mapGoldMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#dbb14c',
+        emissive: '#8c6216',
+        emissiveIntensity: 0.18,
+        roughness: 0.24,
+        metalness: 0.88,
+      }),
+    )
+    const mapBlueEnamelMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: enamelBlueTex,
+        color: '#ffffff',
+        emissive: '#0f2254',
+        emissiveIntensity: 0.18,
+        roughness: 0.24,
+        metalness: 0.32,
+      }),
+    )
+    const mapGlobeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: celestialGlobeTex,
+        color: '#ffffff',
+        emissive: '#7a5414',
+        emissiveIntensity: 0.22,
+        roughness: 0.28,
+        metalness: 0.72,
+      }),
+    )
+
+    const compassRimMat = trackMat(brassMat.clone())
+    const compassNeedleMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#c81e1e',
+        emissive: '#7f1d1d',
+        emissiveIntensity: 0.22,
+        roughness: 0.28,
+        metalness: 0.35,
+      }),
+    )
+    const luopanTopMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: luopanTex,
+        color: '#ffffff',
+        emissive: '#593e0c',
+        emissiveIntensity: 0.12,
+        roughness: 0.34,
+        metalness: 0.52,
+      }),
+    )
+    const luopanSilverMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#e2e8f0',
+        roughness: 0.22,
+        metalness: 0.85,
+      }),
+    )
+    const luopanGlassMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.22,
+        roughness: 0.06,
+        metalness: 0.08,
+        depthWrite: false,
+      }),
+    )
+
+    const workbenchBrassMat = trackMat(brassMat.clone())
+    const robotBodyMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#efe5d3',
+        roughness: 0.3,
+        metalness: 0.38,
+      }),
+    )
+    const robotJointMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#3b2d26',
+        roughness: 0.45,
+        metalness: 0.65,
+      }),
+    )
+    const robotVisorMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#121b26',
+        roughness: 0.14,
+        metalness: 0.45,
+      }),
+    )
+    const robotEyeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#7dd3fc',
+        emissive: '#38bdf8',
+        emissiveIntensity: 0.95,
+        roughness: 0.18,
+        metalness: 0.1,
+      }),
+    )
+    const robotAntennaMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#fde68a',
+        emissive: '#f59e0b',
+        emissiveIntensity: 0.85,
+        roughness: 0.2,
+        metalness: 0.25,
+      }),
+    )
     const taxonomyTrimMat = brassMat.clone()
     const taxonomyBookMat = new THREE.MeshStandardMaterial({
       color: '#6b252b',
@@ -2059,17 +2162,116 @@ export function ThreeLibraryHall({
     indexBoxTrim.position.set(0.36, 0.92, 4.6)
     scene.add(indexFolio1, indexFolio2, indexCardBox, indexBoxTrim)
 
-    // Landmark 2: 工作臺 ([-3.2, 2.6])
-    buildManorCabinetTable(-3.2, 2.6, 1.45, 0.82, workbenchGearMat, 0.78)
-    const gear1 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.2, 0.036, 8, 12)), workbenchGearMat)
-    gear1.rotation.x = Math.PI / 2
-    gear1.position.set(-3.2, 0.85, 2.6)
-    const gear2 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.14, 0.03, 8, 10)), workbenchCrystalMat)
-    gear2.position.set(-3.08, 0.99, 2.6)
-    scene.add(gear1, gear2)
-    animatedProps.gears = [gear1, gear2]
+    // Landmark 2: 工作臺 ([-3.2, 2.6]) — Mini Robot perched atop cabinet table
+    buildManorCabinetTable(-3.2, 2.6, 1.45, 0.82, workbenchBrassMat, 0.78)
+    const miniRobot = new THREE.Group()
+    miniRobot.position.set(-3.2, 0.78, 2.6)
+    miniRobot.rotation.y = 0.58
 
-    // Landmark 3: 品味羅盤 ([3.2, -1.6])
+    const robotPad = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.22, 0.23, 0.016, 24)), workbenchBrassMat)
+    robotPad.position.y = 0.008
+    robotPad.receiveShadow = true
+    miniRobot.add(robotPad)
+
+    // Legs & feet
+    const rFootGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.036, 0.12))
+    const rLegGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.032, 0.1, 12))
+    const rKneeGeo = trackGeo(new THREE.TorusGeometry(0.032, 0.009, 8, 16))
+    for (const sx of [-1, 1] as const) {
+      const foot = new THREE.Mesh(rFootGeo, robotJointMat)
+      foot.position.set(sx * 0.058, 0.034, 0.01)
+      foot.castShadow = true
+      const leg = new THREE.Mesh(rLegGeo, robotBodyMat)
+      leg.position.set(sx * 0.058, 0.1, 0)
+      leg.castShadow = true
+      const knee = new THREE.Mesh(rKneeGeo, workbenchBrassMat)
+      knee.rotation.x = Math.PI / 2
+      knee.position.set(sx * 0.058, 0.095, 0)
+      miniRobot.add(foot, leg, knee)
+    }
+
+    // Torso & glowing core chest screen
+    const rWaist = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.082, 0.075, 0.028, 16)), workbenchBrassMat)
+    rWaist.position.y = 0.155
+    const rTorso = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.2, 0.18, 0.14)), robotBodyMat)
+    rTorso.position.y = 0.255
+    rTorso.castShadow = true
+    const rChestScreen = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.13, 0.095, 0.015)), robotVisorMat)
+    rChestScreen.position.set(0, 0.255, 0.068)
+    const rChestRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.028, 0.006, 8, 20)), workbenchBrassMat)
+    rChestRing.position.set(0, 0.255, 0.077)
+    const rChestCore = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.021, 0.021, 0.01, 16)), robotEyeMat)
+    rChestCore.rotation.x = Math.PI / 2
+    rChestCore.position.set(0, 0.255, 0.077)
+    const rCollar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.072, 0.026, 16)), workbenchBrassMat)
+    rCollar.position.y = 0.355
+    miniRobot.add(rWaist, rTorso, rChestScreen, rChestRing, rChestCore, rCollar)
+
+    // Left relaxed arm
+    const rShoulderGeo = trackGeo(new THREE.SphereGeometry(0.03, 12, 10))
+    const rArmGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.13, 10))
+    const rHandGeo = trackGeo(new THREE.TorusGeometry(0.024, 0.009, 8, 14, Math.PI * 1.45))
+
+    const leftArmGroup = new THREE.Group()
+    leftArmGroup.position.set(-0.125, 0.315, 0)
+    const lShoulder = new THREE.Mesh(rShoulderGeo, workbenchBrassMat)
+    const lUpper = new THREE.Mesh(rArmGeo, robotBodyMat)
+    lUpper.position.y = -0.068
+    lUpper.castShadow = true
+    const lHand = new THREE.Mesh(rHandGeo, robotJointMat)
+    lHand.position.set(0, -0.142, 0.008)
+    lHand.rotation.y = Math.PI / 2
+    lHand.rotation.z = -Math.PI * 0.25
+    leftArmGroup.add(lShoulder, lUpper, lHand)
+    miniRobot.add(leftArmGroup)
+
+    // Right waving arm
+    const robotRightArm = new THREE.Group()
+    robotRightArm.position.set(0.125, 0.315, 0)
+    const rShoulder = new THREE.Mesh(rShoulderGeo, workbenchBrassMat)
+    const rUpper = new THREE.Mesh(rArmGeo, robotBodyMat)
+    rUpper.position.y = -0.068
+    rUpper.castShadow = true
+    const rHand = new THREE.Mesh(rHandGeo, robotJointMat)
+    rHand.position.set(0, -0.142, 0.008)
+    rHand.rotation.y = Math.PI / 2
+    rHand.rotation.z = -Math.PI * 0.25
+    robotRightArm.add(rShoulder, rUpper, rHand)
+    robotRightArm.rotation.z = 2.35
+    robotRightArm.rotation.x = 0.22
+    miniRobot.add(robotRightArm)
+
+    // Head with visor, glowing cyan eyes, brass ear caps & antenna
+    const robotHead = new THREE.Group()
+    robotHead.position.set(0, 0.435, 0)
+    const headBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.145, 0.155)), robotBodyMat)
+    headBox.castShadow = true
+    const visor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.095, 0.018)), robotVisorMat)
+    visor.position.set(0, 0.004, 0.075)
+    const eyeGeo = trackGeo(new THREE.SphereGeometry(0.02, 12, 12))
+    for (const sx of [-1, 1] as const) {
+      const eye = new THREE.Mesh(eyeGeo, robotEyeMat)
+      eye.position.set(sx * 0.044, 0.012, 0.082)
+      const ear = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.024, 14)), workbenchBrassMat)
+      ear.rotation.z = Math.PI / 2
+      ear.position.set(sx * 0.118, 0.004, 0)
+      robotHead.add(eye, ear)
+    }
+    const smileBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.009, 0.01)), robotEyeMat)
+    smileBar.position.set(0, -0.026, 0.084)
+    const antBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.022, 0.028, 0.018, 12)), workbenchBrassMat)
+    antBase.position.y = 0.08
+    const antStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.006, 0.008, 0.065, 8)), workbenchBrassMat)
+    antStem.position.y = 0.115
+    const antTip = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.02, 12, 12)), robotAntennaMat)
+    antTip.position.y = 0.154
+    robotHead.add(headBox, visor, smileBar, antBase, antStem, antTip)
+    miniRobot.add(robotHead)
+
+    scene.add(miniRobot)
+    animatedProps.robot = { group: miniRobot, head: robotHead, rightArm: robotRightArm, baseY: 0.78 }
+
+    // Landmark 3: 品味羅盤 ([3.2, -1.6]) — Traditional Chinese Golden Feng Shui Luopan on display stand
     const compassTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.62, 0.62, 0.06, 24)), walnutMat)
     compassTop.position.set(3.2, 0.75, -1.6)
     compassTop.castShadow = true
@@ -2082,44 +2284,305 @@ export function ThreeLibraryHall({
     compassBase.position.set(3.2, 0.045, -1.6)
     scene.add(compassTop, compassBand, compassPedestal, compassBase)
 
-    const compassRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.24, 0.032, 10, 28)), compassRimMat)
-    compassRim.rotation.x = Math.PI / 2
-    compassRim.position.set(3.2, 0.82, -1.6)
-    scene.add(compassRim)
-    const compassNeedle = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.12, 0)), compassNeedleMat)
-    compassNeedle.scale.set(0.5, 0.35, 1.65)
-    compassNeedle.position.set(3.2, 0.85, -1.6)
-    scene.add(compassNeedle)
+    const luopanStand = new THREE.Group()
+    luopanStand.position.set(3.2, 0.78, -1.6)
+    luopanStand.rotation.y = -0.82
+
+    // Walnut & brass angled easel cradle supporting the golden Luopan plate
+    const cradleBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.028, 0.34)), espressoMat)
+    cradleBase.position.set(0, 0.014, 0)
+    const cradleBackProp = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.18, 0.04)), espressoMat)
+    cradleBackProp.position.set(0, 0.1, -0.11)
+    cradleBackProp.rotation.x = -0.3
+    const cradleFrontLip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.026, 0.032)), compassRimMat)
+    cradleFrontLip.position.set(0, 0.036, 0.19)
+    luopanStand.add(cradleBase, cradleBackProp, cradleFrontLip)
+
+    const luopanPlateGroup = new THREE.Group()
+    luopanPlateGroup.position.set(0, 0.18, 0)
+    luopanPlateGroup.rotation.x = 0.38
+
+    const luopanDisc = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.43, 0.445, 0.036, 48)),
+      [compassRimMat, luopanTopMat, compassRimMat],
+    )
+    luopanDisc.castShadow = true
+    luopanDisc.receiveShadow = true
+    luopanPlateGroup.add(luopanDisc)
+
+    const luopanOuterBezel = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.436, 0.015, 12, 48)),
+      compassRimMat,
+    )
+    luopanOuterBezel.rotation.x = Math.PI / 2
+    luopanOuterBezel.position.y = 0.015
+    luopanPlateGroup.add(luopanOuterBezel)
+
+    const heavenPoolBezel = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.132, 0.016, 14, 36)),
+      compassRimMat,
+    )
+    heavenPoolBezel.rotation.x = Math.PI / 2
+    heavenPoolBezel.position.y = 0.024
+    luopanPlateGroup.add(heavenPoolBezel)
+
+    const compassNeedle = new THREE.Group()
+    compassNeedle.position.y = 0.028
+    const needleSouthRed = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(0.011, 0.095, 4)),
+      compassNeedleMat,
+    )
+    needleSouthRed.rotation.x = Math.PI / 2
+    needleSouthRed.position.z = 0.048
+    const needleNorthSilver = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(0.011, 0.095, 4)),
+      luopanSilverMat,
+    )
+    needleNorthSilver.rotation.x = -Math.PI / 2
+    needleNorthSilver.position.z = -0.048
+    const needleCap = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.014, 16)),
+      compassRimMat,
+    )
+    compassNeedle.add(needleSouthRed, needleNorthSilver, needleCap)
+    luopanPlateGroup.add(compassNeedle)
+
+    const heavenPoolGlass = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.128, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.3)),
+      luopanGlassMat,
+    )
+    heavenPoolGlass.scale.set(1, 0.42, 1)
+    heavenPoolGlass.position.y = -0.02
+    luopanPlateGroup.add(heavenPoolGlass)
+
+    luopanStand.add(luopanPlateGroup)
+    scene.add(luopanStand)
     animatedProps.compassNeedle = compassNeedle
 
-    // Landmark 4: 品味地圖 ([0, 1.62, -15.8])
-    const mapTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.78, 0.78, 0.06, 28)), walnutMat)
-    mapTop.position.set(0, 0.69, -15.8)
-    mapTop.castShadow = true
-    mapTop.receiveShadow = true
-    const mapEdgeRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.78, 0.02, 10, 32)), mapRingMat)
-    mapEdgeRing.rotation.x = Math.PI / 2
-    mapEdgeRing.position.set(0, 0.69, -15.8)
-    const mapPedestal = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.17, 0.58, 14)), espressoMat)
-    mapPedestal.position.set(0, 0.37, -15.8)
-    const mapPlinth = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.36, 0.44, 0.09, 18)), espressoMat)
-    mapPlinth.position.set(0, 0.045, -15.8)
-    const tableBook = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.04, 0.32)), taxonomyBookMat)
-    tableBook.position.set(0.38, 0.74, -15.56)
-    tableBook.rotation.y = 0.4
-    scene.add(mapTop, mapEdgeRing, mapPedestal, mapPlinth, tableBook)
+    // Landmark 4: 品味地圖 ([0, 1.62, -15.8]) — Gilded Celestial Globe on Baroque Sculpted Stand & Blue Enamel Pedestal
+    const celestialMapStand = new THREE.Group()
+    celestialMapStand.position.set(0, 0, -15.8)
 
-    const armillary = new THREE.Group()
-    armillary.position.set(0, 1.62, -15.8)
-    const r1 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.56, 0.026, 12, 42)), mapRingMat)
-    const r2 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.45, 0.022, 12, 36)), mapRingMat)
-    r2.rotation.x = Math.PI / 3
-    const r3 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.35, 0.02, 12, 32)), mapRingMat)
-    r3.rotation.y = Math.PI / 3
-    const orb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.16, 24, 24)), mapCoreMat)
-    armillary.add(r1, r2, r3, orb)
-    scene.add(armillary)
-    animatedProps.armillary = armillary
+    // Stepped Royal-Blue & Gold Plinth Base with 4 Lion-Claw Feet
+    const plinthFootRim = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.68, 0.72, 0.05, 40)),
+      mapGoldMat,
+    )
+    plinthFootRim.position.y = 0.055
+    plinthFootRim.castShadow = true
+    plinthFootRim.receiveShadow = true
+    const plinthBlueDrum = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.64, 0.67, 0.14, 40)),
+      mapBlueEnamelMat,
+    )
+    plinthBlueDrum.position.y = 0.15
+    plinthBlueDrum.castShadow = true
+    const plinthMidRim = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.645, 0.022, 10, 44)),
+      mapGoldMat,
+    )
+    plinthMidRim.rotation.x = Math.PI / 2
+    plinthMidRim.position.y = 0.22
+    const plinthUpperBlue = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.55, 0.61, 0.07, 36)),
+      mapBlueEnamelMat,
+    )
+    plinthUpperBlue.position.y = 0.255
+    const plinthTopBead = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.545, 0.02, 10, 40)),
+      mapGoldMat,
+    )
+    plinthTopBead.rotation.x = Math.PI / 2
+    plinthTopBead.position.y = 0.292
+    const plinthGoldMound = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.52, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.42)),
+      mapGoldMat,
+    )
+    plinthGoldMound.scale.set(1, 0.34, 1)
+    plinthGoldMound.position.y = 0.285
+    celestialMapStand.add(
+      plinthFootRim,
+      plinthBlueDrum,
+      plinthMidRim,
+      plinthUpperBlue,
+      plinthTopBead,
+      plinthGoldMound,
+    )
+
+    // Four sculpted gilded lion-mask / claw corner feet
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2
+      const footGrp = new THREE.Group()
+      footGrp.rotation.y = a
+      const claw = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.068, 12, 10)), mapGoldMat)
+      claw.scale.set(1.15, 0.72, 1.35)
+      claw.position.set(0, 0.048, 0.72)
+      const lionBoss = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.082, 12, 12)), mapGoldMat)
+      lionBoss.scale.set(1.05, 1.12, 0.75)
+      lionBoss.position.set(0, 0.145, 0.675)
+      footGrp.add(claw, lionBoss)
+      celestialMapStand.add(footGrp)
+    }
+
+    // Perimeter ornate twisted filigree ring on top of the mound
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2
+      const coil = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.095, 0.02, 8, 18)), mapGoldMat)
+      coil.position.set(Math.sin(a) * 0.41, 0.355, Math.cos(a) * 0.41)
+      coil.rotation.y = a
+      coil.rotation.x = 0.42
+      celestialMapStand.add(coil)
+    }
+
+    // Central intertwined twisted 3-strand golden trunk (y = 0.40 .. 1.18)
+    for (let s = 0; s < 3; s++) {
+      const phase = (s * Math.PI * 2) / 3
+      const trunkPts: THREE.Vector3[] = []
+      for (let k = 0; k <= 12; k++) {
+        const t = k / 12
+        const y = 0.4 + t * 0.78
+        const r = 0.065 * (1 - 0.35 * Math.sin(t * Math.PI))
+        const ang = phase + t * Math.PI * 2.2
+        trunkPts.push(new THREE.Vector3(Math.cos(ang) * r, y, Math.sin(ang) * r))
+      }
+      const trunkMesh = new THREE.Mesh(
+        trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(trunkPts), 24, 0.028, 8, false)),
+        mapGoldMat,
+      )
+      trunkMesh.castShadow = true
+      celestialMapStand.add(trunkMesh)
+    }
+
+    // Four lower sweeping baroque buttress arms + four grand upper cradling dragon-scroll arms
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2 + Math.PI / 4
+      const armGrp = new THREE.Group()
+      armGrp.rotation.y = a
+
+      const lowerPts = [
+        new THREE.Vector3(0.44, 0.41, 0),
+        new THREE.Vector3(0.49, 0.56, 0.05),
+        new THREE.Vector3(0.28, 0.68, 0.02),
+        new THREE.Vector3(0.11, 0.92, 0),
+      ]
+      const lowerArm = new THREE.Mesh(
+        trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lowerPts), 20, 0.026, 8, false)),
+        mapGoldMat,
+      )
+      lowerArm.castShadow = true
+
+      const lowerBoss = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.042, 10, 8)), mapGoldMat)
+      lowerBoss.position.set(0.46, 0.55, 0.04)
+
+      const upperPts = [
+        new THREE.Vector3(0.08, 1.0, 0),
+        new THREE.Vector3(0.26, 1.15, 0.04),
+        new THREE.Vector3(0.48, 1.38, -0.02),
+        new THREE.Vector3(0.56, 1.72, 0),
+      ]
+      const upperArm = new THREE.Mesh(
+        trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(upperPts), 24, 0.028, 8, false)),
+        mapGoldMat,
+      )
+      upperArm.castShadow = true
+
+      const finialCurl = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(0.046, 0.018, 8, 16, Math.PI * 1.4)),
+        mapGoldMat,
+      )
+      finialCurl.position.set(0.575, 1.745, 0)
+      finialCurl.rotation.z = -0.35
+
+      const spurCurl = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(0.052, 0.015, 8, 16, Math.PI * 1.2)),
+        mapGoldMat,
+      )
+      spurCurl.position.set(0.39, 1.32, 0.02)
+      spurCurl.rotation.z = 0.8
+
+      armGrp.add(lowerArm, lowerBoss, upperArm, finialCurl, spurCurl)
+      celestialMapStand.add(armGrp)
+    }
+
+    // Front & rear sculpted S-curve filigree dragon accents hugging the lower sphere
+    for (const dir of [-1, 1] as const) {
+      const dragonPts = [
+        new THREE.Vector3(0, 1.08, dir * 0.1),
+        new THREE.Vector3(dir * 0.14, 1.24, dir * 0.34),
+        new THREE.Vector3(dir * -0.06, 1.46, dir * 0.47),
+        new THREE.Vector3(dir * 0.04, 1.72, dir * 0.455),
+      ]
+      const dragonRib = new THREE.Mesh(
+        trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(dragonPts), 24, 0.022, 8, false)),
+        mapGoldMat,
+      )
+      const dragonCrest = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(0.05, 0.014, 8, 14, Math.PI * 1.3)),
+        mapGoldMat,
+      )
+      dragonCrest.position.set(dir * 0.05, 1.73, dir * 0.46)
+      dragonCrest.rotation.y = Math.PI / 2
+      celestialMapStand.add(dragonRib, dragonCrest)
+    }
+
+    // Celestial Globe & Royal-Blue Enamel Meridian Assembly (centered at y = 1.76m)
+    const celestialGlobeAssembly = new THREE.Group()
+    celestialGlobeAssembly.position.set(0, 1.76, 0)
+
+    const meridianBlueRing = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.5, 0.03, 14, 64)),
+      mapBlueEnamelMat,
+    )
+    const meridianOuterGold = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.528, 0.009, 8, 64)),
+      mapGoldMat,
+    )
+    const meridianInnerGold = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.472, 0.009, 8, 64)),
+      mapGoldMat,
+    )
+    meridianBlueRing.rotation.y = 0.25
+    meridianOuterGold.rotation.y = 0.25
+    meridianInnerGold.rotation.y = 0.25
+
+    const horizonRing = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.555, 0.012, 10, 64)),
+      mapGoldMat,
+    )
+    horizonRing.rotation.x = Math.PI / 2
+
+    const equatorBar = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.007, 0.007, 1.12, 10)),
+      mapGoldMat,
+    )
+    equatorBar.rotation.z = Math.PI / 2
+
+    const globeAxisPivot = new THREE.Group()
+    globeAxisPivot.rotation.z = 0.408 // ~23.4° axial tilt
+    const celestialGlobe = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.435, 40, 32)),
+      mapGlobeMat,
+    )
+    celestialGlobe.castShadow = true
+    const poleRod = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 1.02, 10)),
+      mapGoldMat,
+    )
+    globeAxisPivot.add(celestialGlobe, poleRod)
+
+    celestialGlobeAssembly.add(
+      meridianBlueRing,
+      meridianOuterGold,
+      meridianInnerGold,
+      horizonRing,
+      equatorBar,
+      globeAxisPivot,
+    )
+    celestialMapStand.add(celestialGlobeAssembly)
+    scene.add(celestialMapStand)
+
+    animatedProps.celestialGlobe = celestialGlobe
+    animatedProps.celestialGlobeAssembly = celestialGlobeAssembly
 
     // Landmark 5: 書桌 ([-3.5, -2.8], top y = 0.78m)
     const deskX = -3.5
@@ -2695,7 +3158,6 @@ export function ThreeLibraryHall({
       const state = useSpatialStore.getState()
       const exploring = state.exploreMode
 
-      mapCoreMat.uniforms.uTime.value = elapsed
       fireplaceFlameMat.uniforms.uTime.value = reducedMotion ? 0 : elapsed
 
       if (!reducedMotion) {
@@ -3070,17 +3532,18 @@ export function ThreeLibraryHall({
       }
 
       if (!reducedMotion) {
-        if (animatedProps.armillary) {
-          animatedProps.armillary.rotation.y = elapsed * 0.28
-          animatedProps.armillary.rotation.z = Math.sin(elapsed * 0.5) * 0.08
-          animatedProps.armillary.position.y = 1.62 + Math.sin(elapsed * 1.2) * 0.04
+        if (animatedProps.celestialGlobe) {
+          animatedProps.celestialGlobe.rotation.y = elapsed * 0.24
         }
         if (animatedProps.compassNeedle) {
-          animatedProps.compassNeedle.rotation.y = Math.sin(elapsed * 1.3) * 0.65
+          animatedProps.compassNeedle.rotation.y =
+            Math.sin(elapsed * 1.15) * 0.28 + Math.sin(elapsed * 2.5) * 0.08
         }
-        if (animatedProps.gears) {
-          animatedProps.gears[0].rotation.z = elapsed * 0.45
-          animatedProps.gears[1].rotation.z = -elapsed * 0.72
+        if (animatedProps.robot) {
+          animatedProps.robot.group.position.y =
+            animatedProps.robot.baseY + Math.sin(elapsed * 2.0) * 0.004
+          animatedProps.robot.head.rotation.y = Math.sin(elapsed * 1.05) * 0.24
+          animatedProps.robot.rightArm.rotation.z = 2.35 + Math.sin(elapsed * 2.1) * 0.14
         }
         motes.rotation.y = Math.sin(elapsed * 0.08) * 0.04
         motes.position.y = Math.sin(elapsed * 0.35) * 0.08
@@ -3203,15 +3666,20 @@ export function ThreeLibraryHall({
           ? (hoveredRef.mesh.userData.station as StationDef).id
           : null
 
-      // 品味地圖
+      // 品味地圖 (Celestial Globe & Baroque Stand)
       const mapHot = hotStationId === 'map'
       const pulse = Math.sin(elapsed * 2.4) * 0.08
-      mapRingMat.emissiveIntensity = (mapHot ? 0.75 : 0.25) + pulse
-      mapCoreMat.uniforms.uIntensity.value = (mapHot ? 1.55 : 0.95) + pulse * 0.4
-      const armillaryTargetScale = mapHot ? 1.1 : 1.0
-      scaleTargetVec.set(armillaryTargetScale, armillaryTargetScale, armillaryTargetScale)
-      armillary.scale.lerp(scaleTargetVec, 0.14)
-      if (mapHot) armillary.rotation.y += 0.025
+      mapGoldMat.emissiveIntensity = (mapHot ? 0.58 : 0.18) + pulse * 0.45
+      mapGlobeMat.emissiveIntensity = (mapHot ? 0.65 : 0.22) + pulse * 0.45
+      mapBlueEnamelMat.emissiveIntensity = mapHot ? 0.52 : 0.18
+      if (animatedProps.celestialGlobeAssembly) {
+        const globeScale = mapHot ? 1.06 : 1.0
+        scaleTargetVec.set(globeScale, globeScale, globeScale)
+        animatedProps.celestialGlobeAssembly.scale.lerp(scaleTargetVec, 0.14)
+      }
+      if (mapHot && animatedProps.celestialGlobe) {
+        animatedProps.celestialGlobe.rotation.y += 0.022
+      }
 
       // 藏書分類臺
       const taxHot = hotStationId === 'taxonomy'
@@ -3220,23 +3688,26 @@ export function ThreeLibraryHall({
       taxonomyBookMat.emissive.set(taxHot ? '#8c3b46' : '#000000')
       taxonomyBookMat.emissiveIntensity = taxHot ? 0.35 : 0
 
-      // 品味羅盤
+      // 品味羅盤 (Traditional Golden Luopan)
       const compassHot = hotStationId === 'compass'
       compassRimMat.emissive.set(compassHot ? '#d49a32' : '#000000')
-      compassRimMat.emissiveIntensity = compassHot ? 0.55 : 0
-      compassNeedleMat.emissive.set(compassHot ? '#c84b5c' : '#7a1c28')
-      compassNeedleMat.emissiveIntensity = compassHot ? 0.55 : 0.15
-      if (compassHot) compassNeedle.rotation.y += 0.06
+      compassRimMat.emissiveIntensity = compassHot ? 0.52 : 0
+      luopanTopMat.emissiveIntensity = compassHot ? 0.36 : 0.12
+      compassNeedleMat.emissive.set(compassHot ? '#ef4444' : '#7f1d1d')
+      compassNeedleMat.emissiveIntensity = compassHot ? 0.65 : 0.22
+      if (compassHot) compassNeedle.rotation.y += 0.065
 
-      // 工作臺
+      // 工作臺 (Mini Robot)
       const wbHot = hotStationId === 'workbench'
-      workbenchGearMat.emissive.set(wbHot ? '#d49a32' : '#000000')
-      workbenchGearMat.emissiveIntensity = wbHot ? 0.6 : 0
-      workbenchCrystalMat.emissive.set(wbHot ? '#38bdf8' : '#000000')
-      workbenchCrystalMat.emissiveIntensity = wbHot ? 0.55 : 0
-      if (wbHot) {
-        gear1.rotation.z += 0.045
-        gear2.rotation.z -= 0.055
+      workbenchBrassMat.emissive.set(wbHot ? '#d49a32' : '#000000')
+      workbenchBrassMat.emissiveIntensity = wbHot ? 0.58 : 0
+      robotEyeMat.emissiveIntensity = wbHot ? 1.85 : 0.95
+      robotAntennaMat.emissiveIntensity = wbHot ? 1.65 : 0.85
+      if (wbHot && animatedProps.robot) {
+        animatedProps.robot.rightArm.rotation.z = 2.45 + Math.sin(elapsed * 8.5) * 0.25
+        animatedProps.robot.head.rotation.z = Math.sin(elapsed * 4.2) * 0.12
+      } else if (animatedProps.robot) {
+        animatedProps.robot.head.rotation.z *= 0.85
       }
 
       // 書桌
@@ -3323,12 +3794,6 @@ export function ThreeLibraryHall({
         ladderMatByTierSide[lKey].wood.dispose()
         ladderMatByTierSide[lKey].rung.dispose()
       }
-      mapRingMat.dispose()
-      mapCoreMat.dispose()
-      compassRimMat.dispose()
-      compassNeedleMat.dispose()
-      workbenchGearMat.dispose()
-      workbenchCrystalMat.dispose()
       taxonomyTrimMat.dispose()
       taxonomyBookMat.dispose()
       deskPageMat.dispose()

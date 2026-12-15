@@ -1938,3 +1938,406 @@ export function createGlassDomeSkyTexture(): THREE.CanvasTexture {
 
   return finalizeTexture(canvas, { srgb: true, wrap: true, anisotropy: 4 })
 }
+
+/**
+ * 29. Traditional Chinese Golden Feng Shui Luopan Dial Texture (1024x1024)
+ */
+export function createLuopanDialTexture(): THREE.CanvasTexture {
+  const size = 1024
+  const [canvas, ctx] = makeCanvas(size, size)
+  const cx = size / 2
+  const cy = size / 2
+  const R = size * 0.485
+
+  // Brushed antique brass/gold background
+  const bg = ctx.createRadialGradient(cx - R * 0.14, cy - R * 0.14, R * 0.18, cx, cy, R)
+  bg.addColorStop(0, '#f3de97')
+  bg.addColorStop(0.55, '#dcb654')
+  bg.addColorStop(0.88, '#c59835')
+  bg.addColorStop(1, '#9d721f')
+  ctx.fillStyle = '#8b6318'
+  ctx.fillRect(0, 0, size, size)
+
+  ctx.beginPath()
+  ctx.arc(cx, cy, R, 0, Math.PI * 2)
+  ctx.fillStyle = bg
+  ctx.fill()
+
+  // Subtle concentric lathe sheen rings
+  for (let i = 0; i < 64; i++) {
+    const rr = R * (0.31 + (i / 64) * 0.67)
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(255, 245, 200, 0.08)' : 'rgba(92, 62, 12, 0.06)'
+    ctx.lineWidth = 1.5
+    ctx.beginPath()
+    ctx.arc(cx, cy, rr, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+
+  const drawRing = (rf: number, lw = 2.0, col = '#20180e') => {
+    ctx.strokeStyle = col
+    ctx.lineWidth = lw
+    ctx.beginPath()
+    ctx.arc(cx, cy, R * rf, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+
+  const drawRadialText = (
+    text: string,
+    angleRad: number,
+    rf: number,
+    fontPx: number,
+    color = '#1b140c',
+  ) => {
+    ctx.save()
+    ctx.translate(cx + Math.sin(angleRad) * (R * rf), cy - Math.cos(angleRad) * (R * rf))
+    ctx.rotate(angleRad)
+    ctx.fillStyle = color
+    ctx.font = `bold ${fontPx}px "Noto Serif TC", "PMingLiU", serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(text, 0, 0)
+    ctx.restore()
+  }
+
+  // Concentric ring dividers
+  for (const [rf, lw] of [
+    [0.985, 3.0],
+    [0.905, 2.2],
+    [0.815, 2.2],
+    [0.74, 1.8],
+    [0.655, 2.0],
+    [0.57, 2.0],
+    [0.49, 2.0],
+    [0.415, 2.2],
+    [0.325, 2.5],
+  ] as const) {
+    drawRing(rf, lw)
+  }
+
+  // Outermost ring (0..355 degree ticks & labels)
+  for (let deg = 0; deg < 360; deg++) {
+    const a = (deg * Math.PI) / 180
+    const isTen = deg % 10 === 0
+    const isFive = deg % 5 === 0
+    const r0 = R * 0.985
+    const r1 = R * (isTen ? 0.948 : isFive ? 0.958 : 0.968)
+    ctx.strokeStyle = '#1b140c'
+    ctx.lineWidth = isTen ? 2.1 : isFive ? 1.5 : 0.9
+    ctx.beginPath()
+    ctx.moveTo(cx + Math.sin(a) * r0, cy - Math.cos(a) * r0)
+    ctx.lineTo(cx + Math.sin(a) * r1, cy - Math.cos(a) * r1)
+    ctx.stroke()
+    if (isFive) {
+      drawRadialText(String(deg), a, 0.927, 11, '#1b140c')
+    }
+  }
+
+  // 28 Mansions ring
+  const mansions = [
+    '角十二太', '亢九太', '氐十六少', '房五太', '心六少', '尾十八', '箕九半',
+    '斗廿二太', '牛七', '女十一', '虛九少', '危十六', '室十八少', '壁九太',
+    '奎十八', '婁十二太', '胃十五少', '昴十一', '畢十六半', '觜參九半', '井三十少',
+    '鬼', '柳十三半', '星六太', '張十七太', '翼二十太', '軫十八太', '角十二',
+  ]
+  for (let i = 0; i < 28; i++) {
+    const a0 = (i / 28) * Math.PI * 2
+    const aMid = ((i + 0.5) / 28) * Math.PI * 2
+    ctx.strokeStyle = '#20180e'
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    ctx.moveTo(cx + Math.sin(a0) * R * 0.815, cy - Math.cos(a0) * R * 0.815)
+    ctx.lineTo(cx + Math.sin(a0) * R * 0.905, cy - Math.cos(a0) * R * 0.905)
+    ctx.stroke()
+    drawRadialText(mansions[i], aMid, 0.86, 15, '#1b140c')
+
+    // Crimson dot accents along inner border
+    for (let d = -1; d <= 1; d++) {
+      const ad = aMid + d * 0.022
+      ctx.fillStyle = '#c81e1e'
+      ctx.beginPath()
+      ctx.arc(cx + Math.sin(ad) * R * 0.828, cy - Math.cos(ad) * R * 0.828, 2.1, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+
+  // 24-Mountain & Heavenly Stem/Earthly Branch Rings
+  const mountains24 = [
+    '子', '癸', '丑', '艮', '寅', '甲', '卯', '乙',
+    '辰', '巽', '巳', '丙', '午', '丁', '未', '坤',
+    '申', '庚', '酉', '辛', '戌', '乾', '亥', '壬',
+  ]
+  const stems72 = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸']
+  const branches = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥']
+
+  // Dense 72-division Jiazi ring (0.74 .. 0.815)
+  for (let i = 0; i < 72; i++) {
+    const a0 = (i / 72) * Math.PI * 2
+    const aMid = ((i + 0.5) / 72) * Math.PI * 2
+    ctx.strokeStyle = '#20180e'
+    ctx.lineWidth = 1.1
+    ctx.beginPath()
+    ctx.moveTo(cx + Math.sin(a0) * R * 0.74, cy - Math.cos(a0) * R * 0.74)
+    ctx.lineTo(cx + Math.sin(a0) * R * 0.815, cy - Math.cos(a0) * R * 0.815)
+    ctx.stroke()
+    const pair = `${stems72[i % 10]}${branches[i % 12]}`
+    drawRadialText(pair, aMid, 0.778, 12, i % 3 === 1 ? '#b91c1c' : '#1b140c')
+  }
+
+  // Three main 24-mountain concentric bands (0.49 .. 0.74)
+  for (const [rInner, rOuter, rfText, fontPx, phaseOffset] of [
+    [0.655, 0.74, 0.698, 20, 0],
+    [0.57, 0.655, 0.613, 19, 1],
+    [0.49, 0.57, 0.53, 18, 0],
+  ] as const) {
+    for (let i = 0; i < 24; i++) {
+      const a0 = ((i - 0.5) / 24) * Math.PI * 2
+      const aMid = (i / 24) * Math.PI * 2
+      ctx.strokeStyle = '#20180e'
+      ctx.lineWidth = 1.5
+      ctx.beginPath()
+      ctx.moveTo(cx + Math.sin(a0) * R * rInner, cy - Math.cos(a0) * R * rInner)
+      ctx.lineTo(cx + Math.sin(a0) * R * rOuter, cy - Math.cos(a0) * R * rOuter)
+      ctx.stroke()
+      const isRed = (i + phaseOffset) % 2 === 0
+      drawRadialText(mountains24[i], aMid, rfText, fontPx, isRed ? '#c81e1e' : '#18120c')
+    }
+  }
+
+  // Inner 24 sub-grid ring (0.415 .. 0.49)
+  for (let i = 0; i < 48; i++) {
+    const a0 = (i / 48) * Math.PI * 2
+    const aMid = ((i + 0.5) / 48) * Math.PI * 2
+    ctx.strokeStyle = '#20180e'
+    ctx.lineWidth = 1.1
+    ctx.beginPath()
+    ctx.moveTo(cx + Math.sin(a0) * R * 0.415, cy - Math.cos(a0) * R * 0.415)
+    ctx.lineTo(cx + Math.sin(a0) * R * 0.49, cy - Math.cos(a0) * R * 0.49)
+    ctx.stroke()
+    drawRadialText(stems72[i % 10], aMid, 0.453, 12, '#1b140c')
+  }
+
+  // Eight Trigrams (Bagua) ring (0.325 .. 0.415)
+  const trigrams: Array<[number, number, number]> = [
+    [1, 1, 1], // 乾
+    [0, 1, 1], // 兌
+    [1, 0, 1], // 離
+    [0, 0, 1], // 震
+    [1, 1, 0], // 巽
+    [0, 1, 0], // 坎
+    [1, 0, 0], // 艮
+    [0, 0, 0], // 坤
+  ]
+  for (let i = 0; i < 8; i++) {
+    const a0 = ((i - 0.5) / 8) * Math.PI * 2
+    const aMid = (i / 8) * Math.PI * 2
+    ctx.strokeStyle = '#20180e'
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    ctx.moveTo(cx + Math.sin(a0) * R * 0.325, cy - Math.cos(a0) * R * 0.325)
+    ctx.lineTo(cx + Math.sin(a0) * R * 0.415, cy - Math.cos(a0) * R * 0.415)
+    ctx.stroke()
+
+    const bars = trigrams[i]
+    for (let b = 0; b < 3; b++) {
+      const rBar = R * (0.348 + b * 0.022)
+      ctx.save()
+      ctx.translate(cx + Math.sin(aMid) * rBar, cy - Math.cos(aMid) * rBar)
+      ctx.rotate(aMid)
+      ctx.fillStyle = '#18120c'
+      if (bars[b] === 1) {
+        ctx.fillRect(-18, -3, 36, 5.5)
+      } else {
+        ctx.fillRect(-18, -3, 14, 5.5)
+        ctx.fillRect(4, -3, 14, 5.5)
+      }
+      ctx.restore()
+    }
+  }
+
+  // Center Ivory Heaven Pool (天池)
+  ctx.beginPath()
+  ctx.arc(cx, cy, R * 0.305, 0, Math.PI * 2)
+  ctx.fillStyle = '#fbf8f2'
+  ctx.fill()
+
+  drawRing(0.282, 2.0, '#b91c1c')
+  for (let deg = 0; deg < 360; deg += 5) {
+    const a = (deg * Math.PI) / 180
+    const isMajor = deg % 30 === 0
+    ctx.strokeStyle = '#b91c1c'
+    ctx.lineWidth = isMajor ? 2.0 : 1.1
+    ctx.beginPath()
+    ctx.moveTo(cx + Math.sin(a) * R * 0.282, cy - Math.cos(a) * R * 0.282)
+    ctx.lineTo(cx + Math.sin(a) * R * (isMajor ? 0.248 : 0.264), cy - Math.cos(a) * R * (isMajor ? 0.248 : 0.264))
+    ctx.stroke()
+  }
+
+  // Crimson radial Heaven Pool crosshairs (Tianxin Shidao + diagonals)
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4
+    ctx.strokeStyle = i % 2 === 0 ? '#b91c1c' : 'rgba(185, 28, 28, 0.55)'
+    ctx.lineWidth = i % 2 === 0 ? 1.8 : 1.2
+    ctx.beginPath()
+    ctx.moveTo(cx, cy)
+    ctx.lineTo(cx + Math.sin(a) * R * 0.275, cy - Math.cos(a) * R * 0.275)
+    ctx.stroke()
+  }
+
+  drawRadialText('0', 0, 0.23, 13, '#b91c1c')
+  drawRadialText('90', Math.PI / 2, 0.23, 13, '#b91c1c')
+  drawRadialText('180', Math.PI, 0.23, 13, '#b91c1c')
+  drawRadialText('270', (Math.PI * 3) / 2, 0.23, 13, '#b91c1c')
+  drawRadialText('北', 0, 0.145, 16, '#b91c1c')
+  drawRadialText('東', Math.PI / 2, 0.145, 16, '#b91c1c')
+  drawRadialText('南', Math.PI, 0.145, 16, '#b91c1c')
+  drawRadialText('西', (Math.PI * 3) / 2, 0.145, 16, '#b91c1c')
+
+  return finalizeTexture(canvas, { srgb: true, wrap: false, anisotropy: 8 })
+}
+
+/**
+ * 30. Gilded Engraved Celestial Globe Equirectangular Texture (1024x512)
+ */
+export function createCelestialGlobeTexture(): THREE.CanvasTexture {
+  const width = 1024
+  const height = 512
+  const [canvas, ctx] = makeCanvas(width, height)
+
+  const grad = ctx.createLinearGradient(0, 0, 0, height)
+  grad.addColorStop(0, '#be9337')
+  grad.addColorStop(0.28, '#e8cb7d')
+  grad.addColorStop(0.5, '#f2d98e')
+  grad.addColorStop(0.72, '#d6ae4b')
+  grad.addColorStop(1, '#aa7d24')
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, width, height)
+
+  // Subtle bronze patina stipple
+  for (let i = 0; i < 1600; i++) {
+    const x = seeded(i * 3 + 11) * width
+    const y = seeded(i * 3 + 17) * height
+    const r = 1 + seeded(i * 3 + 23) * 3.5
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 248, 215, 0.14)' : 'rgba(92, 62, 12, 0.11)'
+    ctx.beginPath()
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  // Celestial RA/Dec meridians and parallels
+  ctx.strokeStyle = 'rgba(72, 48, 10, 0.42)'
+  ctx.lineWidth = 1.2
+  for (let i = 0; i <= 12; i++) {
+    const x = (i / 12) * width
+    ctx.beginPath()
+    ctx.moveTo(x, 0)
+    ctx.lineTo(x, height)
+    ctx.stroke()
+  }
+  for (let j = 1; j < 8; j++) {
+    const y = (j / 8) * height
+    ctx.lineWidth = j === 4 ? 2.2 : 1.1
+    ctx.beginPath()
+    ctx.moveTo(0, y)
+    ctx.lineTo(width, y)
+    ctx.stroke()
+  }
+
+  // Sine-wave Ecliptic path with graduation ticks
+  ctx.strokeStyle = 'rgba(62, 38, 6, 0.72)'
+  ctx.lineWidth = 2.0
+  ctx.beginPath()
+  for (let px = 0; px <= width; px += 4) {
+    const py = height * (0.5 - 0.19 * Math.sin((px / width) * Math.PI * 2))
+    if (px === 0) ctx.moveTo(px, py)
+    else ctx.lineTo(px, py)
+  }
+  ctx.stroke()
+
+  // Constellation asterisms & engraved star bursts
+  for (let c = 0; c < 18; c++) {
+    const bx = seeded(c * 19 + 5) * width
+    const by = height * (0.16 + seeded(c * 19 + 9) * 0.68)
+    const pts: Array<[number, number]> = []
+    const nPts = 4 + (c % 3)
+    for (let k = 0; k < nPts; k++) {
+      const px = (bx + (seeded(c * 31 + k * 5) - 0.5) * 110 + width) % width
+      const py = Math.max(24, Math.min(height - 24, by + (seeded(c * 31 + k * 7) - 0.5) * 70))
+      pts.push([px, py])
+    }
+    ctx.strokeStyle = 'rgba(68, 44, 8, 0.55)'
+    ctx.lineWidth = 1.3
+    ctx.beginPath()
+    for (let k = 0; k < pts.length; k++) {
+      if (k === 0 || Math.abs(pts[k][0] - pts[k - 1][0]) > width * 0.4) {
+        ctx.moveTo(pts[k][0], pts[k][1])
+      } else {
+        ctx.lineTo(pts[k][0], pts[k][1])
+      }
+    }
+    ctx.stroke()
+    for (const [sx, sy] of pts) {
+      ctx.fillStyle = '#3d2707'
+      ctx.beginPath()
+      ctx.arc(sx, sy, 2.8, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = '#fff5cf'
+      ctx.beginPath()
+      ctx.arc(sx - 0.7, sy - 0.7, 1.1, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+
+  // Scattered fine celestial stars
+  for (let s = 0; s < 140; s++) {
+    const sx = seeded(s * 13 + 7) * width
+    const sy = seeded(s * 13 + 19) * height
+    ctx.fillStyle = s % 4 === 0 ? '#3a2508' : 'rgba(72, 48, 12, 0.65)'
+    ctx.beginPath()
+    ctx.arc(sx, sy, s % 7 === 0 ? 2.2 : 1.1, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  return finalizeTexture(canvas, { srgb: true, wrap: true, anisotropy: 8 })
+}
+
+/**
+ * 31. Royal Cobalt Blue & Gold Enamel Meridian / Plinth Band Texture (512x128)
+ */
+export function createEnamelBlueMeridianTexture(): THREE.CanvasTexture {
+  const width = 512
+  const height = 128
+  const [canvas, ctx] = makeCanvas(width, height)
+
+  const grad = ctx.createLinearGradient(0, 0, 0, height)
+  grad.addColorStop(0, '#14254f')
+  grad.addColorStop(0.5, '#254791')
+  grad.addColorStop(1, '#122045')
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, width, height)
+
+  // Upper & lower gilded enamel trim rails
+  ctx.fillStyle = '#dfb54c'
+  ctx.fillRect(0, 0, width, 12)
+  ctx.fillRect(0, height - 12, width, 12)
+
+  // Gilded degree ticks & celestial star motifs
+  ctx.strokeStyle = '#ebd082'
+  for (let x = 0; x < width; x += 16) {
+    const major = x % 64 === 0
+    ctx.lineWidth = major ? 2.2 : 1.1
+    ctx.beginPath()
+    ctx.moveTo(x, 16)
+    ctx.lineTo(x, major ? 34 : 26)
+    ctx.moveTo(x, height - 16)
+    ctx.lineTo(x, height - (major ? 34 : 26))
+    ctx.stroke()
+    if (major) {
+      ctx.fillStyle = '#f2d88c'
+      ctx.beginPath()
+      ctx.arc(x + 32, height / 2, 3.2, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+
+  return finalizeTexture(canvas, { srgb: true, wrap: true, anisotropy: 4 })
+}

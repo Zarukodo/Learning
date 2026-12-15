@@ -22,6 +22,21 @@ class EmailOtpVerifyRequest(BaseModel):
     display_name: str | None = Field(default=None, max_length=80)
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = ""
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ForgotPasswordResetRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=4, max_length=12)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
 class AuthProvidersResponse(BaseModel):
     password_enabled: bool = True
     google_enabled: bool
@@ -39,6 +54,8 @@ class UserMeResponse(BaseModel):
     email: str
     display_name: str
     avatar_url: str | None = None
+    has_password: bool = True
+    google_linked: bool = False
     onboarding_completed: bool
     interest_domains: list[str]
     familiar_domains: list[str]

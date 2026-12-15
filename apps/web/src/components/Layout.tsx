@@ -1,5 +1,5 @@
 import { Link, Outlet, useLocation } from 'react-router-dom'
-import { BookOpen, ChevronDown, Compass, Cpu, Download, Eye, EyeOff, FlaskConical, Loader2, LogOut, Network, Sparkles } from 'lucide-react'
+import { BookOpen, ChevronDown, Compass, Cpu, Download, Eye, EyeOff, FlaskConical, KeyRound, Loader2, LogOut, Network, Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { apiDownloadBlob } from '../api/client'
 import { useAuthStore } from '../stores/authStore'
@@ -7,6 +7,7 @@ import { useDiscoveryStore } from '../stores/discoveryStore'
 import { useI18nStore } from '../stores/i18nStore'
 import { useNebulaStore } from '../stores/nebulaStore'
 import { useSpatialStore } from '../stores/spatialStore'
+import { ChangePasswordModal } from './ChangePasswordModal'
 import { LocaleSwitcher } from './LocaleSwitcher'
 
 export function Layout() {
@@ -18,6 +19,7 @@ export function Layout() {
   const location = useLocation()
   const [exporting, setExporting] = useState(false)
   const [navVisible, setNavVisible] = useState(false)
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false)
   const hideTimerRef = useRef<number | null>(null)
   const headerRef = useRef<HTMLElement | null>(null)
   const prevPathRef = useRef<string | null>(null)
@@ -41,6 +43,12 @@ export function Layout() {
       setNavVisible(false)
     }, 360)
   }
+
+  useEffect(() => {
+    const onOpenPwd = () => setPasswordModalOpen(true)
+    window.addEventListener('auth:open-change-password', onOpenPwd)
+    return () => window.removeEventListener('auth:open-change-password', onOpenPwd)
+  }, [])
 
   // Reveal top navbar automatically when mouse moves to the top edge of viewport (suppressed during crosshair look)
   useEffect(() => {
@@ -199,7 +207,16 @@ export function Layout() {
             </button>
 
             <div className="flex items-center gap-2 pl-2 border-l border-[#c59b48]/30">
-              <span className="text-xs text-[#7d5a68] hidden md:inline">{user?.display_name}</span>
+              <button
+                type="button"
+                onClick={() => setPasswordModalOpen(true)}
+                className="inline-flex items-center gap-1 rounded-xl border border-[#c59b48]/30 bg-white/80 px-2.5 py-1 text-xs font-medium text-[#5e3646] hover:border-[#d6336c]/45 hover:bg-rose-50 hover:text-[#3d1e2b] transition"
+                title={t('auth.changePasswordTitle')}
+              >
+                <KeyRound className="h-3 w-3 text-[#c59b48]" />
+                <span className="hidden md:inline">{user?.display_name}</span>
+                <span className="text-[10px] text-[#9d174d]">{t('auth.changePasswordBtn')}</span>
+              </button>
               <button
                 onClick={handleLogout}
                 className="rounded-xl p-1.5 text-[#7d5a68] hover:bg-rose-100/70 hover:text-[#881337] transition"
@@ -221,6 +238,8 @@ export function Layout() {
       >
         <Outlet />
       </main>
+
+      <ChangePasswordModal open={passwordModalOpen} onClose={() => setPasswordModalOpen(false)} />
 
       {/* Minimal Floating Bottom-Right 3D Roam Toggle */}
       <div data-spatial-hud="true" className="fixed bottom-5 right-5 z-40">

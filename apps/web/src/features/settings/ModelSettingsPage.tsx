@@ -553,6 +553,15 @@ export function ModelSettingsPage() {
         </div>
 
         <div className="flex flex-wrap gap-2.5 text-xs shrink-0">
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event('auth:open-change-password'))}
+            className="salon-surface rounded-xl px-3.5 py-2 inline-flex items-center gap-1.5 font-medium text-[#4e2d3b] hover:border-[#d6336c]/45 hover:bg-rose-50 transition whitespace-nowrap"
+          >
+            <Key className="h-3.5 w-3.5 text-[#c59b48]" />
+            <span>{t('auth.changePasswordTitle')}</span>
+          </button>
+
           <div className="salon-surface rounded-xl px-3.5 py-2 whitespace-nowrap">
             <span className="text-[#7d5a68]">{t('settings.papersLabel')}</span>
             <span className="font-semibold text-[#3d1e2b] tabular-nums">

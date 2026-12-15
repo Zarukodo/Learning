@@ -350,6 +350,134 @@ async def test_email_otp_and_google_oauth_config(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_forgot_password_change_password_and_google_origin(monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+    from jose import jwt
+
+    reset_codes: list[tuple[str, str]] = []
+    login_codes: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "test-client-id")
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setattr(settings, "SMTP_HOST", "")
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Google OAuth state preserves safe local origin and blocks external open-redirect origin
+        r_safe = await client.get(
+            "/api/v1/auth/google/login?origin=http://127.0.0.1:8000", follow_redirects=False
+        )
+        assert r_safe.status_code == 307
+        q_safe = parse_qs(urlparse(r_safe.headers["location"]).query)
+        st_safe = jwt.decode(q_safe["state"][0], settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        assert st_safe["frontend_origin"] == "http://127.0.0.1:8000"
+
+        r_evil = await client.get(
+            "/api/v1/auth/google/login?origin=https://evil.example.com", follow_redirects=False
+        )
+        assert r_evil.status_code == 307
+        q_evil = parse_qs(urlparse(r_evil.headers["location"]).query)
+        st_evil = jwt.decode(q_evil["state"][0], settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        assert st_evil["frontend_origin"] == settings.FRONTEND_URL.rstrip("/")
+
+        # 2. Forgot password without SMTP returns clear 503 guidance
+        r_no_smtp = await client.post(
+            "/api/v1/auth/forgot-password/request",
+            json={"email": "resetuser@example.com"},
+        )
+        assert r_no_smtp.status_code == 503
+
+        # 3. Passwordless OTP user can set initial password via /change-password
+        monkeypatch.setattr(settings, "SMTP_HOST", "smtp.test.local")
+        monkeypatch.setattr(
+            auth_router, "_send_otp_email_sync", lambda r, c: login_codes.append((r, c))
+        )
+        monkeypatch.setattr(
+            auth_router, "_send_reset_email_sync", lambda r, c: reset_codes.append((r, c))
+        )
+
+        r_otp_req = await client.post(
+            "/api/v1/auth/email-otp/request", json={"email": "pwless@example.com"}
+        )
+        assert r_otp_req.status_code == 200
+        r_otp_ok = await client.post(
+            "/api/v1/auth/email-otp/verify",
+            json={"email": "pwless@example.com", "code": login_codes[-1][1]},
+        )
+        assert r_otp_ok.status_code == 200
+        tok_pwless = r_otp_ok.json()["access_token"]
+        h_pwless = {"Authorization": f"Bearer {tok_pwless}"}
+
+        r_me = await client.get("/api/v1/auth/me", headers=h_pwless)
+        assert r_me.json()["has_password"] is False
+
+        r_set = await client.post(
+            "/api/v1/auth/change-password",
+            headers=h_pwless,
+            json={"current_password": "", "new_password": "initpass1"},
+        )
+        assert r_set.status_code == 200
+        r_me2 = await client.get("/api/v1/auth/me", headers=h_pwless)
+        assert r_me2.json()["has_password"] is True
+
+        # Wrong current password rejected; correct current password updates password
+        r_bad_chg = await client.post(
+            "/api/v1/auth/change-password",
+            headers=h_pwless,
+            json={"current_password": "wrong", "new_password": "secondpass2"},
+        )
+        assert r_bad_chg.status_code == 400
+
+        r_good_chg = await client.post(
+            "/api/v1/auth/change-password",
+            headers=h_pwless,
+            json={"current_password": "initpass1", "new_password": "secondpass2"},
+        )
+        assert r_good_chg.status_code == 200
+
+        r_old_login = await client.post(
+            "/api/v1/auth/login", json={"email": "pwless@example.com", "password": "initpass1"}
+        )
+        assert r_old_login.status_code == 401
+        r_new_login = await client.post(
+            "/api/v1/auth/login", json={"email": "pwless@example.com", "password": "secondpass2"}
+        )
+        assert r_new_login.status_code == 200
+
+        # 4. Forgot password via SMTP OTP resets password and cannot be abused for login-OTP endpoint
+        r_fp_req = await client.post(
+            "/api/v1/auth/forgot-password/request",
+            json={"email": "pwless@example.com"},
+        )
+        assert r_fp_req.status_code == 200
+        assert len(reset_codes) == 1
+        reset_code = reset_codes[0][1]
+
+        r_cross = await client.post(
+            "/api/v1/auth/email-otp/verify",
+            json={"email": "pwless@example.com", "code": reset_code},
+        )
+        assert r_cross.status_code == 400
+
+        r_fp_ok = await client.post(
+            "/api/v1/auth/forgot-password/reset",
+            json={"email": "pwless@example.com", "code": reset_code, "new_password": "resetpass9"},
+        )
+        assert r_fp_ok.status_code == 200
+
+        r_fp_reuse = await client.post(
+            "/api/v1/auth/forgot-password/reset",
+            json={"email": "pwless@example.com", "code": reset_code, "new_password": "resetpass9"},
+        )
+        assert r_fp_reuse.status_code == 400
+
+        r_final_login = await client.post(
+            "/api/v1/auth/login", json={"email": "pwless@example.com", "password": "resetpass9"}
+        )
+        assert r_final_login.status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_universal_link_extractor_and_unreadable_alerts(monkeypatch):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:

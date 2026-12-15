@@ -13,12 +13,14 @@ interface AuthProviders {
 }
 
 export function AuthPage() {
-  const [mode, setMode] = useState<'login' | 'otp' | 'register'>('login')
+  const [mode, setMode] = useState<'login' | 'otp' | 'register' | 'forgot'>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [otpCode, setOtpCode] = useState('')
   const [otpSent, setOtpSent] = useState(false)
+  const [resetSent, setResetSent] = useState(false)
   const [providers, setProviders] = useState<AuthProviders>({
     password_enabled: true,
     google_enabled: false,
@@ -35,8 +37,18 @@ export function AuthPage() {
 
   useEffect(() => {
     const oauthErr = searchParams.get('error')
+    const oauthDetail = searchParams.get('detail')
     if (oauthErr) {
-      setError(t('auth.googleIncomplete', { error: oauthErr }))
+      const msg = oauthDetail ? `${oauthErr} (${oauthDetail})` : oauthErr
+      const isDenied =
+        oauthErr === 'access_denied' ||
+        oauthErr === 'admin_policy_enforced' ||
+        oauthErr === 'org_internal'
+      setError(
+        `${t('auth.googleIncomplete', { error: msg })}${
+          isDenied ? `\n${t('auth.googleAccessDeniedTip')}` : ''
+        }`,
+      )
     }
     apiFetch<AuthProviders>('/api/v1/auth/providers')
       .then((res) => {
@@ -121,12 +133,64 @@ export function AuthPage() {
     }
   }
 
+  const handleRequestForgotCode = async () => {
+    if (!email.trim()) {
+      setError(t('auth.needEmail'))
+      return
+    }
+    setError('')
+    setInfoMsg('')
+    setSubmitting(true)
+    try {
+      const res = await apiFetch<{ sent: boolean; message: string }>(
+        '/api/v1/auth/forgot-password/request',
+        { method: 'POST', body: JSON.stringify({ email: email.trim() }) },
+      )
+      setResetSent(true)
+      setInfoMsg(res.message)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('auth.sendOtpFailed'))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleResetPassword = async (e: FormEvent) => {
+    e.preventDefault()
+    setError('')
+    setInfoMsg('')
+    setSubmitting(true)
+    try {
+      const res = await apiFetch<{ reset: boolean; message: string }>(
+        '/api/v1/auth/forgot-password/reset',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            email: email.trim(),
+            code: otpCode.trim(),
+            new_password: newPassword,
+          }),
+        },
+      )
+      setMode('login')
+      setPassword('')
+      setNewPassword('')
+      setOtpCode('')
+      setResetSent(false)
+      setInfoMsg(res.message || t('auth.forgotSuccess'))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('auth.actionFailed'))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   const handleGoogleLogin = () => {
     if (!providers.google_enabled) {
       setError(t('auth.googleOauthMissing'))
       return
     }
-    window.location.href = '/api/v1/auth/google/login'
+    window.location.href = `/api/v1/auth/google/login?origin=${encodeURIComponent(window.location.origin)}`
   }
 
   return (
@@ -254,7 +318,113 @@ export function AuthPage() {
               </button>
             </div>
 
-            {mode === 'otp' ? (
+            {mode === 'forgot' ? (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-[#3d1e2b]">{t('auth.forgotTitle')}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('login')
+                      setError('')
+                      setInfoMsg('')
+                    }}
+                    className="text-xs font-medium text-[#d6336c] hover:underline"
+                  >
+                    {t('auth.backToLoginLink')}
+                  </button>
+                </div>
+
+                {providers.email_otp_enabled ? (
+                  <form onSubmit={handleResetPassword} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-medium text-[#5e3646] mb-1.5">
+                        {t('auth.emailLabel')}
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder={t('auth.emailPlaceholder')}
+                          className="flex-1 rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2.5 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={handleRequestForgotCode}
+                          className="inline-flex items-center gap-1 rounded-xl border border-sky-300 bg-sky-50 px-3 py-2 text-xs font-medium text-sky-700 hover:bg-sky-100 whitespace-nowrap transition"
+                        >
+                          <Mail className="h-3.5 w-3.5" />
+                          {resetSent ? t('auth.resendOtp') : t('auth.forgotSendCode')}
+                        </button>
+                      </div>
+                    </div>
+
+                    {resetSent && (
+                      <>
+                        <div>
+                          <label className="block text-xs font-medium text-[#5e3646] mb-1.5">
+                            {t('auth.otpLabel')}
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={otpCode}
+                            onChange={(e) => setOtpCode(e.target.value)}
+                            placeholder={t('auth.otpPlaceholder')}
+                            className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2.5 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none tracking-widest"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-[#5e3646] mb-1.5">
+                            {t('auth.newPasswordLabel')}
+                          </label>
+                          <input
+                            type="password"
+                            required
+                            minLength={6}
+                            value={newPassword}
+                            onChange={(e) => setNewPassword(e.target.value)}
+                            placeholder={t('auth.passwordMinHint')}
+                            className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2.5 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={submitting}
+                          className="w-full rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] py-2.5 text-sm font-semibold text-white shadow-lg shadow-rose-500/25 hover:brightness-105 transition disabled:opacity-50"
+                        >
+                          {submitting ? t('auth.processing') : t('auth.forgotResetBtn')}
+                        </button>
+                      </>
+                    )}
+
+                    {infoMsg && (
+                      <div className="rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-800">
+                        {infoMsg}
+                      </div>
+                    )}
+                    {error && (
+                      <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 whitespace-pre-line">
+                        {error}
+                      </div>
+                    )}
+                  </form>
+                ) : (
+                  <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950 space-y-2 leading-relaxed">
+                    <div className="font-bold">{t('auth.forgotNoSmtpTitle')}</div>
+                    <p>{t('auth.forgotNoSmtpDesc')}</p>
+                    <ul className="space-y-1 text-[11px]">
+                      <li>{t('auth.forgotNoSmtpOpt1')}</li>
+                      <li>{t('auth.forgotNoSmtpOpt2')}</li>
+                      <li>{t('auth.forgotNoSmtpOpt3')}</li>
+                    </ul>
+                  </div>
+                )}
+              </div>
+            ) : mode === 'otp' ? (
               <form onSubmit={handleVerifyOtp} className="space-y-4">
                 <div>
                   <label className="block text-xs font-medium text-[#5e3646] mb-1.5">{t('auth.emailLabel')}</label>
@@ -362,7 +532,22 @@ export function AuthPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#5e3646] mb-1.5">{t('auth.passwordLabel')}</label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-medium text-[#5e3646]">{t('auth.passwordLabel')}</label>
+                    {mode === 'login' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('forgot')
+                          setError('')
+                          setInfoMsg('')
+                        }}
+                        className="text-[11px] font-medium text-[#d6336c] hover:underline"
+                      >
+                        {t('auth.forgotPasswordLink')}
+                      </button>
+                    )}
+                  </div>
                   <input
                     type="password"
                     required
@@ -374,8 +559,13 @@ export function AuthPage() {
                   />
                 </div>
 
+                {infoMsg && (
+                  <div className="rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-800">
+                    {infoMsg}
+                  </div>
+                )}
                 {error && (
-                  <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+                  <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 whitespace-pre-line">
                     {error}
                   </div>
                 )}
