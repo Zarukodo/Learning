@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import { apiFetch, getStoredToken } from '../api/client'
+import { RIGHT_WING_BOOK_CAPACITY } from '../utils/shelfTaxonomy'
 import { useI18nStore } from './i18nStore'
+import { useSpatialStore } from './spatialStore'
 
 export interface CatalogPaperSummary {
   id: string
@@ -17,6 +19,10 @@ export interface CatalogPaperSummary {
   primary_discipline: string
   pool_track: string
   citation_count: number
+  source_category?: string
+  credibility_tier?: number
+  credibility_score?: number
+  source_domain?: string
   core_tension: string
   mechanism_pattern: string
   constraints_and_tradeoffs: string
@@ -139,7 +145,9 @@ export const useDiscoveryStore = create<DiscoveryStoreState>((set, get) => {
       if (!getStoredToken()) return
       set({ loadingDaily: true })
       try {
-        const res = await apiFetch<DailyDiscoveryResponse>('/api/v1/discovery/daily')
+        const res = await apiFetch<DailyDiscoveryResponse>('/api/v1/discovery/daily', {
+          cache: 'no-store',
+        })
         const state = get()
         set({
           data: res,
@@ -147,6 +155,11 @@ export const useDiscoveryStore = create<DiscoveryStoreState>((set, get) => {
           dailyCount: state.prefsDirty ? state.dailyCount : res.daily_rec_count,
           loadingDaily: false,
         })
+        const spatial = useSpatialStore.getState()
+        const expectedPoolCount = Math.min(res.catalog_size, RIGHT_WING_BOOK_CAPACITY)
+        if (!spatial.shelvesLoaded || spatial.catalogPool.length !== expectedPoolCount) {
+          void spatial.refreshShelves()
+        }
       } catch (err) {
         set({
           loadingDaily: false,
@@ -162,8 +175,15 @@ export const useDiscoveryStore = create<DiscoveryStoreState>((set, get) => {
       }
       try {
         const prevStatus = get().jobStatus?.status
-        const st = await apiFetch<DiscoveryJobStatus>('/api/v1/discovery/status')
+        const prevStage = get().jobStatus?.stage
+        const st = await apiFetch<DiscoveryJobStatus>('/api/v1/discovery/status', {
+          cache: 'no-store',
+        })
         set({ jobStatus: st })
+
+        if (prevStage === 'collecting_pools' && st.stage !== 'collecting_pools') {
+          void useSpatialStore.getState().refreshShelves()
+        }
 
         if (st.status === 'running') {
           ensurePoller()
@@ -171,6 +191,7 @@ export const useDiscoveryStore = create<DiscoveryStoreState>((set, get) => {
           stopPoller()
           if (prevStatus === 'running' && st.status === 'completed') {
             await get().fetchDaily()
+            void useSpatialStore.getState().refreshShelves()
             set({
               statusMsg: st.message || useI18nStore.getState().t('discovery.completedMsg', { count: st.result_count }),
               error: '',
@@ -210,6 +231,7 @@ export const useDiscoveryStore = create<DiscoveryStoreState>((set, get) => {
           ensurePoller()
         } else if (st.status === 'completed') {
           await get().fetchDaily()
+          void useSpatialStore.getState().refreshShelves()
           set({ statusMsg: st.message })
         }
       } catch (err) {

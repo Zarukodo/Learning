@@ -105,6 +105,16 @@ async def init_db() -> None:
             )
             await _ensure_sqlite_columns(
                 conn,
+                "public_catalog_papers",
+                {
+                    "source_category": "VARCHAR(32) DEFAULT 'academic_api'",
+                    "credibility_tier": "INTEGER DEFAULT 1",
+                    "credibility_score": "FLOAT DEFAULT 0.9",
+                    "source_domain": "VARCHAR(160) DEFAULT ''",
+                },
+            )
+            await _ensure_sqlite_columns(
+                conn,
                 "papers",
                 {
                     "source_url": "TEXT",

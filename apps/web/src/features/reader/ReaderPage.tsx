@@ -264,6 +264,7 @@ export function ReaderPage() {
         const latest = await apiFetch<PaperDetail>(`/api/v1/papers/${paper.id}`)
         if (latest.parse_status !== paper.parse_status) {
           setPaper(latest)
+          void useSpatialStore.getState().refreshShelves()
           if (latest.parse_status === 'ready') {
             const hasMacro = latest.artifacts.some((a) => a.layer_type === 'macro_overview')
             if (!hasMacro) {

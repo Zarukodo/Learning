@@ -67,7 +67,6 @@ async def run_daily_pipeline(*, force: bool = False) -> dict[str, Any]:
 
             collect_stats = await collect_dual_pools_for_platform(
                 db,
-                limit_per_pool=settings.DAILY_CATALOG_FETCH_LIMIT,
                 prefs=shared_prefs,
                 user_id=first_profile.user_id if first_profile else None,
             )

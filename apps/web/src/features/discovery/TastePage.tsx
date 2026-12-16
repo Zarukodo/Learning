@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { Check, Compass, HelpCircle, History, Loader2, RefreshCw, Save, Sparkles } from 'lucide-react'
+import { Check, Compass, History, Loader2, RefreshCw, Save, Sparkles } from 'lucide-react'
 import { apiFetch } from '../../api/client'
+import { HelpPopover } from '../../components/HelpPopover'
 import { useI18nStore } from '../../stores/i18nStore'
 
 interface TasteProfileResponse {
@@ -263,16 +264,14 @@ export function TastePage() {
                 const label = t(`taste.dimensions.${key}.label`)
                 const description = t(`taste.dimensions.${key}.description`)
                 return (
-                  <div key={key} className="relative group/pill">
-                    <span className="inline-flex items-center gap-1 rounded-lg border border-[#c59b48]/35 bg-white px-2 py-1 text-[11px] text-[#4e2d3b] cursor-help hover:border-[#d6336c]/50 hover:text-[#9d174d] transition">
+                  <HelpPopover key={key} title={label} description={description}>
+                    <span
+                      tabIndex={0}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#c59b48]/35 bg-white px-2 py-1 text-[11px] text-[#4e2d3b] cursor-help hover:border-[#d6336c]/50 hover:text-[#9d174d] transition focus:outline-none focus:ring-2 focus:ring-[#d6336c]/35"
+                    >
                       {label}
-                      <HelpCircle className="h-3 w-3 text-[#9e7c89]" />
                     </span>
-                    <div className="pointer-events-none opacity-0 group-hover/pill:opacity-100 transition-opacity duration-150 absolute left-0 bottom-full mb-2 w-64 rounded-xl border border-[#c59b48]/45 bg-[#fffcf9] p-3 text-[11px] text-[#4e2d3b] shadow-2xl z-30 leading-relaxed">
-                      <p className="font-semibold text-[#be185d] mb-1">{label}</p>
-                      <p className="text-[#5e3646]">{description}</p>
-                    </div>
-                  </div>
+                  </HelpPopover>
                 )
               })}
             </div>
@@ -374,19 +373,7 @@ export function TastePage() {
                   <div className="flex items-center justify-between text-xs">
                     <div className="flex items-center gap-1.5">
                       <span className="text-[#3d1e2b] font-medium">{label}</span>
-                      <div className="relative group/dim">
-                        <button
-                          type="button"
-                          aria-label={t('taste.dimExplainAria', { label })}
-                          className="rounded-full p-0.5 text-[#9e7c89] hover:text-[#d6336c] focus:text-[#d6336c] transition"
-                        >
-                          <HelpCircle className="h-3.5 w-3.5" />
-                        </button>
-                        <div className="pointer-events-none opacity-0 group-hover/dim:opacity-100 group-focus-within/dim:opacity-100 transition-opacity duration-150 absolute left-0 bottom-full mb-2 w-64 rounded-xl border border-[#c59b48]/45 bg-[#fffcf9] p-3 text-[11px] text-[#4e2d3b] shadow-2xl z-30 leading-relaxed">
-                          <p className="font-semibold text-[#be185d] mb-1">{label}</p>
-                          <p className="text-[#5e3646]">{description}</p>
-                        </div>
-                      </div>
+                      <HelpPopover title={label} description={description} />
                     </div>
                     <span className="font-mono font-semibold text-[#be185d]">{val}%</span>
                   </div>

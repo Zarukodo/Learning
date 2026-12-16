@@ -21,6 +21,12 @@ from app.prompts.phase2_prompts import (
     get_catalog_preview_system_prompt,
     get_rerank_system_prompt,
 )
+from app.services.collector.credibility import (
+    is_safe_public_url,
+    normalize_canonical_url,
+    normalize_title_key,
+)
+from app.services.collector.source_config import load_discovery_source_config
 from app.services.isomorphism.embedding_service import (
     cosine_similarity,
     embed_catalog_domains_only,
@@ -29,7 +35,8 @@ from app.services.isomorphism.embedding_service import (
     get_configured_model_key,
     to_float_list,
 )
-from app.services.paper_service import import_pdf_bytes
+from app.services.link_extractor import extract_html_content
+from app.services.paper_service import _save_extracted_web_content, import_pdf_bytes
 from app.services.mcp.workspace_service import (
     format_active_workspace_context,
     list_workspace_contexts,
@@ -59,6 +66,199 @@ class CatalogPreviewSchema(BaseModel):
     core_trick: str
     familiar_analogy: str
     worth_deep_reading_for: str
+
+
+_DOI_RE = re.compile(r"(10\.\d{4,9}/[^\s?#\"'<>]+)", re.IGNORECASE)
+_ARXIV_RE = re.compile(r"(?:arxiv[:/\s]+|/(?:abs|pdf)/)(\d{4}\.\d{4,5})(?:v\d+)?", re.IGNORECASE)
+
+
+def _extract_doi_key(text: str | None) -> str:
+    if not text:
+        return ""
+    m = _DOI_RE.search(str(text).strip())
+    if not m:
+        return ""
+    return m.group(1).rstrip(".,;)]").lower()
+
+
+def _extract_arxiv_id_key(text: str | None) -> str:
+    if not text:
+        return ""
+    m = _ARXIV_RE.search(str(text).strip())
+    return m.group(1).lower() if m else ""
+
+
+def _canonical_url_key(url: str | None) -> str:
+    if not url or not str(url).strip():
+        return ""
+    norm = normalize_canonical_url(str(url).strip())
+    if not norm:
+        return ""
+    if norm.startswith("http://"):
+        norm = "https://" + norm[7:]
+    if norm.startswith("https://www."):
+        norm = "https://" + norm[12:]
+    return norm.lower()
+
+
+def _title_fingerprint(title: str | None) -> str:
+    key = normalize_title_key(title or "")
+    return key if len(key) >= 12 else ""
+
+
+async def build_user_library_index(db: AsyncSession, user_id: str) -> dict[str, dict[str, Paper]]:
+    """Index user's personal library papers by external_id, DOI, arXiv ID, canonical URL, and normalized title."""
+    papers = list(
+        (await db.execute(select(Paper).where(Paper.user_id == user_id))).scalars().all()
+    )
+    by_ext_id: dict[str, Paper] = {}
+    by_url: dict[str, Paper] = {}
+    by_doi: dict[str, Paper] = {}
+    by_arxiv: dict[str, Paper] = {}
+    by_title: dict[str, Paper] = {}
+
+    for p in papers:
+        if p.external_id:
+            ext_key = p.external_id.strip().lower()
+            if ext_key:
+                by_ext_id.setdefault(ext_key, p)
+        for src in (p.external_id, p.source_url):
+            doi_key = _extract_doi_key(src)
+            if doi_key:
+                by_doi.setdefault(doi_key, p)
+            arxiv_key = _extract_arxiv_id_key(src)
+            if arxiv_key:
+                by_arxiv.setdefault(arxiv_key, p)
+        url_key = _canonical_url_key(p.source_url)
+        if url_key:
+            by_url.setdefault(url_key, p)
+        t_key = _title_fingerprint(p.title)
+        if t_key:
+            by_title.setdefault(t_key, p)
+
+    return {
+        "by_ext_id": by_ext_id,
+        "by_url": by_url,
+        "by_doi": by_doi,
+        "by_arxiv": by_arxiv,
+        "by_title": by_title,
+    }
+
+
+def match_catalog_in_library_index(
+    cp: PublicCatalogPaper, idx: dict[str, dict[str, Paper]]
+) -> Paper | None:
+    """Return matching personal library Paper if catalog entry shares the same source or normalized identity."""
+    if cp.external_id:
+        ext_key = cp.external_id.strip().lower()
+        if ext_key in idx["by_ext_id"]:
+            return idx["by_ext_id"][ext_key]
+
+    for src in (cp.doi, cp.external_id, cp.source_url):
+        doi_key = _extract_doi_key(src)
+        if doi_key and doi_key in idx["by_doi"]:
+            return idx["by_doi"][doi_key]
+
+    for src in (cp.external_id, cp.source_url, cp.pdf_url):
+        arxiv_key = _extract_arxiv_id_key(src)
+        if arxiv_key and arxiv_key in idx["by_arxiv"]:
+            return idx["by_arxiv"][arxiv_key]
+
+    for url in (cp.source_url, cp.pdf_url):
+        url_key = _canonical_url_key(url)
+        if url_key and url_key in idx["by_url"]:
+            return idx["by_url"][url_key]
+
+    t_key = _title_fingerprint(cp.title)
+    if t_key and t_key in idx["by_title"]:
+        return idx["by_title"][t_key]
+
+    return None
+
+
+async def find_existing_user_paper_for_catalog(
+    db: AsyncSession, *, user_id: str, cp: PublicCatalogPaper
+) -> Paper | None:
+    """Find whether an article from the shared catalog already exists in the user's library."""
+    idx = await build_user_library_index(db, user_id)
+    return match_catalog_in_library_index(cp, idx)
+
+
+def _new_fingerprint_sets() -> dict[str, set[str]]:
+    return {
+        "ext_ids": set(),
+        "urls": set(),
+        "dois": set(),
+        "arxivs": set(),
+        "titles": set(),
+    }
+
+
+def _add_catalog_fingerprints(cp: PublicCatalogPaper, fp_sets: dict[str, set[str]]) -> None:
+    if cp.external_id and cp.external_id.strip():
+        fp_sets["ext_ids"].add(cp.external_id.strip().lower())
+    for src in (cp.doi, cp.external_id, cp.source_url):
+        d = _extract_doi_key(src)
+        if d:
+            fp_sets["dois"].add(d)
+    for src in (cp.external_id, cp.source_url, cp.pdf_url):
+        a = _extract_arxiv_id_key(src)
+        if a:
+            fp_sets["arxivs"].add(a)
+    for url in (cp.source_url, cp.pdf_url):
+        u = _canonical_url_key(url)
+        if u:
+            fp_sets["urls"].add(u)
+    t = _title_fingerprint(cp.title)
+    if t:
+        fp_sets["titles"].add(t)
+
+
+def _matches_fingerprint_sets(cp: PublicCatalogPaper, fp_sets: dict[str, set[str]]) -> bool:
+    if cp.external_id and cp.external_id.strip().lower() in fp_sets["ext_ids"]:
+        return True
+    for src in (cp.doi, cp.external_id, cp.source_url):
+        d = _extract_doi_key(src)
+        if d and d in fp_sets["dois"]:
+            return True
+    for src in (cp.external_id, cp.source_url, cp.pdf_url):
+        a = _extract_arxiv_id_key(src)
+        if a and a in fp_sets["arxivs"]:
+            return True
+    for url in (cp.source_url, cp.pdf_url):
+        u = _canonical_url_key(url)
+        if u and u in fp_sets["urls"]:
+            return True
+    t = _title_fingerprint(cp.title)
+    if t and t in fp_sets["titles"]:
+        return True
+    return False
+
+
+async def get_active_recommendations_for_user(
+    db: AsyncSession,
+    user_id: str,
+    today: date | None = None,
+) -> list[DailyRecommendation]:
+    """Return all undismissed pending/accepted recommendations across dates plus today's saved cards."""
+    active_date = today or date.today()
+    rows = list(
+        (
+            await db.execute(
+                select(DailyRecommendation)
+                .where(DailyRecommendation.user_id == user_id)
+                .order_by(DailyRecommendation.rec_date.desc(), DailyRecommendation.created_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        r
+        for r in rows
+        if r.feedback_status in ("pending", "accepted")
+        or (r.feedback_status == "saved" and r.rec_date == active_date)
+    ]
 
 
 def _norm_discipline(d: str | None) -> str:
@@ -245,6 +445,7 @@ def _score_candidate_against_seeds(
     cp_text = f"{cp.title} {cp.abstract} {cp.core_tension} {cp.mechanism_pattern}"
     taste_match = _compute_taste_match(cp, profile)
     ws_boost = (0.35 * _lexical_overlap(workspace_hint, cp_text)) if workspace_hint else 0.0
+    cred_bonus = (float(cp.credibility_score if cp.credibility_score is not None else 0.9) - 0.7) * 0.12
 
     best: dict[str, Any] | None = None
     for s in seeds:
@@ -280,8 +481,8 @@ def _score_candidate_against_seeds(
 
         disc_bonus = 1.0 if is_cross_disc else 0.0
         # IsomorphicScore = alpha*cos(s_p, s_q) - beta*cos(d_p, d_q) + gamma*TasteMatch + delta*DisciplineBonus
-        iso_score = (1.0 * s_sim) - (0.45 * d_sim) + (0.25 * taste_match) + (0.30 * disc_bonus) + ws_boost
-        core_score = (0.75 * d_sim) + (0.55 * s_sim) + (0.20 * taste_match) + ws_boost
+        iso_score = (1.0 * s_sim) - (0.45 * d_sim) + (0.25 * taste_match) + (0.30 * disc_bonus) + ws_boost + cred_bonus
+        core_score = (0.75 * d_sim) + (0.55 * s_sim) + (0.20 * taste_match) + ws_boost + cred_bonus
 
         entry = {
             "catalog": cp,
@@ -306,15 +507,21 @@ async def _fetch_catalog_candidates_indexed(
     dom_model: str,
     str_model: str,
     excluded_cat_ids: set[str],
+    allowed_categories: list[str] | None = None,
+    max_tier: int | None = None,
 ) -> list[PublicCatalogPaper]:
     """Fetch candidate papers using PostgreSQL pgvector distance ordering when available,
-    or indexed SQLite track/recency queries while excluding dismissed/saved IDs in SQL."""
+    or indexed SQLite track/recency queries while excluding dismissed/saved IDs and respecting source/tier filters."""
     dialect_name = db.bind.dialect.name if getattr(db, "bind", None) is not None else "sqlite"
     by_id: dict[str, PublicCatalogPaper] = {}
 
     def _apply_exclusion(stmt):
         if excluded_cat_ids:
-            return stmt.where(PublicCatalogPaper.id.not_in(excluded_cat_ids))
+            stmt = stmt.where(PublicCatalogPaper.id.not_in(excluded_cat_ids))
+        if allowed_categories:
+            stmt = stmt.where(PublicCatalogPaper.source_category.in_(allowed_categories))
+        if max_tier is not None:
+            stmt = stmt.where(PublicCatalogPaper.credibility_tier <= max_tier)
         return stmt
 
     if dialect_name == "postgresql":
@@ -367,8 +574,8 @@ async def _fetch_catalog_candidates_indexed(
         for cp in (await db.execute(horizon_stmt)).scalars().all():
             by_id.setdefault(cp.id, cp)
 
-    if len(by_id) < 3 and excluded_cat_ids:
-        fallback_stmt = (
+    if len(by_id) < 3:
+        fallback_stmt = _apply_exclusion(
             select(PublicCatalogPaper)
             .order_by(PublicCatalogPaper.fetched_at.desc())
             .limit(40)
@@ -409,23 +616,33 @@ async def generate_daily_recommendations_for_user(
         .all()
     )
     if existing_today and not force_refresh:
-        return existing_today
+        return await get_active_recommendations_for_user(db, user_id, today)
 
     prefs = get_effective_model_prefs(profile)
 
-    # Exclude catalog items already saved or dismissed by this user in SQL
+    # Exclude ALL catalog items previously recommended, saved, dismissed, or pending across all dates
     excluded_cat_ids = set(
         (
             await db.execute(
                 select(DailyRecommendation.catalog_paper_id).where(
                     DailyRecommendation.user_id == user_id,
-                    DailyRecommendation.feedback_status.in_(("saved", "dismissed")),
                 )
             )
         )
         .scalars()
         .all()
     )
+    seen_fingerprints = _new_fingerprint_sets()
+    if excluded_cat_ids:
+        seen_catalog_rows = (
+            await db.execute(
+                select(PublicCatalogPaper).where(PublicCatalogPaper.id.in_(excluded_cat_ids))
+            )
+        ).scalars().all()
+        for seen_cp in seen_catalog_rows:
+            _add_catalog_fingerprints(seen_cp, seen_fingerprints)
+
+    library_index = await build_user_library_index(db, user_id)
 
     total_count = max(1, min(5, int(profile.daily_rec_count or 5)))
     ratio = max(0.0, min(1.0, float(profile.cross_domain_ratio if profile.cross_domain_ratio is not None else 0.3)))
@@ -442,18 +659,39 @@ async def generate_daily_recommendations_for_user(
         for c in ws_contexts[:3]
     ).strip()
 
+    src_cfg = load_discovery_source_config()
+    allowed_cats = [
+        k for k, v in (src_cfg.get("enabled_categories") or {}).items() if v
+    ]
+    max_tier = int(src_cfg.get("min_credibility_tier", 4))
+
     seeds, dom_m, str_m = await _resolve_user_seed_vectors(
         db, user_id, profile, prefs, workspace_hint=ws_hint
     )
-    pool = await _fetch_catalog_candidates_indexed(
+    raw_pool = await _fetch_catalog_candidates_indexed(
         db,
         seeds=seeds,
         dom_model=dom_m,
         str_model=str_m,
         excluded_cat_ids=excluded_cat_ids,
+        allowed_categories=allowed_cats or None,
+        max_tier=max_tier,
     )
+    # Strict dedup: filter out any candidate already in user's library or matching seen article fingerprints
+    pool: list[PublicCatalogPaper] = []
+    batch_fp = _new_fingerprint_sets()
+    for cp in raw_pool:
+        if cp.id in excluded_cat_ids:
+            continue
+        if match_catalog_in_library_index(cp, library_index) is not None:
+            continue
+        if _matches_fingerprint_sets(cp, seen_fingerprints) or _matches_fingerprint_sets(cp, batch_fp):
+            continue
+        _add_catalog_fingerprints(cp, batch_fp)
+        pool.append(cp)
+
     if not pool:
-        return []
+        return await get_active_recommendations_for_user(db, user_id, today)
 
     # Stage 1 (Cheap Funnel): Batch-embed domain vectors only (0 LLM skeleton calls) to pick a top shortlist
     if progress_cb:
@@ -576,18 +814,21 @@ async def generate_daily_recommendations_for_user(
         selected_core.append({**cand, "track_type": "core_deep_dive"})
         used_cat_ids.add(cand["catalog"].id)
 
-    # Fill any shortfall from remaining pool
-    if len(selected_core) < core_count:
+    # Fill any shortfall from remaining pool while preserving natural cross/core track identity
+    if len(selected_core) + len(selected_cross) < total_count:
         for cand in sorted(scored, key=lambda x: -x["core_score"]):
-            if len(selected_core) >= core_count:
+            if len(selected_core) + len(selected_cross) >= total_count:
                 break
             if cand["catalog"].id not in used_cat_ids:
-                selected_core.append({**cand, "track_type": "core_deep_dive"})
+                if cand["is_cross_discipline"] or cand["catalog"].pool_track == "horizon":
+                    selected_cross.append({**cand, "track_type": "cross_domain_isomorphic"})
+                else:
+                    selected_core.append({**cand, "track_type": "core_deep_dive"})
                 used_cat_ids.add(cand["catalog"].id)
 
     combined = selected_core + selected_cross
     if not combined:
-        return []
+        return await get_active_recommendations_for_user(db, user_id, today)
 
     # LLM verification & plain-language reason card generation
     if progress_cb:
@@ -640,35 +881,14 @@ async def generate_daily_recommendations_for_user(
     except Exception as exc:
         logger.warning("LLM rerank fallback triggered: %s", exc)
 
-    # Clear pending today recs when refreshing (preserve already-interacted ones or replace pending)
-    if force_refresh and existing_today:
-        for old in existing_today:
-            if old.feedback_status == "pending":
-                await db.delete(old)
-        await db.commit()
-        existing_after = list(
-            (
-                await db.execute(
-                    select(DailyRecommendation).where(
-                        DailyRecommendation.user_id == user_id,
-                        DailyRecommendation.rec_date == today,
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        already_today_cat = {r.catalog_paper_id for r in existing_after}
-    else:
-        already_today_cat = set()
-
+    # Preserve all existing undismissed recommendations across refreshes & dates; only append unseen cards
     created_recs: list[DailyRecommendation] = []
     min_keep = min(len(combined), max(2, (total_count + 1) // 2))
     remaining_candidates = len(combined)
     for item in combined:
         remaining_candidates -= 1
         cp: PublicCatalogPaper = item["catalog"]
-        if cp.id in already_today_cat:
+        if cp.id in excluded_cat_ids:
             continue
         seed = item["matched_seed"]
         card = llm_cards.get(cp.id, {})
@@ -729,18 +949,7 @@ async def generate_daily_recommendations_for_user(
     for rec in created_recs:
         await db.refresh(rec)
 
-    all_today = list(
-        (
-            await db.execute(
-                select(DailyRecommendation)
-                .where(DailyRecommendation.user_id == user_id, DailyRecommendation.rec_date == today)
-                .order_by(DailyRecommendation.created_at.asc())
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return all_today
+    return await get_active_recommendations_for_user(db, user_id, today)
 
 
 async def generate_catalog_preview(
@@ -915,11 +1124,7 @@ async def save_catalog_paper_to_library(
     ).scalar_one_or_none()
     prefs = get_effective_model_prefs(profile)
 
-    existing = (
-        await db.execute(
-            select(Paper).where(Paper.user_id == user_id, Paper.external_id == cp.external_id)
-        )
-    ).scalar_one_or_none()
+    existing = await find_existing_user_paper_for_catalog(db, user_id=user_id, cp=cp)
     if existing:
         return existing
 
@@ -959,9 +1164,46 @@ async def save_catalog_paper_to_library(
                 "目前無法直接抓取外部全文 PDF（可能受限於出版商存取權限），"
                 "系統已保留論文摘要與骨架，你仍可進行宏觀解析與類比追問。"
             )
+    elif (
+        cp.source_url
+        and is_safe_public_url(cp.source_url)
+        and (
+            cp.source_category in ("curated_rss", "web_search", "preprint_encyclopedia")
+            or cp.source_type in ("rss", "web_search", "wikipedia", "doaj")
+        )
+    ):
+        try:
+            async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+                resp = await client.get(cp.source_url)
+            ctype = str(resp.headers.get("content-type") or "").lower()
+            if resp.status_code == 200 and ("html" in ctype or not ctype):
+                extracted = extract_html_content(
+                    resp.text, cp.source_url, cp.primary_discipline or "General"
+                )
+                extracted.external_id = cp.external_id
+                extracted.source_type = cp.source_type
+                if cp.venue:
+                    extracted.venue = cp.venue
+                if cp.authors and not extracted.authors:
+                    extracted.authors = list(cp.authors)
+                if cp.abstract and len(extracted.abstract) < 80:
+                    extracted.abstract = cp.abstract
+                paper = await _save_extracted_web_content(db, user_id=user_id, extracted=extracted)
+                paper.source_origin = source_origin
+            else:
+                fallback_note = (
+                    f"外部來源頁面回傳狀態碼 HTTP {resp.status_code}，無法抓取完整正文，"
+                    "系統已保留摘要與去領域骨架供快速研讀。"
+                )
+        except Exception as exc:
+            logger.info("Web article fetch fallback for %s: %s", cp.external_id, exc)
+            fallback_note = (
+                "目標網站暫時無法擷取完整正文（可能受限於動態載入或存取權限），"
+                "系統已保留文章摘要與骨架，你仍可進行宏觀解析與類比追問。"
+            )
     else:
         fallback_note = (
-            "此 OpenAlex 條目未附帶開放取用（OA）PDF 直連，"
+            "此外部來源條目未附帶公開免費全文連結，"
             "系統已保留完整摘要與去領域骨架供快速研讀。"
         )
 

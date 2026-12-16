@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Cloud,
   Cpu,
+  DatabaseBackup,
   HardDrive,
   HelpCircle,
   Key,
@@ -17,6 +18,8 @@ import {
   XCircle,
 } from 'lucide-react'
 import { apiFetch } from '../../api/client'
+import { DataBackupGuideModal } from '../../components/DataBackupGuideModal'
+import { HelpPopover } from '../../components/HelpPopover'
 import { useI18nStore } from '../../stores/i18nStore'
 import { MailSettingsSection } from './MailSettingsSection'
 import { McpControlPanel } from './McpControlPanel'
@@ -107,6 +110,7 @@ export function ModelSettingsPage() {
 
   // Add custom cloud provider state
   const [showAddCustom, setShowAddCustom] = useState(false)
+  const [backupGuideOpen, setBackupGuideOpen] = useState(false)
   const [newName, setNewName] = useState('')
   const [newProtocol, setNewProtocol] = useState<ProtocolType>('openai_compatible')
   const [newBaseUrl, setNewBaseUrl] = useState('')
@@ -574,9 +578,73 @@ export function ModelSettingsPage() {
             </span>
           </div>
 
-          {/* 依 API 平台分類之累計 Token 浮窗 */}
-          <div className="group relative">
-            <div className="cursor-help salon-surface rounded-xl px-3.5 py-2 inline-flex items-center gap-1.5 hover:border-[#d6336c]/45 transition whitespace-nowrap">
+          {/* 依 API 平台分類之累計 Token 浮窗（透過 Portal 渲染避免被下方卡片遮擋） */}
+          <HelpPopover
+            panelWidth={384}
+            content={
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-serif-display text-xs font-bold text-[#3d1e2b]">
+                    {t('settings.tokenPopoverTitle')}
+                  </span>
+                  <span className="text-[11px] font-mono font-semibold text-[#d6336c] tabular-nums">
+                    {t('settings.tokenPopoverTotal', { total: totalTokens.toLocaleString() })}
+                  </span>
+                </div>
+                <p className="text-[11px] leading-relaxed text-[#7d5a68]">
+                  {t('settings.tokenPopoverDesc')}
+                </p>
+
+                {byProvider.length === 0 ? (
+                  <div className="rounded-xl border border-[#c59b48]/25 bg-white p-3 text-center text-[11px] text-[#7d5a68]">
+                    {t('settings.usageEmpty')}
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    {byProvider.map((u) => (
+                      <div
+                        key={u.provider_id}
+                        className="rounded-xl border border-[#c59b48]/25 bg-white px-3 py-2 space-y-1 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-semibold text-[#3d1e2b] truncate">
+                              {u.provider_name}
+                            </span>
+                            <span
+                              className={`rounded px-1 py-0.5 text-[9px] ${
+                                u.deployment === 'local'
+                                  ? 'bg-amber-50 text-[#9a6b1b] border border-[#c59b48]/30'
+                                  : 'bg-sky-50 text-sky-700 border border-sky-200'
+                              }`}
+                            >
+                              {u.deployment === 'local' ? t('settings.deploymentLocalFree') : t('settings.deploymentCloudShort')}
+                            </span>
+                          </div>
+                          <span className="font-mono font-semibold text-[#d6336c] tabular-nums shrink-0">
+                            {u.total_tokens.toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-[10px] text-[#7d5a68] tabular-nums">
+                          <span>{t('settings.usageCalls', { calls: u.calls })}</span>
+                          <span>
+                            {t('settings.usageInOut', {
+                              inTok: u.input_tokens.toLocaleString(),
+                              outTok: u.output_tokens.toLocaleString(),
+                            })}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            }
+          >
+            <div
+              tabIndex={0}
+              className="cursor-help salon-surface rounded-xl px-3.5 py-2 inline-flex items-center gap-1.5 hover:border-[#d6336c]/45 transition whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-[#d6336c]/35"
+            >
               <span className="text-[#7d5a68]">{t('settings.apiUsageLabel')}</span>
               <span className="font-semibold text-[#d6336c] tabular-nums">
                 {formatCompactTokens(totalTokens)}
@@ -586,65 +654,9 @@ export function ModelSettingsPage() {
                   {t('settings.providersCount', { count: byProvider.length })}
                 </span>
               )}
-              <HelpCircle className="h-3.5 w-3.5 text-[#9e7c89] group-hover:text-[#d6336c] transition" />
+              <HelpCircle className="h-3.5 w-3.5 text-[#9e7c89] transition" />
             </div>
-
-            <div className="pointer-events-none opacity-0 group-hover:opacity-100 group-hover:pointer-events-auto transition-all duration-200 absolute right-0 top-full mt-2 z-40 w-96 max-w-[90vw] rounded-2xl border border-[#c59b48]/45 bg-[#fffcf9] p-4 shadow-2xl space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-serif-display text-xs font-bold text-[#3d1e2b]">{t('settings.tokenPopoverTitle')}</span>
-                <span className="text-[11px] font-mono font-semibold text-[#d6336c] tabular-nums">
-                  {t('settings.tokenPopoverTotal', { total: totalTokens.toLocaleString() })}
-                </span>
-              </div>
-              <p className="text-[11px] leading-relaxed text-[#7d5a68]">
-                {t('settings.tokenPopoverDesc')}
-              </p>
-
-              {byProvider.length === 0 ? (
-                <div className="rounded-xl border border-[#c59b48]/25 bg-white p-3 text-center text-[11px] text-[#7d5a68]">
-                  {t('settings.usageEmpty')}
-                </div>
-              ) : (
-                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
-                  {byProvider.map((u) => (
-                    <div
-                      key={u.provider_id}
-                      className="rounded-xl border border-[#c59b48]/25 bg-white px-3 py-2 space-y-1 text-[11px]"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-semibold text-[#3d1e2b] truncate">
-                            {u.provider_name}
-                          </span>
-                          <span
-                            className={`rounded px-1 py-0.5 text-[9px] ${
-                              u.deployment === 'local'
-                                ? 'bg-amber-50 text-[#9a6b1b] border border-[#c59b48]/30'
-                                : 'bg-sky-50 text-sky-700 border border-sky-200'
-                            }`}
-                          >
-                            {u.deployment === 'local' ? t('settings.deploymentLocalFree') : t('settings.deploymentCloudShort')}
-                          </span>
-                        </div>
-                        <span className="font-mono font-semibold text-[#d6336c] tabular-nums shrink-0">
-                          {u.total_tokens.toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-[10px] text-[#7d5a68] tabular-nums">
-                        <span>{t('settings.usageCalls', { calls: u.calls })}</span>
-                        <span>
-                          {t('settings.usageInOut', {
-                            inTok: u.input_tokens.toLocaleString(),
-                            outTok: u.output_tokens.toLocaleString(),
-                          })}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+          </HelpPopover>
         </div>
       </div>
 
@@ -903,23 +915,12 @@ export function ModelSettingsPage() {
                       placeholder="Endpoint Base URL"
                       className="w-full rounded-lg border border-[#c59b48]/25 bg-[#fffaf6] px-2.5 py-1 text-[11px] text-[#5e3646] focus:border-[#d6336c] focus:outline-none"
                     />
-                    <div className="relative group/baseurl shrink-0">
-                      <button
-                        type="button"
-                        aria-label={t('settings.baseUrlHelpAria')}
-                        className="rounded-lg border border-[#c59b48]/25 bg-[#fffaf6] p-1 text-[#7d5a68] hover:text-[#d6336c] transition"
-                      >
-                        <HelpCircle className="h-3.5 w-3.5" />
-                      </button>
-                      <div className="pointer-events-none opacity-0 group-hover/baseurl:opacity-100 group-focus-within/baseurl:opacity-100 transition-opacity duration-200 absolute right-0 bottom-full mb-2 w-72 rounded-xl border border-[#c59b48]/45 bg-[#fffcf9] p-3 text-[11px] text-[#5e3646] shadow-2xl z-30 leading-relaxed">
-                        <p className="font-semibold text-[#3d1e2b] mb-1">{t('settings.baseUrlHelpTitle')}</p>
-                        <p>{t('settings.baseUrlHelpIntro')}</p>
-                        <ul className="mt-1 space-y-0.5 text-[#7d5a68] list-disc pl-3.5">
-                          <li>{t('settings.baseUrlHelpItem1')}</li>
-                          <li>{t('settings.baseUrlHelpItem2')}</li>
-                        </ul>
-                      </div>
-                    </div>
+                    <HelpPopover
+                      title={t('settings.baseUrlHelpTitle')}
+                      description={t('settings.baseUrlHelpIntro')}
+                      bullets={[t('settings.baseUrlHelpItem1'), t('settings.baseUrlHelpItem2')]}
+                      className="shrink-0"
+                    />
                   </div>
                 )}
               </div>
@@ -1063,6 +1064,33 @@ export function ModelSettingsPage() {
       </div>
 
       <MailSettingsSection />
+
+      {/* Local Database Backup, Recovery & Cross-Device Migration Card */}
+      <div className="salon-surface rounded-3xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <div className="rounded-2xl border border-emerald-300/60 bg-emerald-50 p-2.5 text-emerald-700 shrink-0 mt-0.5">
+            <DatabaseBackup className="h-5 w-5" />
+          </div>
+          <div className="space-y-1.5 min-w-0">
+            <h2 className="font-serif-display text-base font-bold text-[#3d1e2b]">
+              {t('backup.cardTitle')}
+            </h2>
+            <p className="text-xs text-[#5e3646] leading-relaxed">
+              {t('backup.cardDesc')}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setBackupGuideOpen(true)}
+          className="inline-flex items-center justify-center gap-2 shrink-0 rounded-xl border border-[#c59b48]/45 bg-[#fffaf0] px-4 py-2.5 text-xs font-semibold text-[#754f11] hover:bg-amber-100/70 transition shadow-sm"
+        >
+          <DatabaseBackup className="h-4 w-4 text-[#c59b48]" />
+          <span>{t('backup.openGuideBtn')}</span>
+        </button>
+      </div>
+
+      <DataBackupGuideModal open={backupGuideOpen} onClose={() => setBackupGuideOpen(false)} />
 
       {pendingEmbeddingChange && (
         <div

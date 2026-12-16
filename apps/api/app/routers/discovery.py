@@ -10,7 +10,6 @@ from app.core.model_router import get_effective_model_prefs
 from app.core.security import get_current_user
 from app.models.discovery import DailyRecommendation, PublicCatalogPaper
 from app.models.event import InteractionEvent
-from app.models.paper import Paper
 from app.models.user import User, UserProfile
 from app.schemas.discovery import (
     CatalogPaperSummary,
@@ -21,13 +20,25 @@ from app.schemas.discovery import (
     DailyRecommendationOut,
     DiscoveryJobStatusResponse,
     DiscoveryPreferencesUpdate,
+    DiscoverySourcesUpdateRequest,
+    DiscoverySourceTestRequest,
     RecommendationFeedbackRequest,
     RecommendationFeedbackResponse,
 )
 from app.services.collector.collector_service import collect_dual_pools_for_platform
+from app.services.collector.connectors import test_discovery_source
+from app.services.collector.source_config import (
+    load_discovery_source_config,
+    save_discovery_source_config,
+    serialize_discovery_source_config,
+)
 from app.services.isomorphism.discovery_service import (
+    build_user_library_index,
+    find_existing_user_paper_for_catalog,
     generate_catalog_preview,
     generate_daily_recommendations_for_user,
+    get_active_recommendations_for_user,
+    match_catalog_in_library_index,
     save_catalog_paper_to_library,
     save_recommendation_to_library,
 )
@@ -66,6 +77,10 @@ def _to_catalog_summary(cp: PublicCatalogPaper) -> CatalogPaperSummary:
         primary_discipline=cp.primary_discipline,
         pool_track=cp.pool_track,
         citation_count=cp.citation_count,
+        source_category=cp.source_category or "academic_api",
+        credibility_tier=int(cp.credibility_tier or 1),
+        credibility_score=float(cp.credibility_score if cp.credibility_score is not None else 0.9),
+        source_domain=cp.source_domain or "",
         core_tension=cp.core_tension or "",
         mechanism_pattern=cp.mechanism_pattern or "",
         constraints_and_tradeoffs=cp.constraints_and_tradeoffs or "",
@@ -116,34 +131,30 @@ async def _serialize_recommendations(
 
 @router.get("/catalog", response_model=list[CatalogPoolItemOut])
 async def list_shared_catalog_pool(
-    limit: int = Query(default=48, ge=1, le=100),
+    limit: int = Query(default=200, ge=1, le=18000),
+    source_category: str | None = Query(default=None),
+    max_tier: int | None = Query(default=None, ge=1, le=4),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    stmt = select(PublicCatalogPaper)
+    if source_category:
+        stmt = stmt.where(PublicCatalogPaper.source_category == source_category)
+    if max_tier is not None:
+        stmt = stmt.where(PublicCatalogPaper.credibility_tier <= max_tier)
     rows = (
         await db.execute(
-            select(PublicCatalogPaper)
-            .order_by(PublicCatalogPaper.fetched_at.desc())
-            .limit(limit)
+            stmt.order_by(PublicCatalogPaper.fetched_at.desc()).limit(limit)
         )
     ).scalars().all()
-    ext_ids = [cp.external_id for cp in rows if cp.external_id]
-    saved_map: dict[str, str] = {}
-    if ext_ids:
-        user_papers = (
-            await db.execute(
-                select(Paper.id, Paper.external_id).where(
-                    Paper.user_id == current_user.id,
-                    Paper.external_id.in_(ext_ids),
-                )
-            )
-        ).all()
-        saved_map = {ext: pid for pid, ext in user_papers if ext}
+    lib_idx = await build_user_library_index(db, current_user.id)
 
     return [
         CatalogPoolItemOut(
             catalog_paper=_to_catalog_summary(cp),
-            saved_paper_id=saved_map.get(cp.external_id),
+            saved_paper_id=(
+                matched.id if (matched := match_catalog_in_library_index(cp, lib_idx)) else None
+            ),
         )
         for cp in rows
     ]
@@ -163,13 +174,20 @@ async def save_catalog_item_to_library(
     if not cp:
         raise HTTPException(status_code=404, detail="找不到此共同探索池文獻")
 
+    already_in_library = (
+        await find_existing_user_paper_for_catalog(db, user_id=current_user.id, cp=cp)
+    ) is not None
     paper = await save_catalog_paper_to_library(db, user_id=current_user.id, cp=cp)
     db.add(
         InteractionEvent(
             user_id=current_user.id,
             paper_id=paper.id,
             event_type="recommendation_saved",
-            payload={"catalog_paper_id": cp.id, "source": "library_3d_shelf"},
+            payload={
+                "catalog_paper_id": cp.id,
+                "source": "library_3d_shelf",
+                "already_in_library": already_in_library,
+            },
         )
     )
     await db.commit()
@@ -177,6 +195,7 @@ async def save_catalog_item_to_library(
         catalog_paper_id=cp.id,
         saved_paper_id=paper.id,
         title=paper.title,
+        already_in_library=already_in_library,
     )
 
 
@@ -199,7 +218,6 @@ async def get_daily_discovery(
             await collect_dual_pools_for_platform(
                 db,
                 interest_seeds=profile.interest_domains or [],
-                limit_per_pool=6,
                 prefs=prefs,
                 user_id=current_user.id,
             )
@@ -210,20 +228,7 @@ async def get_daily_discovery(
             db, current_user.id, rec_date=today, force_refresh=False
         )
     else:
-        recs = list(
-            (
-                await db.execute(
-                    select(DailyRecommendation)
-                    .where(
-                        DailyRecommendation.user_id == current_user.id,
-                        DailyRecommendation.rec_date == today,
-                    )
-                    .order_by(DailyRecommendation.created_at.asc())
-                )
-            )
-            .scalars()
-            .all()
-        )
+        recs = await get_active_recommendations_for_user(db, current_user.id, today)
 
     return DailyDiscoveryResponse(
         rec_date=today,
@@ -254,7 +259,6 @@ async def _execute_refresh_pipeline(
         await collect_dual_pools_for_platform(
             db,
             interest_seeds=profile.interest_domains or [],
-            limit_per_pool=6,
             prefs=prefs,
             user_id=user_id,
             progress_cb=cb,
@@ -370,7 +374,17 @@ async def submit_recommendation_feedback(
         rec.feedback_reason = payload.reason.strip() or None
 
     saved_paper_id = rec.saved_paper_id
+    already_in_library = False
     if payload.status == "saved":
+        cp = (
+            await db.execute(
+                select(PublicCatalogPaper).where(PublicCatalogPaper.id == rec.catalog_paper_id)
+            )
+        ).scalar_one_or_none()
+        if cp is not None:
+            already_in_library = (
+                await find_existing_user_paper_for_catalog(db, user_id=current_user.id, cp=cp)
+            ) is not None
         paper = await save_recommendation_to_library(db, user_id=current_user.id, rec=rec)
         saved_paper_id = paper.id
 
@@ -385,6 +399,7 @@ async def submit_recommendation_feedback(
                 "catalog_paper_id": rec.catalog_paper_id,
                 "track_type": rec.track_type,
                 "reason": rec.feedback_reason,
+                "already_in_library": already_in_library,
             },
         )
     )
@@ -399,6 +414,7 @@ async def submit_recommendation_feedback(
         feedback_status=rec.feedback_status,
         feedback_reason=rec.feedback_reason,
         saved_paper_id=saved_paper_id,
+        already_in_library=already_in_library,
     )
 
 
@@ -440,3 +456,69 @@ async def backfill_user_library_embeddings(
     profile = await _get_or_create_profile(db, current_user.id)
     updated = await ensure_user_papers_indexed(db, current_user.id, profile, limit=100)
     return {"ok": True, "indexed_count": updated}
+
+
+@router.get("/sources")
+async def get_discovery_sources(
+    _current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    cfg = load_discovery_source_config()
+    total = int((await db.execute(select(func.count(PublicCatalogPaper.id)))).scalar() or 0)
+    cat_rows = (
+        await db.execute(
+            select(PublicCatalogPaper.source_category, func.count(PublicCatalogPaper.id)).group_by(
+                PublicCatalogPaper.source_category
+            )
+        )
+    ).all()
+    src_rows = (
+        await db.execute(
+            select(PublicCatalogPaper.source_type, func.count(PublicCatalogPaper.id)).group_by(
+                PublicCatalogPaper.source_type
+            )
+        )
+    ).all()
+    tier_rows = (
+        await db.execute(
+            select(PublicCatalogPaper.credibility_tier, func.count(PublicCatalogPaper.id)).group_by(
+                PublicCatalogPaper.credibility_tier
+            )
+        )
+    ).all()
+    return {
+        **serialize_discovery_source_config(cfg),
+        "stats": {
+            "total": total,
+            "by_category": {str(k or "academic_api"): int(v) for k, v in cat_rows},
+            "by_source_type": {str(k or "openalex"): int(v) for k, v in src_rows},
+            "by_tier": {str(k if k is not None else 1): int(v) for k, v in tier_rows},
+        },
+    }
+
+
+@router.put("/sources")
+async def update_discovery_sources(
+    payload: DiscoverySourcesUpdateRequest,
+    _current_user: User = Depends(get_current_user),
+):
+    saved = save_discovery_source_config(payload.model_dump(exclude_none=True))
+    return {
+        "ok": True,
+        **serialize_discovery_source_config(saved),
+        "message": "共用探索池來源設定已儲存並立即生效。",
+    }
+
+
+@router.post("/sources/test")
+async def probe_discovery_source(
+    payload: DiscoverySourceTestRequest,
+    _current_user: User = Depends(get_current_user),
+):
+    cfg = load_discovery_source_config()
+    return await test_discovery_source(
+        connector_id=payload.connector_id,
+        rss_url=payload.rss_url,
+        query=payload.query,
+        cfg=cfg,
+    )

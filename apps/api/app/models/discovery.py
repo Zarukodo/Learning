@@ -26,6 +26,10 @@ class PublicCatalogPaper(Base):
     primary_discipline: Mapped[str] = mapped_column(String(120), index=True, default="General")
     pool_track: Mapped[str] = mapped_column(String(32), index=True, default="horizon")  # core | horizon
     citation_count: Mapped[int] = mapped_column(Integer, default=0)
+    source_category: Mapped[str] = mapped_column(String(32), index=True, default="academic_api")
+    credibility_tier: Mapped[int] = mapped_column(Integer, index=True, default=1)
+    credibility_score: Mapped[float] = mapped_column(Float, default=0.9)
+    source_domain: Mapped[str] = mapped_column(String(160), index=True, default="")
 
     # Embedded de-domainized skeleton (kept directly on catalog to avoid FK conflicts with papers.id)
     core_tension: Mapped[str] = mapped_column(Text, default="")

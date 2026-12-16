@@ -20,6 +20,26 @@ from app.prompts.phase2_prompts import (
     COLLECTOR_QUERY_PLAN_SYSTEM_PROMPT,
     build_collector_query_plan_prompt,
 )
+from app.services.collector.connectors import (
+    fetch_credible_web_search,
+    fetch_crossref_works,
+    fetch_doaj_articles,
+    fetch_europe_pmc_works,
+    fetch_rss_feed_entries,
+    fetch_semantic_scholar_works,
+    fetch_wikipedia_articles,
+)
+from app.services.collector.credibility import (
+    evaluate_and_filter_candidate,
+    extract_domain,
+    normalize_canonical_url,
+    normalize_title_key,
+)
+from app.services.collector.source_config import (
+    RIGHT_BOOKSHELF_MAX_CAPACITY,
+    get_active_rss_feeds,
+    load_discovery_source_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -123,12 +143,15 @@ async def fetch_openalex_works(
     *,
     pool_track: str = "horizon",
     per_page: int = 8,
-    days_back: int = 365,
+    days_back: int | None = 365,
 ) -> list[dict[str, Any]]:
-    since_date = (datetime.now(timezone.utc) - timedelta(days=days_back)).strftime("%Y-%m-%d")
+    filter_parts = ["has_abstract:true", "type:article"]
+    if days_back is not None and days_back > 0:
+        since_date = (datetime.now(timezone.utc) - timedelta(days=days_back)).strftime("%Y-%m-%d")
+        filter_parts.insert(0, f"from_publication_date:{since_date}")
     params: dict[str, Any] = {
         "search": query,
-        "filter": f"from_publication_date:{since_date},has_abstract:true,type:article",
+        "filter": ",".join(filter_parts),
         "sort": "cited_by_count:desc",
         "per-page": min(max(1, per_page), 25),
     }
@@ -191,6 +214,7 @@ async def fetch_openalex_works(
                 "primary_discipline": str(primary_topic or discipline_label)[:120],
                 "pool_track": pool_track,
                 "citation_count": int(work.get("cited_by_count") or 0),
+                "source_domain": extract_domain(str(source_url or raw_id)) or "openalex.org",
             }
         )
     return items
@@ -202,7 +226,13 @@ async def fetch_arxiv_recent(
     discipline_label: str = "Computer Science",
     pool_track: str = "core",
     max_results: int = 8,
+    days_back: int | None = None,
 ) -> list[dict[str, Any]]:
+    cutoff_dt = (
+        datetime.now(timezone.utc) - timedelta(days=days_back)
+        if days_back is not None and days_back > 0
+        else None
+    )
     clean_q = re.sub(r"[^\w\s-]", " ", query).strip()
     terms = [t for t in clean_q.split() if len(t) >= 2][:4]
     if not terms:
@@ -242,6 +272,15 @@ async def fetch_arxiv_recent(
             for a in entry.findall("atom:author", ns)
         ]
         published = entry.findtext("atom:published", default="", namespaces=ns) or ""
+        if cutoff_dt is not None and published.strip():
+            try:
+                pub_dt = datetime.fromisoformat(published.strip().replace("Z", "+00:00"))
+                if pub_dt.tzinfo is None:
+                    pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+                if pub_dt.astimezone(timezone.utc) < cutoff_dt:
+                    continue
+            except Exception:
+                pass
         year = int(published[:4]) if len(published) >= 4 and published[:4].isdigit() else None
         cat_el = entry.find("atom:category", ns)
         cat_term = cat_el.attrib.get("term", discipline_label) if cat_el is not None else discipline_label
@@ -261,6 +300,7 @@ async def fetch_arxiv_recent(
                 "primary_discipline": str(cat_term or discipline_label)[:120],
                 "pool_track": pool_track,
                 "citation_count": 0,
+                "source_domain": "arxiv.org",
             }
         )
     return items
@@ -269,7 +309,7 @@ async def fetch_arxiv_recent(
 async def prune_stale_catalog_papers(
     db: AsyncSession,
     *,
-    max_entries: int = 10_000,
+    max_entries: int = RIGHT_BOOKSHELF_MAX_CAPACITY,
 ) -> int:
     """When catalog exceeds max_entries, prune oldest unused entries while protecting active/saved ones."""
     total = int((await db.execute(select(func.count(PublicCatalogPaper.id)))).scalar() or 0)
@@ -311,15 +351,36 @@ async def _upsert_catalog_items(
 ) -> list[PublicCatalogPaper]:
     inserted: list[PublicCatalogPaper] = []
     seen_ext: set[str] = set()
+    seen_dois: set[str] = set()
+    seen_urls: set[str] = set()
+    seen_titles: set[str] = set()
     for item in candidates:
         ext_id = item["external_id"]
         if ext_id in seen_ext:
             continue
+        doi_val = (item.get("doi") or "").strip().lower()
+        if doi_val and doi_val in seen_dois:
+            continue
+        canon_url = normalize_canonical_url(item.get("source_url") or "")
+        if canon_url and canon_url in seen_urls:
+            continue
+        t_key = normalize_title_key(item.get("title") or "")
+        if t_key and t_key in seen_titles:
+            continue
+
         seen_ext.add(ext_id)
+        if doi_val:
+            seen_dois.add(doi_val)
+        if canon_url:
+            seen_urls.add(canon_url)
+        if t_key:
+            seen_titles.add(t_key)
 
         conditions = [PublicCatalogPaper.external_id == ext_id]
         if item.get("doi"):
             conditions.append(PublicCatalogPaper.doi == item["doi"])
+        if canon_url:
+            conditions.append(PublicCatalogPaper.source_url == canon_url)
         existing = (
             await db.execute(select(PublicCatalogPaper).where(or_(*conditions)).limit(1))
         ).scalar_one_or_none()
@@ -330,7 +391,7 @@ async def _upsert_catalog_items(
             source_type=item["source_type"],
             external_id=ext_id,
             doi=item.get("doi"),
-            source_url=item.get("source_url", ""),
+            source_url=canon_url or item.get("source_url", ""),
             pdf_url=item.get("pdf_url"),
             title=item["title"],
             authors=item.get("authors", []),
@@ -340,6 +401,10 @@ async def _upsert_catalog_items(
             primary_discipline=item.get("primary_discipline", "General"),
             pool_track=item.get("pool_track", "horizon"),
             citation_count=item.get("citation_count", 0),
+            source_category=item.get("source_category", "academic_api"),
+            credibility_tier=int(item.get("credibility_tier", 1)),
+            credibility_score=float(item.get("credibility_score", 0.9)),
+            source_domain=item.get("source_domain", "") or extract_domain(canon_url),
         )
         db.add(row)
         inserted.append(row)
@@ -478,26 +543,78 @@ async def collect_dual_pools_for_platform(
     db: AsyncSession,
     *,
     interest_seeds: list[str] | None = None,
-    limit_per_pool: int = 8,
+    limit_per_pool: int | None = None,
     prefs: dict | None = None,
     user_id: str | None = None,
-    max_catalog_entries: int = 10_000,
+    max_catalog_entries: int | None = None,
     progress_cb=None,
 ) -> dict[str, Any]:
     """Collect randomly sampled Core Pool (2 seeds) and AI-generated 6-discipline Horizon Pool,
     preferring English queries with broader-English then multilingual OpenAlex fallback."""
-    seeds = [s.strip() for s in (interest_seeds or []) if s and s.strip()]
-    if not seeds:
-        prof_rows = (await db.execute(select(UserProfile.interest_domains))).scalars().all()
-        for doms in prof_rows:
-            if isinstance(doms, list):
-                for d in doms:
-                    if isinstance(d, str) and d.strip() and d.strip() not in seeds:
-                        seeds.append(d.strip())
-    if not seeds:
-        seeds = ["Distributed Systems", "Machine Learning"]
+    source_cfg = load_discovery_source_config()
+    effective_limit = max(
+        1,
+        min(
+            25,
+            int(
+                limit_per_pool
+                if limit_per_pool is not None
+                else source_cfg.get("fetch_limit_per_pool", 6)
+            ),
+        ),
+    )
+    effective_max_entries = max(
+        100,
+        min(
+            RIGHT_BOOKSHELF_MAX_CAPACITY,
+            int(
+                max_catalog_entries
+                if max_catalog_entries is not None
+                else source_cfg.get("max_catalog_entries", RIGHT_BOOKSHELF_MAX_CAPACITY)
+            ),
+        ),
+    )
+    limit_per_pool = effective_limit
+    max_catalog_entries = effective_max_entries
+    time_range_days = int(source_cfg.get("time_range_days", 730))
+    effective_days_back: int | None = None if time_range_days <= 0 else time_range_days
+    custom_domains = [
+        str(d).strip()
+        for d in (source_cfg.get("custom_search_domains") or [])
+        if str(d).strip()
+    ]
+    custom_mode = str(source_cfg.get("custom_domain_mode") or "append").lower()
 
-    sampled_core = random.sample(seeds, min(2, len(seeds)))
+    if custom_domains and custom_mode == "override":
+        seeds = list(custom_domains)
+        sampled_core = list(custom_domains[: min(3, len(custom_domains))])
+    else:
+        seeds = [s.strip() for s in (interest_seeds or []) if s and s.strip()]
+        if not seeds:
+            prof_rows = (await db.execute(select(UserProfile.interest_domains))).scalars().all()
+            for doms in prof_rows:
+                if isinstance(doms, list):
+                    for d in doms:
+                        if isinstance(d, str) and d.strip() and d.strip() not in seeds:
+                            seeds.append(d.strip())
+        if not seeds:
+            seeds = ["Distributed Systems", "Machine Learning"]
+
+        if custom_domains:
+            merged_seeds: list[str] = []
+            for s in [*custom_domains, *seeds]:
+                if s not in merged_seeds:
+                    merged_seeds.append(s)
+            seeds = merged_seeds
+            chosen_custom = random.choice(custom_domains)
+            remaining = [s for s in seeds if s != chosen_custom]
+            if remaining and min(2, len(seeds)) > 1:
+                sampled_core = [chosen_custom, random.choice(remaining)]
+            else:
+                sampled_core = [chosen_custom]
+        else:
+            sampled_core = random.sample(seeds, min(2, len(seeds)))
+
     if progress_cb:
         progress_cb(
             "planning_queries",
@@ -514,7 +631,17 @@ async def collect_dual_pools_for_platform(
         user_id=user_id,
     )
 
-    sem = asyncio.Semaphore(4)
+    enabled_cats = source_cfg.get("enabled_categories") or {}
+    enabled_conns = source_cfg.get("enabled_connectors") or {}
+
+    def _is_enabled(cat: str, conn_id: str | None = None) -> bool:
+        if not enabled_cats.get(cat, True):
+            return False
+        if conn_id is not None:
+            return bool(enabled_conns.get(conn_id, True))
+        return True
+
+    sem = asyncio.Semaphore(6)
 
     async def _guarded(coro, label: str) -> list[dict[str, Any]]:
         async with sem:
@@ -528,57 +655,232 @@ async def collect_dual_pools_for_platform(
     per_seed = max(2, limit_per_pool // max(1, len(core_pairs)))
     core_tasks = []
     for orig_seed, search_q in core_pairs:
-        core_tasks.append(
-            _guarded(
-                fetch_arxiv_recent(
-                    search_q, discipline_label=orig_seed, pool_track="core", max_results=per_seed
-                ),
-                f"arxiv:{orig_seed}",
+        if _is_enabled("preprint_encyclopedia", "arxiv"):
+            core_tasks.append(
+                _guarded(
+                    fetch_arxiv_recent(
+                        search_q,
+                        discipline_label=orig_seed,
+                        pool_track="core",
+                        max_results=per_seed,
+                        days_back=effective_days_back,
+                    ),
+                    f"arxiv:{orig_seed}",
+                )
             )
-        )
-        core_tasks.append(
-            _guarded(
-                fetch_openalex_works(
-                    search_q, orig_seed, pool_track="core", per_page=per_seed, days_back=365
-                ),
-                f"openalex:{orig_seed}",
+        if _is_enabled("academic_api", "openalex"):
+            core_tasks.append(
+                _guarded(
+                    fetch_openalex_works(
+                        search_q,
+                        orig_seed,
+                        pool_track="core",
+                        per_page=per_seed,
+                        days_back=effective_days_back,
+                    ),
+                    f"openalex:{orig_seed}",
+                )
             )
-        )
+
+    if core_pairs:
+        lead_orig, lead_q = core_pairs[0]
+        if _is_enabled("academic_api", "semantic_scholar"):
+            core_tasks.append(
+                _guarded(
+                    fetch_semantic_scholar_works(
+                        lead_q,
+                        lead_orig,
+                        pool_track="core",
+                        per_page=max(2, per_seed),
+                        api_key=str(source_cfg.get("semantic_scholar_api_key") or ""),
+                        days_back=effective_days_back,
+                    ),
+                    f"s2:{lead_orig}",
+                )
+            )
+        if _is_enabled("academic_api", "crossref"):
+            core_tasks.append(
+                _guarded(
+                    fetch_crossref_works(
+                        lead_q,
+                        lead_orig,
+                        pool_track="core",
+                        per_page=max(2, per_seed),
+                        days_back=effective_days_back,
+                    ),
+                    f"crossref:{lead_orig}",
+                )
+            )
+        if _is_enabled("web_search") and (source_cfg.get("web_search") or {}).get("provider", "none") != "none":
+            core_tasks.append(
+                _guarded(
+                    fetch_credible_web_search(
+                        lead_q,
+                        lead_orig,
+                        pool_track="core",
+                        per_page=3,
+                        full_cfg=source_cfg,
+                        days_back=effective_days_back,
+                    ),
+                    f"web_core:{lead_orig}",
+                )
+            )
 
     horizon_topics: list[dict[str, str]] = plan["horizon_topics"]
     if progress_cb:
         progress_cb(
             "collecting_sources",
-            f"正在向 arXiv 與 OpenAlex 採集雙軌候選（涵蓋 {len(horizon_topics)} 個跨界學科）...",
+            f"正在向全球多元可信來源採集雙軌候選（涵蓋 {len(horizon_topics)} 個跨界學科）...",
             22,
             0,
             len(horizon_topics),
         )
     per_disc = max(2, (limit_per_pool + len(horizon_topics) - 1) // max(1, len(horizon_topics)))
-    horizon_tasks = [
-        _guarded(
-            fetch_openalex_works(
-                entry["query"],
-                entry["discipline"],
-                pool_track="horizon",
-                per_page=per_disc,
-                days_back=730,
-            ),
-            f"horizon:{entry['discipline']}",
+    horizon_tasks = []
+    if _is_enabled("academic_api", "openalex"):
+        horizon_tasks.extend(
+            [
+                _guarded(
+                    fetch_openalex_works(
+                        entry["query"],
+                        entry["discipline"],
+                        pool_track="horizon",
+                        per_page=per_disc,
+                        days_back=effective_days_back,
+                    ),
+                    f"horizon_openalex:{entry['discipline']}",
+                )
+                for entry in horizon_topics
+            ]
         )
-        for entry in horizon_topics
-    ]
 
-    core_groups, horizon_groups = await asyncio.gather(
+    if horizon_topics:
+        if _is_enabled("academic_api", "crossref"):
+            t0 = horizon_topics[0]
+            horizon_tasks.append(
+                _guarded(
+                    fetch_crossref_works(
+                        t0["query"],
+                        t0["discipline"],
+                        pool_track="horizon",
+                        per_page=3,
+                        days_back=effective_days_back,
+                    ),
+                    f"horizon_crossref:{t0['discipline']}",
+                )
+            )
+        if _is_enabled("academic_api", "europe_pmc"):
+            t1 = horizon_topics[1 % len(horizon_topics)]
+            horizon_tasks.append(
+                _guarded(
+                    fetch_europe_pmc_works(
+                        t1["query"],
+                        t1["discipline"],
+                        pool_track="horizon",
+                        per_page=3,
+                        days_back=effective_days_back,
+                    ),
+                    f"horizon_epmc:{t1['discipline']}",
+                )
+            )
+        if _is_enabled("academic_api", "doaj"):
+            t2 = horizon_topics[2 % len(horizon_topics)]
+            horizon_tasks.append(
+                _guarded(
+                    fetch_doaj_articles(
+                        t2["query"],
+                        t2["discipline"],
+                        pool_track="horizon",
+                        per_page=3,
+                        days_back=effective_days_back,
+                    ),
+                    f"horizon_doaj:{t2['discipline']}",
+                )
+            )
+        if _is_enabled("preprint_encyclopedia", "wikipedia"):
+            for idx in (3, 4):
+                if idx < len(horizon_topics) or idx == 3:
+                    tw = horizon_topics[idx % len(horizon_topics)]
+                    horizon_tasks.append(
+                        _guarded(
+                            fetch_wikipedia_articles(
+                                tw["query"], tw["discipline"], pool_track="horizon", per_page=2
+                            ),
+                            f"horizon_wiki:{tw['discipline']}",
+                        )
+                    )
+
+    if _is_enabled("curated_rss"):
+        active_feeds = get_active_rss_feeds(source_cfg)
+        custom_feeds = [f for f in active_feeds if f.get("is_custom")]
+        builtin_feeds = [f for f in active_feeds if not f.get("is_custom")]
+        remaining_slots = max(0, 6 - len(custom_feeds))
+        sampled_builtin = random.sample(builtin_feeds, min(remaining_slots, len(builtin_feeds)))
+        selected_feeds = [*custom_feeds[:6], *sampled_builtin]
+        rss_keywords = [q for _, q in core_pairs] + [h["query"] for h in horizon_topics[:4]] + custom_domains
+        if selected_feeds:
+            horizon_tasks.append(
+                _guarded(
+                    fetch_rss_feed_entries(
+                        selected_feeds,
+                        rss_keywords,
+                        pool_track="horizon",
+                        max_items=6,
+                        days_back=effective_days_back,
+                    ),
+                    "horizon_rss",
+                )
+            )
+
+    if _is_enabled("web_search") and (source_cfg.get("web_search") or {}).get("provider", "none") != "none":
+        for th in horizon_topics[:2]:
+            horizon_tasks.append(
+                _guarded(
+                    fetch_credible_web_search(
+                        th["query"],
+                        th["discipline"],
+                        pool_track="horizon",
+                        per_page=3,
+                        full_cfg=source_cfg,
+                        days_back=effective_days_back,
+                    ),
+                    f"horizon_web:{th['discipline']}",
+                )
+            )
+
+    core_groups_raw, horizon_groups_raw = await asyncio.gather(
         asyncio.gather(*core_tasks),
         asyncio.gather(*horizon_tasks),
     )
 
-    core_candidates = _interleave_lists(list(core_groups), limit_per_pool)
-    horizon_candidates = _interleave_lists(list(horizon_groups), limit_per_pool)
+    rejected_count = 0
+
+    def _gate_groups(groups: list[list[dict[str, Any]]]) -> list[list[dict[str, Any]]]:
+        nonlocal rejected_count
+        gated: list[list[dict[str, Any]]] = []
+        for grp in groups:
+            kept: list[dict[str, Any]] = []
+            for item in grp:
+                verified = evaluate_and_filter_candidate(item, source_cfg)
+                if verified is None:
+                    rejected_count += 1
+                else:
+                    kept.append(verified)
+            if kept:
+                gated.append(kept)
+        return gated
+
+    core_groups = _gate_groups(list(core_groups_raw))
+    horizon_groups = _gate_groups(list(horizon_groups_raw))
+
+    core_candidates = _interleave_lists(core_groups, limit_per_pool)
+    horizon_candidates = _interleave_lists(horizon_groups, limit_per_pool)
 
     # Shortfall Fallback 1: Broader English queries if either pool is short
-    if len(core_candidates) < limit_per_pool or len(horizon_candidates) < limit_per_pool:
+    if (
+        _is_enabled("academic_api", "openalex")
+        and (len(core_candidates) < limit_per_pool or len(horizon_candidates) < limit_per_pool)
+    ):
         broader_qs = plan.get("english_broader") or []
         if broader_qs:
             if progress_cb:
@@ -596,13 +898,13 @@ async def collect_dual_pools_for_platform(
                         "Cross-Disciplinary Systems",
                         pool_track="horizon" if len(horizon_candidates) < limit_per_pool else "core",
                         per_page=3,
-                        days_back=730,
+                        days_back=effective_days_back,
                     ),
                     f"broader:{bq}",
                 )
                 for bq in broader_qs[:3]
             ]
-            fb_groups = await asyncio.gather(*fb_tasks)
+            fb_groups = _gate_groups(list(await asyncio.gather(*fb_tasks)))
             if len(core_candidates) < limit_per_pool:
                 core_candidates = _interleave_lists(
                     [core_candidates, *fb_groups], limit_per_pool
@@ -613,7 +915,7 @@ async def collect_dual_pools_for_platform(
                 )
 
     # Shortfall Fallback 2: Multilingual OpenAlex-only queries if still insufficient
-    if len(horizon_candidates) < limit_per_pool:
+    if _is_enabled("academic_api", "openalex") and len(horizon_candidates) < limit_per_pool:
         multi_qs = plan.get("multilingual_openalex") or []
         if multi_qs:
             if progress_cb:
@@ -631,13 +933,13 @@ async def collect_dual_pools_for_platform(
                         mq.get("discipline") or f"Multilingual ({mq.get('language', 'int')})",
                         pool_track="horizon",
                         per_page=3,
-                        days_back=1095,
+                        days_back=effective_days_back,
                     ),
                     f"multi:{mq.get('language', 'int')}",
                 )
                 for mq in multi_qs[:2]
             ]
-            multi_groups = await asyncio.gather(*multi_tasks)
+            multi_groups = _gate_groups(list(await asyncio.gather(*multi_tasks)))
             horizon_candidates = _interleave_lists(
                 [horizon_candidates, *multi_groups], limit_per_pool
             )
@@ -649,10 +951,21 @@ async def collect_dual_pools_for_platform(
     total_catalog = int(
         (await db.execute(select(func.count(PublicCatalogPaper.id)))).scalar() or 0
     )
+    sources_breakdown: dict[str, int] = {}
+    for row in [*core_inserted, *horizon_inserted]:
+        sources_breakdown[row.source_type] = sources_breakdown.get(row.source_type, 0) + 1
+
     return {
         "core_added": len(core_inserted),
         "horizon_added": len(horizon_inserted),
         "pruned_count": pruned_count,
+        "rejected_count": rejected_count,
+        "sources_breakdown": sources_breakdown,
+        "fetch_limit_per_pool": limit_per_pool,
+        "max_catalog_entries": max_catalog_entries,
+        "time_range_days": time_range_days,
+        "custom_search_domains": custom_domains,
+        "custom_domain_mode": custom_mode,
         "sampled_core_seeds": sampled_core,
         "horizon_disciplines": [h["discipline"] for h in horizon_topics],
         "inserted_ids": [p.id for p in [*core_inserted, *horizon_inserted]],

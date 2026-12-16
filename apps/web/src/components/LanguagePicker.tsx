@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Coins, Globe, HelpCircle, Search } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Check, ChevronDown, Globe, Search } from 'lucide-react'
+import { HelpPopover } from './HelpPopover'
 import { useI18nStore } from '../stores/i18nStore'
 
 export interface LanguageOption {
@@ -75,17 +77,60 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
   const t = useI18nStore((s) => s.t)
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number } | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  const updateMenuPos = useCallback(() => {
+    if (!wrapRef.current) return
+    const rect = wrapRef.current.getBoundingClientRect()
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const width = Math.min(288, vw - 24)
+    const menuHeight = menuRef.current?.offsetHeight || 310
+    const spaceBelow = vh - rect.bottom - 12
+    const spaceAbove = rect.top - 12
+    const rawTop =
+      spaceBelow >= menuHeight || spaceBelow >= spaceAbove
+        ? rect.bottom + 6
+        : Math.max(12, rect.top - menuHeight - 6)
+    const top = Math.min(Math.max(12, vh - menuHeight - 12), Math.max(12, rawTop))
+    const left = Math.min(vw - width - 12, Math.max(12, rect.left))
+    setMenuPos({ top, left, width })
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    updateMenuPos()
+    const raf = window.requestAnimationFrame(updateMenuPos)
+    return () => window.cancelAnimationFrame(raf)
+  }, [open, updateMenuPos])
 
   useEffect(() => {
+    if (!open) return
     const onDocClick = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false)
+      const target = e.target as Node | null
+      if (!target) return
+      if (wrapRef.current?.contains(target) || menuRef.current?.contains(target)) {
+        return
       }
+      setOpen(false)
     }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    const onReposition = () => updateMenuPos()
     document.addEventListener('mousedown', onDocClick)
-    return () => document.removeEventListener('mousedown', onDocClick)
-  }, [])
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', onReposition, true)
+    window.addEventListener('resize', onReposition)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', onReposition, true)
+      window.removeEventListener('resize', onReposition)
+    }
+  }, [open, updateMenuPos])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -115,94 +160,100 @@ export function LanguagePicker({ value, onChange, showCostHint = true }: Languag
           <ChevronDown className="h-3 w-3 text-[#7d5a68]" />
         </button>
 
-        {open && (
-          <div className="absolute left-0 top-full mt-1.5 z-50 w-72 rounded-xl border border-[#c59b48]/40 bg-[#fffcf9] shadow-2xl overflow-hidden">
-            <div className="p-2 border-b border-rose-100 flex items-center gap-2 bg-[#fff8fa]">
-              <Search className="h-3.5 w-3.5 text-[#7d5a68] shrink-0" />
-              <input
-                type="text"
-                autoFocus
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && search.trim()) {
-                    e.preventDefault()
-                    const exact = filtered[0]
-                    onChange(exact ? exact.value : search.trim())
-                    setOpen(false)
-                    setSearch('')
-                  }
-                }}
-                placeholder={t('reader.langPickerSearchPlaceholder')}
-                className="w-full bg-transparent text-xs text-[#3d1e2b] placeholder-[#9e7c89] focus:outline-none"
-              />
-            </div>
+        {open &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              ref={menuRef}
+              style={
+                menuPos
+                  ? {
+                      position: 'fixed',
+                      top: `${menuPos.top}px`,
+                      left: `${menuPos.left}px`,
+                      width: `${menuPos.width}px`,
+                      zIndex: 90,
+                    }
+                  : {
+                      position: 'fixed',
+                      top: '-9999px',
+                      left: '-9999px',
+                      width: '288px',
+                      zIndex: 90,
+                    }
+              }
+              className="rounded-xl border border-[#c59b48]/40 bg-[#fffcf9] shadow-2xl overflow-hidden"
+            >
+              <div className="p-2 border-b border-rose-100 flex items-center gap-2 bg-[#fff8fa]">
+                <Search className="h-3.5 w-3.5 text-[#7d5a68] shrink-0" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && search.trim()) {
+                      e.preventDefault()
+                      const exact = filtered[0]
+                      onChange(exact ? exact.value : search.trim())
+                      setOpen(false)
+                      setSearch('')
+                    }
+                  }}
+                  placeholder={t('reader.langPickerSearchPlaceholder')}
+                  className="w-full bg-transparent text-xs text-[#3d1e2b] placeholder-[#9e7c89] focus:outline-none"
+                />
+              </div>
 
-            <div className="max-h-64 overflow-y-auto p-1 space-y-0.5">
-              {filtered.map((lang) => {
-                const active = lang.value === value
-                return (
+              <div className="max-h-64 overflow-y-auto p-1 space-y-0.5">
+                {filtered.map((lang) => {
+                  const active = lang.value === value
+                  return (
+                    <button
+                      key={lang.value}
+                      type="button"
+                      onClick={() => {
+                        onChange(lang.value)
+                        setOpen(false)
+                        setSearch('')
+                      }}
+                      className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+                        active
+                          ? 'bg-sky-100/80 text-sky-800 font-medium'
+                          : 'text-[#4e2d3b] hover:bg-rose-50 hover:text-rose-800'
+                      }`}
+                    >
+                      <span>{lang.label}</span>
+                      {active && <Check className="h-3.5 w-3.5 text-sky-600" />}
+                    </button>
+                  )
+                })}
+
+                {search.trim() && (
                   <button
-                    key={lang.value}
                     type="button"
                     onClick={() => {
-                      onChange(lang.value)
+                      onChange(search.trim())
                       setOpen(false)
                       setSearch('')
                     }}
-                    className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-                      active
-                        ? 'bg-sky-100/80 text-sky-800 font-medium'
-                        : 'text-[#4e2d3b] hover:bg-rose-50 hover:text-rose-800'
-                    }`}
+                    className="w-full rounded-lg border border-dashed border-sky-400/60 bg-sky-50 px-2.5 py-1.5 text-left text-xs text-sky-700 hover:bg-sky-100"
                   >
-                    <span>{lang.label}</span>
-                    {active && <Check className="h-3.5 w-3.5 text-sky-600" />}
+                    {t('reader.langPickerUseCustom', { lang: search.trim() })}
                   </button>
-                )
-              })}
-
-              {search.trim() && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChange(search.trim())
-                    setOpen(false)
-                    setSearch('')
-                  }}
-                  className="w-full rounded-lg border border-dashed border-sky-400/60 bg-sky-50 px-2.5 py-1.5 text-left text-xs text-sky-700 hover:bg-sky-100"
-                >
-                  {t('reader.langPickerUseCustom', { lang: search.trim() })}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
+                )}
+              </div>
+            </div>,
+            document.body,
+          )}
       </div>
 
       {showCostHint && (
-        <div className="group relative inline-flex items-center">
-          <button
-            type="button"
-            aria-label={t('reader.langPickerCostAria')}
-            className="rounded-full p-1 text-[#b5842e] hover:bg-amber-100/70 hover:text-[#8f6318] transition cursor-help"
-          >
-            <HelpCircle className="h-3.5 w-3.5" />
-          </button>
-
-          <div className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 absolute left-0 top-full mt-2 z-50 w-72 rounded-xl border border-[#c59b48]/45 bg-[#fffcf9] p-3.5 shadow-2xl space-y-1.5">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#9a6b1b]">
-              <Coins className="h-3.5 w-3.5 shrink-0" />
-              <span>{t('reader.langPickerCostTitle')}</span>
-            </div>
-            <p className="text-[11px] leading-relaxed text-[#5e3646]">
-              {t('reader.langPickerCostDesc')}
-            </p>
-            <p className="text-[10px] leading-relaxed text-[#7d5a68]">
-              💡 {t('reader.langPickerCostTip')}
-            </p>
-          </div>
-        </div>
+        <HelpPopover
+          title={t('reader.langPickerCostTitle')}
+          description={t('reader.langPickerCostDesc')}
+          bullets={[t('reader.langPickerCostTip')]}
+        />
       )}
     </div>
   )

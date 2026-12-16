@@ -138,28 +138,31 @@ function buildSpineAtlas<TMeta>(
   styles: BookStyle[],
 ): AtlasResult {
   const count = Math.max(1, books.length)
+  // Keep canvas within 4096x4096 WebGL texture limits even at 18,000 right-wing books
+  const maxUniqueCells = 4096
+  const uniqueCount = Math.min(count, maxUniqueCells)
   let cols = 8
   let cellW = 128
   let cellH = 256
-  if (count <= 64) {
+  if (uniqueCount <= 64) {
     cols = 8
     cellW = 128
     cellH = 256
-  } else if (count <= 192) {
+  } else if (uniqueCount <= 192) {
     cols = 16
     cellW = 84
     cellH = 256
-  } else if (count <= 512) {
+  } else if (uniqueCount <= 512) {
     cols = 24
     cellW = 64
     cellH = 160
   } else {
-    cols = Math.min(64, Math.ceil(Math.sqrt(count * 2)))
+    cols = Math.min(64, Math.ceil(Math.sqrt(uniqueCount * 2)))
     cellW = Math.max(32, Math.floor(4096 / cols))
-    const rawRows = Math.max(1, Math.ceil(count / cols))
+    const rawRows = Math.max(1, Math.ceil(uniqueCount / cols))
     cellH = Math.max(64, Math.min(160, Math.floor(4096 / rawRows)))
   }
-  const rows = Math.max(1, Math.ceil(count / cols))
+  const rows = Math.max(1, Math.ceil(uniqueCount / cols))
 
   const canvas = document.createElement('canvas')
   canvas.width = cols * cellW
@@ -174,7 +177,8 @@ function buildSpineAtlas<TMeta>(
 
   const rects = new Float32Array(count * 4)
 
-  for (let i = 0; i < books.length; i++) {
+  const drawLimit = Math.min(books.length, uniqueCount)
+  for (let i = 0; i < drawLimit; i++) {
     const col = i % cols
     const row = Math.floor(i / cols)
     const x0 = col * cellW
@@ -262,6 +266,14 @@ function buildSpineAtlas<TMeta>(
     rects[i * 4 + 1] = vOffset
     rects[i * 4 + 2] = uScale
     rects[i * 4 + 3] = vScale
+  }
+
+  for (let i = drawLimit; i < books.length; i++) {
+    const srcIdx = i % Math.max(1, drawLimit)
+    rects[i * 4 + 0] = rects[srcIdx * 4 + 0]
+    rects[i * 4 + 1] = rects[srcIdx * 4 + 1]
+    rects[i * 4 + 2] = rects[srcIdx * 4 + 2]
+    rects[i * 4 + 3] = rects[srcIdx * 4 + 3]
   }
 
   const texture = new THREE.CanvasTexture(canvas)

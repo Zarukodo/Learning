@@ -5,6 +5,7 @@ import type { CatalogPaperSummary } from './discoveryStore'
 import {
   DEFAULT_SHELF_TAXONOMY,
   fromApiTaxonomy,
+  RIGHT_WING_BOOK_CAPACITY,
   ShelfTaxonomyApiPayload,
   ShelfTaxonomyConfig,
   toApiTaxonomy,
@@ -118,12 +119,17 @@ interface SpatialState {
   setHoveredTarget: (t: Hovered3DTarget | null) => void
   setInspectedCatalogItem: (item: CatalogPoolItem | null) => void
   setSaveToast: (msg: string) => void
+  syncLibraryPapers: (papers: PaperListItem[]) => void
 
   refreshShelves: () => Promise<void>
+  refreshShelvesIfStale: (maxAgeMs?: number) => Promise<void>
   saveShelfTaxonomy: (next: ShelfTaxonomyConfig) => Promise<void>
   saveCatalogBookToLibrary: (catalogPaperId: string) => Promise<string | null>
   resetSpatial: () => void
 }
+
+let latestRefreshSeq = 0
+let lastRefreshAt = 0
 
 export const useSpatialStore = create<SpatialState>((set, get) => ({
   exploreMode: initialDirectHall,
@@ -182,15 +188,26 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
   setHoveredTarget: (t) => set({ hoveredTarget: t }),
   setInspectedCatalogItem: (item) => set({ inspectedCatalogItem: item }),
   setSaveToast: (msg) => set({ saveToast: msg }),
+  syncLibraryPapers: (papers) => set({ libraryPapers: papers }),
 
   refreshShelves: async () => {
     if (!getStoredToken()) return
+    const seq = ++latestRefreshSeq
     try {
       const [papersRes, catalogRes, taxRes] = await Promise.all([
-        apiFetch<PaperListItem[]>('/api/v1/papers'),
-        apiFetch<CatalogPoolItem[]>('/api/v1/discovery/catalog?limit=48').catch(() => []),
-        apiFetch<ShelfTaxonomyApiPayload>('/api/v1/profile/shelf-categories').catch(() => null),
+        apiFetch<PaperListItem[]>('/api/v1/papers', { cache: 'no-store' }),
+        apiFetch<CatalogPoolItem[]>(
+          `/api/v1/discovery/catalog?limit=${RIGHT_WING_BOOK_CAPACITY}`,
+          { cache: 'no-store' },
+        ).catch(() => null),
+        apiFetch<ShelfTaxonomyApiPayload>('/api/v1/profile/shelf-categories', {
+          cache: 'no-store',
+        }).catch(() => null),
       ])
+      if (seq !== latestRefreshSeq) return
+      lastRefreshAt = Date.now()
+
+      const resolvedCatalog = catalogRes ?? get().catalogPool
       const resolvedTaxonomy =
         taxRes && Array.isArray(taxRes.categories) && taxRes.categories.length > 0
           ? fromApiTaxonomy(taxRes)
@@ -202,13 +219,19 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
       }
       set({
         libraryPapers: papersRes,
-        catalogPool: catalogRes,
+        catalogPool: resolvedCatalog,
         shelfTaxonomy: resolvedTaxonomy,
         shelvesLoaded: true,
       })
     } catch {
       // Keep existing shelf state on transient error
     }
+  },
+
+  refreshShelvesIfStale: async (maxAgeMs = 3000) => {
+    if (!getStoredToken()) return
+    if (get().shelvesLoaded && Date.now() - lastRefreshAt < maxAgeMs) return
+    await get().refreshShelves()
   },
 
   saveShelfTaxonomy: async (next: ShelfTaxonomyConfig) => {

@@ -36,6 +36,9 @@ export const BAYS_PER_ROW_SIDE = 5
 export const BAYS_PER_ROW = 10
 export const BAYS_PER_FLOOR = 60
 export const TOTAL_WING_BAYS = 180
+export const SHELVES_PER_BAY = 5
+export const BOOKS_PER_SHELF = 20
+export const RIGHT_WING_BOOK_CAPACITY = TOTAL_WING_BAYS * SHELVES_PER_BAY * BOOKS_PER_SHELF
 
 export const SHELF_CATEGORY_COLORS = [
   { hex: '#6b252b', labelZh: '勃艮第酒紅', labelEn: 'Burgundy' },

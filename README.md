@@ -43,6 +43,24 @@ http://localhost:8000
 
 ---
 
+## 資料備份、重裝復原與跨設備搬家
+
+所有學習紀錄（已讀文獻、知識星圖座標、個人筆記、品味畫像、帳號與 API 金鑰）全都保存在你本機的 `data/` 與 `.env` 中。**只要備份這兩個項目，未來無論換新電腦、原安裝檔案損壞需要重裝、或升級新版程式，都可以 100% 保留並繼承原本的資料。**
+
+### 一般使用者：手動備份與套用（Windows 免安裝版 / Docker）
+
+1. **完整關閉軟體**
+   * 若正在使用 Windows 免安裝版，請先關閉視窗（確認沒有殘留執行）；Docker 使用者請先執行 `docker stop learning-library`。
+2. **備份資料夾與設定檔**
+   * 進入你的 `LearningLibrary-win64\` 資料夾（Docker 版則為啟動時掛載的 `./data` 目錄），複製以下兩個項目到雲端硬碟、隨身碟或安全位置：
+     * **`data/` 資料夾**（內含核心資料庫 `data/academic_nebula.db` 與上傳的 PDF／文件原檔 `data/storage/`）。
+     * **`.env` 設定檔** *(建議一併備份)*：裡面保存本機安全金鑰（`SECRET_KEY`）與郵件／環境參數；若忘記複製 `.env`，重新安裝後原本帳號與文獻依然都在，只是需重新登入一次，並可在設定頁重新確認部分偏好。
+3. **套用到新設備或新安裝包**
+   * 在新設備或新下載解壓縮的 `LearningLibrary-win64\` 資料夾中，將備份好的 `data/`（與 `.env`）貼上並覆蓋原有資料夾，再啟動 `LearningLibrary.exe` 即可直接登入原本帳號繼續閱讀。
+   * **版本升級相容**：如果新版資料庫欄位有更新，程式在啟動時會自動執行資料庫升級遷移，無需人工調整。
+
+---
+
 ## 設定免費本地 AI（Ollama 教學）
 
 如果不想花錢買雲端 API，可以在自己電腦安裝 **Ollama** 來免費跑本地模型：
@@ -116,6 +134,30 @@ npm run dev
 ```
 打包好的檔案會放在 `release/LearningLibrary-win64.zip`。
 
-### 3. 其他文件與進階設定
+### 3. 自動複製與套用現有資料庫到新安裝資料夾（`migrate_dev_data` 腳本）
+
+如果你是從原始碼開發版（資料在 `apps/api/data/`）想把所有文獻與帳號完整搬到另外安裝好的免安裝版或正式資料夾，專案內附有自動遷移腳本 `scripts/migrate_dev_data.ps1`（底層呼叫 `scripts/migrate_dev_data.py`）。
+
+#### 功能用途
+1. **安全線上複製資料庫**：使用 SQLite 原生備份機制（`sqlite3.Connection.backup`）乾淨匯出 `apps/api/data/academic_nebula.db`，不受 `-wal` / `-shm` 暫存檔鎖定影響，並同步完整複製 `apps/api/data/storage/` 內的 PDF 與上傳檔案。
+2. **不破壞原資料與自動備份目標**：只修改複製過去的副本，開發版原始資料庫與新資料夾的 `.env` 均保持不動；若目標資料夾內已有舊資料庫，會先自動備份為 `academic_nebula.db.bak_YYYYMMDD_HHMMSS`（並自動偵測目標 APP 是否仍在執行，避免寫入衝突）。
+3. **Google 帳號自動轉為內建帳密登入**：Windows 免安裝版預設關閉 Google OAuth 登入，腳本會自動掃描原本用 Google 登入或無密碼的帳號，引導你設定獨立登入密碼並轉換為正式版可直接登入的 `Email + 密碼` 帳號。
+
+#### 使用方式（Windows PowerShell，從專案根目錄執行）
+
+**互動式執行（會一步步詢問新安裝資料夾路徑與轉換密碼）：**
+```powershell
+.\scripts\migrate_dev_data.ps1
+```
+
+**單行指令模式（直接指定目標資料夾與統一設定密碼）：**
+```powershell
+.\scripts\migrate_dev_data.ps1 --target "D:\Apps\LearningLibrary-win64" --password "YourNewPassword123"
+```
+
+* 可選參數：`--keep-google-sub`（設定密碼時保留原本的 `google_sub` 欄位；預設會清除以便完全符合正式包純內建帳號格式）。
+* **一般版之間搬家**（例如把舊電腦免安裝版的資料搬到新電腦免安裝版）：不需要執行此開發用腳本，只要依照上方「[資料備份、重裝復原與跨設備搬家](#資料備份重裝復原與跨設備搬家)」直接複製 `data/` 與 `.env` 即可。
+
+### 4. 其他文件與進階設定
 * 使用 Docker Compose 啟動完整資料庫與排程服務可參考 [docker-compose.yml](docker-compose.yml)。
 * 專案開發文件與架構說明放在 [docs/](docs/) 目錄下。

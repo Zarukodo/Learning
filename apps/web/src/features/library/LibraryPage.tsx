@@ -123,6 +123,9 @@ export function LibraryPage() {
       if (query.trim()) params.set('q', query.trim())
       const list = await apiFetch<PaperListItem[]>(`/api/v1/papers?${params.toString()}`)
       setPapers(list)
+      if (stageFilter === 'all' && !query.trim()) {
+        useSpatialStore.getState().syncLibraryPapers(list)
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : t('library.loadError'))
     } finally {

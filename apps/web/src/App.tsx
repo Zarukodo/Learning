@@ -55,6 +55,7 @@ function SpatialBackdrop() {
     setExitDoorStep,
     setSaveToast,
     refreshShelves,
+    refreshShelvesIfStale,
     saveCatalogBookToLibrary,
     resetSpatial,
   } = useSpatialStore()
@@ -118,6 +119,42 @@ function SpatialBackdrop() {
       void refreshShelves()
     }
   }, [token, user, refreshShelves])
+
+  // Keep 3D shelves synchronized when entering 3D roam, switching routes, or returning window focus
+  useEffect(() => {
+    if (!token || !user) return
+    if (exploreMode) {
+      void refreshShelves()
+    } else {
+      void refreshShelvesIfStale(3000)
+    }
+  }, [token, user, exploreMode, pathname, refreshShelves, refreshShelvesIfStale])
+
+  useEffect(() => {
+    if (!token || !user) return
+    const handleSync = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshShelvesIfStale(3000)
+      }
+    }
+    window.addEventListener('focus', handleSync)
+    document.addEventListener('visibilitychange', handleSync)
+    return () => {
+      window.removeEventListener('focus', handleSync)
+      document.removeEventListener('visibilitychange', handleSync)
+    }
+  }, [token, user, refreshShelvesIfStale])
+
+  // Periodic lightweight DB sync while standing inside 3D Roam Mode (no LLM tokens used)
+  useEffect(() => {
+    if (!token || !user || !exploreMode) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshShelvesIfStale(8000)
+      }
+    }, 10000)
+    return () => window.clearInterval(timer)
+  }, [token, user, exploreMode, refreshShelvesIfStale])
 
   return (
     <>

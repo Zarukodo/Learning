@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Compass,
   Cpu,
+  DatabaseBackup,
   Download,
   Eye,
   EyeOff,
@@ -24,6 +25,7 @@ import { useI18nStore } from '../stores/i18nStore'
 import { useNebulaStore } from '../stores/nebulaStore'
 import { useSpatialStore } from '../stores/spatialStore'
 import { ChangePasswordModal } from './ChangePasswordModal'
+import { DataBackupGuideModal } from './DataBackupGuideModal'
 import { LocaleSwitcher } from './LocaleSwitcher'
 
 type NavMenuId = 'graph' | 'explore' | 'settings' | 'account' | null
@@ -39,6 +41,7 @@ export function Layout() {
   const [navVisible, setNavVisible] = useState(false)
   const [openMenu, setOpenMenu] = useState<NavMenuId>(null)
   const [passwordModalOpen, setPasswordModalOpen] = useState(false)
+  const [backupGuideOpen, setBackupGuideOpen] = useState(false)
   const hideTimerRef = useRef<number | null>(null)
   const headerRef = useRef<HTMLElement | null>(null)
   const prevPathRef = useRef<string | null>(null)
@@ -345,6 +348,17 @@ export function Layout() {
                       <KeyRound className="h-3.5 w-3.5 text-[#9d174d]" />
                       <span>{t('auth.changePasswordTitle')}</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null)
+                        setBackupGuideOpen(true)
+                      }}
+                      className="w-full flex items-center gap-2.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-medium text-[#4e2d3b] hover:bg-rose-50 hover:text-[#3d1e2b] transition text-left"
+                    >
+                      <DatabaseBackup className="h-3.5 w-3.5 text-emerald-700" />
+                      <span>{t('nav.backupGuide')}</span>
+                    </button>
                     <div className="my-1 border-t border-[#c59b48]/20" />
                     <button
                       type="button"
@@ -373,6 +387,7 @@ export function Layout() {
       </main>
 
       <ChangePasswordModal open={passwordModalOpen} onClose={() => setPasswordModalOpen(false)} />
+      <DataBackupGuideModal open={backupGuideOpen} onClose={() => setBackupGuideOpen(false)} />
 
       {/* Minimal Floating Bottom-Right 3D Roam Toggle */}
       <div data-spatial-hud="true" className="fixed bottom-5 right-5 z-40">

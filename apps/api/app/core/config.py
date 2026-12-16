@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     ENABLE_BACKGROUND_SCHEDULER: bool = False
     DAILY_CATALOG_FETCH_LIMIT: int = 8
     OPENALEX_API_EMAIL: str = ""
+    SEMANTIC_SCHOLAR_API_KEY: str = ""
+    WEB_SEARCH_PROVIDER: str = ""  # "" | "none" | "searxng" | "brave" | "tavily" | "serper"
+    SEARXNG_BASE_URL: str = ""
+    WEB_SEARCH_API_KEY: str = ""
 
     # Phase 4 Local MCP Server
     MCP_ALLOW_REMOTE: bool = False

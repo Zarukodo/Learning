@@ -1752,6 +1752,11 @@ export function ThreeLibraryHall({
       dynamicGroup.clear()
       plaquesGroup.clear()
 
+      const curHovered = useSpatialStore.getState().hoveredTarget
+      if (curHovered && (curHovered.kind === 'user_book' || curHovered.kind === 'catalog_book')) {
+        useSpatialStore.getState().setHoveredTarget(null)
+      }
+
       const { libraryPapers, catalogPool, shelfTaxonomy } = useSpatialStore.getState()
       const { t } = useI18nStore.getState()
 
@@ -3638,6 +3643,15 @@ export function ThreeLibraryHall({
         renderer.domElement.style.cursor = ''
       }
 
+      if (
+        hoveredRef &&
+        ((hoveredRef.kind === 'left_book' &&
+          (!leftBooksHandle || hoveredRef.instanceId >= leftBooksHandle.specs.length)) ||
+          (hoveredRef.kind === 'right_book' &&
+            (!rightBooksHandle || hoveredRef.instanceId >= rightBooksHandle.specs.length)))
+      ) {
+        hoveredRef = null
+      }
       leftBooksHandle?.updateHover(
         hoveredRef?.kind === 'left_book' ? hoveredRef.instanceId : null,
         'z',

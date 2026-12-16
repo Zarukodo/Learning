@@ -1,14 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
   BookmarkPlus,
+  CalendarClock,
   CheckCircle2,
   Clock,
   Compass,
+  ExternalLink,
   Eye,
+  Globe2,
   Loader2,
   RefreshCw,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Target,
@@ -16,13 +20,16 @@ import {
   X,
 } from 'lucide-react'
 import { apiFetch } from '../../api/client'
+import { HelpPopover } from '../../components/HelpPopover'
 import {
   CatalogPreview,
+  CatalogPaperSummary,
   DailyRecommendation,
   useDiscoveryStore,
 } from '../../stores/discoveryStore'
 import { useI18nStore } from '../../stores/i18nStore'
 import { useSpatialStore } from '../../stores/spatialStore'
+import { DiscoverySourcesModal, DiscoverySourcesResponse } from './DiscoverySourcesModal'
 
 const PIPELINE_STEPS: Array<{ key: string; labelKey: string; stages: string[] }> = [
   { key: 'plan', labelKey: 'discovery.steps.plan', stages: ['starting', 'planning_queries'] },
@@ -69,14 +76,73 @@ export function DiscoveryPage() {
 
   const [dismissTarget, setDismissTarget] = useState<DailyRecommendation | null>(null)
   const [dismissReason, setDismissReason] = useState('')
+  const [sourcesModalOpen, setSourcesModalOpen] = useState(false)
+  const [sourceSummary, setSourceSummary] = useState<{
+    timeRangeDays: number
+    fetchLimitPerPool: number
+    maxCatalogEntries: number
+    customDomains: string[]
+    customDomainMode: 'append' | 'override'
+  } | null>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
+
+  const loadSourceSummary = useCallback(() => {
+    apiFetch<DiscoverySourcesResponse>('/api/v1/discovery/sources')
+      .then((res) => {
+        setSourceSummary({
+          timeRangeDays: typeof res.time_range_days === 'number' ? res.time_range_days : 730,
+          fetchLimitPerPool: typeof res.fetch_limit_per_pool === 'number' ? res.fetch_limit_per_pool : 6,
+          maxCatalogEntries: typeof res.max_catalog_entries === 'number' ? res.max_catalog_entries : 18000,
+          customDomains: res.custom_search_domains || [],
+          customDomainMode: res.custom_domain_mode || 'append',
+        })
+      })
+      .catch(() => {
+        // Silent background summary read
+      })
+  }, [])
+
+  const renderTierBadge = (cp: CatalogPaperSummary) => {
+    const level = Math.min(4, Math.max(1, cp.credibility_tier || 1))
+    const colorClass =
+      level === 1
+        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+        : level === 2
+          ? 'border-sky-200 bg-sky-50 text-sky-800'
+          : level === 3
+            ? 'border-amber-200 bg-[#fffbeb] text-amber-800'
+            : 'border-stone-200 bg-stone-50 text-stone-700'
+    const tierLabel = t(`discovery.tiers.t${level}`)
+    const scorePct = Math.round(
+      (typeof cp.credibility_score === 'number' ? cp.credibility_score : 0.9) * 100,
+    )
+    const domain = cp.source_domain || cp.venue || cp.source_type
+    return (
+      <HelpPopover
+        title={t(`discovery.sources.help.t${level}Title`)}
+        description={t('discovery.sources.help.cardTierDesc', {
+          tier: tierLabel,
+          domain,
+          score: scorePct,
+        })}
+      >
+        <span
+          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold cursor-help ${colorClass}`}
+        >
+          <ShieldCheck className="h-3 w-3" />
+          {tierLabel}
+        </span>
+      </HelpPopover>
+    )
+  }
 
   const isRefreshing = jobStatus?.status === 'running'
 
   useEffect(() => {
     void fetchDaily()
     void syncStatus()
-  }, [fetchDaily, syncStatus])
+    loadSourceSummary()
+  }, [fetchDaily, syncStatus, loadSourceSummary])
 
   useEffect(() => {
     if (!isRefreshing) return
@@ -97,6 +163,7 @@ export function DiscoveryPage() {
         id: string
         feedback_status: 'saved'
         saved_paper_id: string | null
+        already_in_library?: boolean
       }>(`/api/v1/discovery/recommendations/${rec.id}/feedback`, {
         method: 'POST',
         body: JSON.stringify({ status: 'saved' }),
@@ -117,7 +184,11 @@ export function DiscoveryPage() {
             }
           : prev,
       )
-      setStatusMsg(t('discovery.savedToast', { title: rec.catalog_paper.title }))
+      setStatusMsg(
+        res.already_in_library
+          ? t('discovery.alreadyInLibraryToast', { title: rec.catalog_paper.title })
+          : t('discovery.savedToast', { title: rec.catalog_paper.title }),
+      )
       void useSpatialStore.getState().refreshShelves()
     } catch (err) {
       setError(err instanceof Error ? err.message : t('discovery.saveError'))
@@ -210,13 +281,87 @@ export function DiscoveryPage() {
       <section className="salon-surface rounded-3xl p-6 space-y-5">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-medium text-[#9a6b1b]">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#9a6b1b]">
               <Sparkles className="h-3.5 w-3.5 text-[#c59b48]" />
               <span>{t('discovery.badge')}</span>
               {data && (
-                <span className="rounded-full border border-[#c59b48]/35 bg-[#fffaf0] px-2.5 py-0.5 text-[11px] text-[#7d5a68]">
-                  {t('discovery.catalogCount', { count: data.catalog_size })}
-                </span>
+                <HelpPopover
+                  title={t('discovery.sources.help.maxPoolTitle')}
+                  description={t('discovery.sources.help.maxPoolDesc')}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSourcesModalOpen(true)}
+                    className="rounded-full border border-[#c59b48]/35 bg-[#fffaf0] px-2.5 py-0.5 text-[11px] text-[#7d5a68] hover:border-[#d6336c]/45 transition"
+                  >
+                    {sourceSummary
+                      ? t('discovery.sources.poolCapacityBadge', {
+                          count: data.catalog_size.toLocaleString(),
+                          max: sourceSummary.maxCatalogEntries.toLocaleString(),
+                        })
+                      : t('discovery.catalogCount', { count: data.catalog_size })}
+                  </button>
+                </HelpPopover>
+              )}
+              {sourceSummary && (
+                <HelpPopover
+                  title={t('discovery.sources.help.fetchLimitTitle')}
+                  description={t('discovery.sources.help.fetchLimitDesc')}
+                  bullets={[
+                    t('discovery.sources.help.fetchLimitBullet1'),
+                    t('discovery.sources.help.fetchLimitBullet2'),
+                    t('discovery.sources.help.fetchLimitBullet3'),
+                  ]}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSourcesModalOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100 transition"
+                  >
+                    {t('discovery.sources.batchBadge', {
+                      n: sourceSummary.fetchLimitPerPool,
+                      total: sourceSummary.fetchLimitPerPool * 2,
+                    })}
+                  </button>
+                </HelpPopover>
+              )}
+              {sourceSummary && (
+                <HelpPopover
+                  title={t('discovery.sources.help.timeRangeTitle')}
+                  description={t('discovery.sources.help.timeRangeDesc')}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSourcesModalOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-800 hover:bg-sky-100 transition"
+                  >
+                    <CalendarClock className="h-3 w-3" />
+                    {sourceSummary.timeRangeDays <= 0
+                      ? t('discovery.sources.timeBadgeUnlimited')
+                      : t('discovery.sources.timeBadgeDays', {
+                          days: sourceSummary.timeRangeDays,
+                        })}
+                  </button>
+                </HelpPopover>
+              )}
+              {sourceSummary && sourceSummary.customDomains.length > 0 && (
+                <HelpPopover
+                  title={t('discovery.sources.help.customDomainsTitle')}
+                  description={t('discovery.sources.help.customDomainsDesc')}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSourcesModalOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#d6336c]/35 bg-[#fceef3] px-2.5 py-0.5 text-[11px] font-medium text-[#9d174d] hover:bg-rose-100 transition max-w-[260px] truncate"
+                  >
+                    <Compass className="h-3 w-3 shrink-0" />
+                    <span className="truncate">
+                      {t('discovery.sources.domainsBadge', {
+                        domains: sourceSummary.customDomains.join(', '),
+                      })}
+                    </span>
+                  </button>
+                </HelpPopover>
               )}
             </div>
             <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#3d1e2b] tracking-tight">{t('discovery.title')}</h1>
@@ -233,6 +378,20 @@ export function DiscoveryPage() {
               <Compass className="h-3.5 w-3.5 text-[#d6336c]" />
               {t('discovery.viewTasteLink')}
             </Link>
+            <div className="inline-flex items-center gap-1 rounded-xl border border-[#c59b48]/40 bg-white pr-2 shadow-sm hover:border-[#d6336c]/50 transition">
+              <button
+                type="button"
+                onClick={() => setSourcesModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-l-xl px-3.5 py-2 text-xs font-medium text-[#4e2d3b] hover:bg-rose-50 transition"
+              >
+                <Globe2 className="h-3.5 w-3.5 text-[#be185d]" />
+                {t('discovery.sources.openBtn')}
+              </button>
+              <HelpPopover
+                title={t('discovery.sources.help.openBtnTitle')}
+                description={t('discovery.sources.help.openBtnDesc')}
+              />
+            </div>
             <button
               type="button"
               disabled={isRefreshing}
@@ -465,11 +624,31 @@ export function DiscoveryPage() {
                           <h3 className="font-serif-display text-base font-bold text-[#3d1e2b] leading-snug">
                             {cp.title}
                           </h3>
-                          <p className="mt-1 text-[11px] text-[#7d5a68]">
-                            {cp.primary_discipline} · {cp.venue || cp.source_type}
-                            {cp.published_year ? ` · ${cp.published_year}` : ''}
-                            {t('discovery.scoreDetails', { struct: (rec.structure_sim * 100).toFixed(0), domain: (rec.domain_sim * 100).toFixed(0) })}
-                          </p>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#7d5a68]">
+                            {renderTierBadge(cp)}
+                            <span>{cp.primary_discipline}</span>
+                            <span>·</span>
+                            {cp.source_url ? (
+                              <a
+                                href={cp.source_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-medium text-[#9d174d] hover:underline"
+                              >
+                                {cp.venue || cp.source_domain || cp.source_type}
+                                <ExternalLink className="h-2.5 w-2.5" />
+                              </a>
+                            ) : (
+                              <span>{cp.venue || cp.source_domain || cp.source_type}</span>
+                            )}
+                            {cp.published_year ? <span>· {cp.published_year}</span> : null}
+                            <span>
+                              {t('discovery.scoreDetails', {
+                                struct: (rec.structure_sim * 100).toFixed(0),
+                                domain: (rec.domain_sim * 100).toFixed(0),
+                              })}
+                            </span>
+                          </div>
                         </div>
 
                         <div className="space-y-2 rounded-2xl border border-[#c59b48]/25 bg-white/85 p-3.5 text-xs leading-relaxed">
@@ -578,11 +757,26 @@ export function DiscoveryPage() {
                     >
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-800">
-                            {cp.primary_discipline}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-800">
+                              {cp.primary_discipline}
+                            </span>
+                            {renderTierBadge(cp)}
+                          </div>
                           <span className="text-[11px] text-[#7d5a68]">
-                            {cp.venue || cp.source_type}
+                            {cp.source_url ? (
+                              <a
+                                href={cp.source_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-medium text-[#5e3646] hover:text-[#be185d] hover:underline"
+                              >
+                                {cp.venue || cp.source_domain || cp.source_type}
+                                <ExternalLink className="h-2.5 w-2.5" />
+                              </a>
+                            ) : (
+                              cp.venue || cp.source_domain || cp.source_type
+                            )}
                             {cp.published_year ? ` · ${cp.published_year}` : ''}
                           </span>
                         </div>
@@ -796,6 +990,12 @@ export function DiscoveryPage() {
           </div>
         </div>
       )}
+
+      <DiscoverySourcesModal
+        open={sourcesModalOpen}
+        onClose={() => setSourcesModalOpen(false)}
+        onSaved={loadSourceSummary}
+      />
     </div>
   )
 }

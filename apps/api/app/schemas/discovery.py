@@ -18,6 +18,10 @@ class CatalogPaperSummary(BaseModel):
     primary_discipline: str = "General"
     pool_track: str = "horizon"
     citation_count: int = 0
+    source_category: str = "academic_api"
+    credibility_tier: int = 1
+    credibility_score: float = 0.9
+    source_domain: str = ""
     core_tension: str = ""
     mechanism_pattern: str = ""
     constraints_and_tradeoffs: str = ""
@@ -59,6 +63,7 @@ class CatalogSaveResponse(BaseModel):
     catalog_paper_id: str
     saved_paper_id: str
     title: str
+    already_in_library: bool = False
 
 
 class DiscoveryJobStatusResponse(BaseModel):
@@ -90,6 +95,7 @@ class RecommendationFeedbackResponse(BaseModel):
     feedback_status: str
     feedback_reason: str | None = None
     saved_paper_id: str | None = None
+    already_in_library: bool = False
 
 
 class CatalogPreviewResponse(BaseModel):
@@ -120,3 +126,41 @@ class TasteOverrideRequest(BaseModel):
     taste_summary_md: str | None = Field(default=None, max_length=2000)
     dimensions: dict[str, float] | None = None
     top_mechanisms: list[str] | None = None
+
+
+class CustomRssFeedItem(BaseModel):
+    id: str | None = None
+    name: str = Field(min_length=1, max_length=120)
+    url: str = Field(min_length=8, max_length=500)
+    discipline: str = Field(default="Custom Feed", max_length=120)
+    enabled: bool = True
+
+
+class WebSearchConfigUpdate(BaseModel):
+    provider: Literal["none", "searxng", "brave", "tavily", "serper"] = "none"
+    searxng_base_url: str | None = None
+    api_key: str | None = None
+    trusted_domains_only: bool | None = None
+    extra_trusted_domains: list[str] | None = None
+    blocked_domains: list[str] | None = None
+
+
+class DiscoverySourcesUpdateRequest(BaseModel):
+    enabled_categories: dict[str, bool] | None = None
+    enabled_connectors: dict[str, bool] | None = None
+    min_credibility_tier: int | None = Field(default=None, ge=1, le=4)
+    time_range_days: int | None = Field(default=None, ge=0, le=36500)
+    fetch_limit_per_pool: int | None = Field(default=None, ge=1, le=25)
+    max_catalog_entries: int | None = Field(default=None, ge=100, le=18000)
+    custom_search_domains: list[str] | None = None
+    custom_domain_mode: Literal["append", "override"] | None = None
+    semantic_scholar_api_key: str | None = None
+    disabled_builtin_rss_ids: list[str] | None = None
+    custom_rss_feeds: list[CustomRssFeedItem] | None = None
+    web_search: WebSearchConfigUpdate | None = None
+
+
+class DiscoverySourceTestRequest(BaseModel):
+    connector_id: str | None = None
+    rss_url: str | None = None
+    query: str = Field(default="complex adaptive systems", max_length=200)

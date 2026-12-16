@@ -33,3 +33,7 @@ data/
 *.log
 .DS_Store
 Thumbs.db
+
+# Private developer manuals (never push to Git)
+*.local.md
+DEV_HANDBOOK.local.md

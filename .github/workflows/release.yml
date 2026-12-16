@@ -6,17 +6,66 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Release tag (e.g. v0.2.1)"
+      version:
+        description: "新版本號（例如 0.2.2 或 v0.2.2，系統會自動補齊 v 前綴）"
         required: true
-        default: "v0.2.1"
+        type: string
+        default: "0.2.2"
+      release_notes:
+        description: "版本重點更新說明（選填，將顯示於 Release 置頂；留空則由系統自動彙整 Commit）"
+        required: false
+        type: string
+        default: ""
+      prerelease:
+        description: "是否標記為測試版（Pre-release，勾選時不會覆蓋 Docker :latest）"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
   packages: write
 
 jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      semver: ${{ steps.resolve.outputs.semver }}
+      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
+    steps:
+      - name: Validate and normalize release version
+        id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            RAW="${INPUT_VERSION}"
+          else
+            RAW="${REF_NAME}"
+          fi
+          RAW="$(echo "$RAW" | xargs)"
+          if [[ ! "$RAW" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+            echo "::error::版本號格式不正確：'$RAW'。請輸入語意化版本（例如 0.2.2、v0.2.2 或 0.2.2-beta.1）。"
+            exit 1
+          fi
+          SEMVER="${BASH_REMATCH[1]}"
+          TAG="v${SEMVER}"
+          IS_PRE="false"
+          if [ "$INPUT_PRERELEASE" = "true" ] || [[ "$SEMVER" == *-* ]]; then
+            IS_PRE="true"
+          fi
+          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: tag=${TAG}, semver=${SEMVER}, prerelease=${IS_PRE}"
+
   build-windows-portable:
+    needs: prepare-release
     runs-on: windows-latest
 
     steps:
@@ -52,6 +101,8 @@ jobs:
 
       - name: Build Windows portable bundle
         shell: pwsh
+        env:
+          APP_RELEASE_VERSION: ${{ needs.prepare-release.outputs.semver }}
         run: .\scripts\build_portable.ps1
 
       - name: Smoke test portable executable
@@ -82,20 +133,50 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
+          RELEASE_SEMVER: ${{ needs.prepare-release.outputs.semver }}
+          IS_PRERELEASE: ${{ needs.prepare-release.outputs.is_prerelease }}
+          CUSTOM_NOTES: ${{ inputs.release_notes }}
         run: |
-          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $tag = $env:RELEASE_TAG
+          $ownerLower = $env:REPO_OWNER.ToLower()
           $zipFile = "release/LearningLibrary-win64.zip"
+          $notesFile = Join-Path $env:RUNNER_TEMP "release_notes.md"
+
+          $bodyLines = @()
+          if (-not [string]::IsNullOrWhiteSpace($env:CUSTOM_NOTES)) {
+            $bodyLines += "### 更新摘要 ($tag)"
+            $bodyLines += ""
+            $bodyLines += $env:CUSTOM_NOTES.Trim()
+            $bodyLines += ""
+          }
+          $bodyLines += "### 安裝與升級提醒"
+          $bodyLines += "- **Windows 免安裝版**：下載解壓縮 ``LearningLibrary-win64.zip`` 後，進入資料夾雙擊 ``LearningLibrary.exe`` 即可使用。"
+          $bodyLines += "- **從舊版升級（完整保留資料）**：請先關閉舊版軟體，把舊資料夾內的 ``data/``（含資料庫與上傳檔案）與 ``.env`` 複製並覆蓋到新版資料夾即可無痛繼承。"
+          $bodyLines += "- **Docker（Mac / Linux / NAS）**：``docker pull ghcr.io/$ownerLower/learning-library:$($env:RELEASE_SEMVER)``"
+          $bodyLines -join "`n" | Set-Content -Path $notesFile -Encoding UTF8
+
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $zipFile --clobber
           } else {
-            gh release create $tag $zipFile `
-              --title "LearningLibrary $tag" `
-              --notes "Windows 桌面免安裝版：下載解壓縮 \`LearningLibrary-win64.zip\` 後進入資料夾雙擊 \`LearningLibrary.exe\` 即可使用；Mac / Linux / NAS 使用者可使用 GitHub Packages Docker 映像檔。" `
-              --generate-notes
+            $ghArgs = @(
+              "release", "create", $tag, $zipFile,
+              "--target", "${{ github.sha }}",
+              "--title", "LearningLibrary $tag",
+              "--notes-file", $notesFile,
+              "--generate-notes"
+            )
+            if ($env:IS_PRERELEASE -eq "true") {
+              $ghArgs += "--prerelease"
+            }
+            & gh @ghArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
   publish-docker:
+    needs: prepare-release
     runs-on: ubuntu-latest
 
     steps:
@@ -121,8 +202,9 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/learning-library
           tags: |
-            type=ref,event=tag
-            type=raw,value=latest
+            type=raw,value=${{ needs.prepare-release.outputs.tag }}
+            type=raw,value=${{ needs.prepare-release.outputs.semver }}
+            type=raw,value=latest,enable=${{ needs.prepare-release.outputs.is_prerelease != 'true' }}
 
       - name: Build and push multi-arch Docker image
         uses: docker/build-push-action@v6
