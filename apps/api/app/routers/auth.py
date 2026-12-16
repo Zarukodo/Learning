@@ -16,6 +16,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.mail import (
+    clear_local_reset_code_file,
+    get_local_reset_code_path,
+    is_mail_delivery_enabled,
+    load_mail_settings,
+    send_resend_email_async,
+    send_smtp_email_sync,
+    write_local_reset_code_file,
+)
 from app.core.model_router import DEFAULT_TASK_CONFIGS
 from app.core.security import create_access_token, get_current_user, hash_password, verify_password
 from app.models.user import AuthOtpCode, User, UserProfile
@@ -24,6 +33,7 @@ from app.schemas.auth import (
     ChangePasswordRequest,
     EmailOtpRequest,
     EmailOtpVerifyRequest,
+    ForgotPasswordRecoveryKeyRequest,
     ForgotPasswordRequest,
     ForgotPasswordResetRequest,
     LoginRequest,
@@ -82,18 +92,18 @@ def _resolve_frontend_origin(request: Request, explicit_origin: str | None = Non
     return settings.FRONTEND_URL.rstrip("/")
 
 
+def _is_local_request(request: Request) -> bool:
+    client_host = (request.client.host if request.client else "") or ""
+    return client_host in {"127.0.0.1", "::1", "localhost", "testclient", ""}
+
+
+def _hash_recovery_key(raw_key: str) -> str:
+    normalized = raw_key.strip().upper()
+    return hashlib.sha256(f"recovery:{normalized}:{settings.SECRET_KEY}".encode()).hexdigest()
+
+
 def _send_email_message_sync(recipient: str, subject: str, body: str) -> None:
-    msg = EmailMessage()
-    msg["Subject"] = subject
-    msg["From"] = settings.SMTP_FROM or settings.SMTP_USER
-    msg["To"] = recipient
-    msg.set_content(body)
-    with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
-        if settings.SMTP_USE_TLS:
-            server.starttls()
-        if settings.SMTP_USER and settings.SMTP_PASSWORD:
-            server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-        server.send_message(msg)
+    send_smtp_email_sync(recipient, subject, body)
 
 
 def _send_otp_email_sync(recipient: str, code: str) -> None:
@@ -121,11 +131,15 @@ def _send_reset_email_sync(recipient: str, code: str) -> None:
 
 
 @router.get("/providers", response_model=AuthProvidersResponse)
-async def get_auth_providers():
+async def get_auth_providers(request: Request):
+    mail_cfg = load_mail_settings()
+    mail_enabled = is_mail_delivery_enabled(mail_cfg)
     return AuthProvidersResponse(
         password_enabled=True,
         google_enabled=bool(settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET),
-        email_otp_enabled=bool(settings.SMTP_HOST),
+        email_otp_enabled=mail_enabled,
+        mail_provider=mail_cfg["provider"] if mail_enabled else "none",
+        local_reset_available=_is_local_request(request),
     )
 
 
@@ -178,10 +192,11 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
 
 @router.post("/email-otp/request")
 async def request_email_otp(payload: EmailOtpRequest, db: AsyncSession = Depends(get_db)):
-    if not settings.SMTP_HOST:
+    mail_cfg = load_mail_settings()
+    if not is_mail_delivery_enabled(mail_cfg):
         raise HTTPException(
             status_code=503,
-            detail="尚未在伺服器設定 SMTP 寄信服務（SMTP_HOST），目前無法寄出信箱驗證碼。請改用 Email＋密碼登入，或設定 SMTP 環境變數。",
+            detail="尚未設定寄信服務（SMTP / Resend），目前無法寄出信箱驗證碼。請改用 Email＋密碼登入，或登入後於「AI 設定 → 寄信設定」填入。",
         )
 
     email = payload.email.lower()
@@ -195,7 +210,19 @@ async def request_email_otp(payload: EmailOtpRequest, db: AsyncSession = Depends
     await db.commit()
 
     try:
-        await asyncio.to_thread(_send_otp_email_sync, email, code)
+        if mail_cfg["provider"] == "resend":
+            await send_resend_email_async(
+                email,
+                f"【LearningLibrary】您的登入驗證碼：{code}",
+                (
+                    f"您好，\n\n您正在使用 Email 驗證碼登入「LearningLibrary」。\n"
+                    f"您的 6 位數驗證碼為：{code}\n\n"
+                    "此驗證碼將於 10 分鐘後失效。若非本人操作，請忽略此郵件。"
+                ),
+                mail_cfg,
+            )
+        else:
+            await asyncio.to_thread(_send_otp_email_sync, email, code)
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"寄送驗證碼郵件失敗: {e}")
 
@@ -268,15 +295,59 @@ async def change_password(
 
 
 @router.post("/forgot-password/request")
-async def request_forgot_password(payload: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
-    if not settings.SMTP_HOST:
+async def request_forgot_password(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    mail_cfg = load_mail_settings()
+    mail_enabled = is_mail_delivery_enabled(mail_cfg)
+    is_local = _is_local_request(request)
+
+    if not mail_enabled and not is_local:
         raise HTTPException(
             status_code=503,
-            detail="尚未設定 SMTP 寄信服務（SMTP_HOST），目前無法寄出重設驗證碼。若帳號已連結 Google，可先以 Google 登入後在系統內設定密碼；或於後端執行 python -m app.reset_password。",
+            detail="尚未設定寄信服務（SMTP / Resend），無法由遠端寄出重設驗證碼。請使用離線救援金鑰重設，或聯繫管理員。",
         )
 
     email = payload.email.lower()
     user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
+
+    if mail_enabled:
+        if user:
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            otp = AuthOtpCode(
+                email=email,
+                code_hash=_hash_otp(email, code, purpose="password_reset"),
+                expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+            )
+            db.add(otp)
+            await db.commit()
+            try:
+                if mail_cfg["provider"] == "resend":
+                    await send_resend_email_async(
+                        email,
+                        f"【LearningLibrary】密碼重設驗證碼：{code}",
+                        (
+                            f"您好，\n\n您正在重設「LearningLibrary」帳號的登入密碼。\n"
+                            f"您的 6 位數密碼重設驗證碼為：{code}\n\n"
+                            "此驗證碼將於 10 分鐘後失效。若非本人操作，請立即忽略此郵件。"
+                        ),
+                        mail_cfg,
+                    )
+                else:
+                    await asyncio.to_thread(_send_reset_email_sync, email, code)
+            except Exception as e:
+                raise HTTPException(status_code=502, detail=f"寄送重設密碼郵件失敗: {e}")
+
+        return {
+            "sent": True,
+            "delivery_mode": "email",
+            "message": "若該信箱已註冊，6 位數密碼重設驗證碼已寄至信箱（10 分鐘內有效）",
+        }
+
+    # Localhost Zero-Setup Mode: write 6-digit code to local data/password_reset_code.txt
+    code_path = get_local_reset_code_path().resolve()
     if user:
         code = f"{secrets.randbelow(1_000_000):06d}"
         otp = AuthOtpCode(
@@ -286,12 +357,14 @@ async def request_forgot_password(payload: ForgotPasswordRequest, db: AsyncSessi
         )
         db.add(otp)
         await db.commit()
-        try:
-            await asyncio.to_thread(_send_reset_email_sync, email, code)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"寄送重設密碼郵件失敗: {e}")
+        write_local_reset_code_file(email, code)
 
-    return {"sent": True, "message": "若該信箱已註冊，6 位數密碼重設驗證碼已寄至信箱（10 分鐘內有效）"}
+    return {
+        "sent": True,
+        "delivery_mode": "local_file",
+        "local_file_path": str(code_path),
+        "message": f"尚未設定外部寄信服務，已改為產生本機驗證碼檔案：{code_path}（10 分鐘內有效，請開啟該檔案查看 6 位數驗證碼）",
+    }
 
 
 @router.post("/forgot-password/reset")
@@ -333,7 +406,45 @@ async def reset_forgot_password(
     otp.used = True
     user.password_hash = hash_password(payload.new_password)
     await db.commit()
+    clear_local_reset_code_file()
     return {"reset": True, "message": "密碼已重設成功，請使用新密碼登入"}
+
+
+@router.post("/recovery-key/generate")
+async def generate_recovery_key(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    raw_hex = secrets.token_hex(6).upper()
+    recovery_key = f"NEB-{raw_hex[0:4]}-{raw_hex[4:8]}-{raw_hex[8:12]}"
+    current_user.recovery_key_hash = _hash_recovery_key(recovery_key)
+    await db.commit()
+    return {
+        "recovery_key": recovery_key,
+        "has_recovery_key": True,
+        "message": "已產生一次性離線救援金鑰，請妥善保存（此明文僅顯示一次）。",
+    }
+
+
+@router.post("/forgot-password/reset-with-recovery-key")
+async def reset_password_with_recovery_key(
+    payload: ForgotPasswordRecoveryKeyRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    email = payload.email.lower()
+    user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
+    if not user or not user.recovery_key_hash:
+        raise HTTPException(status_code=400, detail="帳號不存在或尚未設定離線救援金鑰")
+
+    if not secrets.compare_digest(
+        user.recovery_key_hash, _hash_recovery_key(payload.recovery_key)
+    ):
+        raise HTTPException(status_code=400, detail="離線救援金鑰不正確")
+
+    user.password_hash = hash_password(payload.new_password)
+    user.recovery_key_hash = None
+    await db.commit()
+    return {"reset": True, "message": "已透過離線救援金鑰成功重設密碼（該救援金鑰已自動失效），請使用新密碼登入。"}
 
 
 @router.get("/google/login")
@@ -503,6 +614,7 @@ async def get_me(
         avatar_url=current_user.avatar_url,
         has_password=bool(current_user.password_hash),
         google_linked=bool(current_user.google_sub),
+        has_recovery_key=bool(current_user.recovery_key_hash),
         onboarding_completed=bool(profile and profile.onboarding_completed),
         interest_domains=profile.interest_domains if profile else [],
         familiar_domains=profile.familiar_domains if profile else [],

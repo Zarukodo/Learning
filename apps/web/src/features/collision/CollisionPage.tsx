@@ -370,9 +370,11 @@ export function CollisionPage() {
 
   if (loadingInit) {
     return (
-      <div className="flex items-center justify-center py-24 gap-2 text-sm text-[#6e4556]">
-        <Loader2 className="h-5 w-5 animate-spin text-[#d6336c]" />
-        <span>{t('common.loading')}</span>
+      <div className="flex items-center justify-center py-24">
+        <div className="salon-surface rounded-2xl px-6 py-4 flex items-center gap-2 text-sm text-[#5e3646]">
+          <Loader2 className="h-5 w-5 animate-spin text-[#d6336c]" />
+          <span>{t('common.loading')}</span>
+        </div>
       </div>
     )
   }

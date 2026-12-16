@@ -10,6 +10,10 @@ from app.core.model_router import get_effective_model_prefs, model_router
 from app.core.storage import storage_backend
 from app.models.paper import Paper, PaperArtifact, PaperBlock
 from app.models.user import UserProfile
+from app.services.mcp.workspace_service import (
+    format_active_workspace_context,
+    list_workspace_contexts,
+)
 
 
 class MacroOverviewSchema(BaseModel):
@@ -38,6 +42,19 @@ def _build_user_context_str(profile: UserProfile | None) -> str:
         f"閱讀風格偏好：{style}\n"
         + (f"近期品味畫像：{taste}\n" if taste else "")
     )
+
+
+async def _build_user_context_with_workspace(
+    db: AsyncSession,
+    user_id: str,
+    profile: UserProfile | None,
+) -> str:
+    base = _build_user_context_str(profile)
+    contexts = await list_workspace_contexts(db, user_id, active_only=True)
+    ws_str = format_active_workspace_context(contexts, lang=resolve_user_lang(profile))
+    if not ws_str:
+        return base
+    return f"{base}\n{ws_str}\n"
 
 
 def _extract_macro_context(paper: Paper, blocks: list[PaperBlock]) -> str:
@@ -91,7 +108,7 @@ async def get_or_generate_macro(
     )
     blocks = list(blocks_res.scalars().all())
     context_text = _extract_macro_context(paper, blocks)
-    user_ctx = _build_user_context_str(profile)
+    user_ctx = await _build_user_context_with_workspace(db, paper.user_id, profile)
     prefs = get_effective_model_prefs(profile)
 
     if use_en:
@@ -368,7 +385,7 @@ async def stream_micro_section(
         yield f"（{target_label} 未偵測到足夠的可解析文字，建議直接反白感興趣的內容進行追問。）"
         return
 
-    user_ctx = _build_user_context_str(profile)
+    user_ctx = await _build_user_context_with_workspace(db, paper.user_id, profile)
     prefs = get_effective_model_prefs(profile)
     use_en = is_english(resolve_user_lang(profile))
 
@@ -426,7 +443,7 @@ async def stream_analogy_chat(
     question: str,
     history: list[dict],
 ) -> AsyncGenerator[str, None]:
-    user_ctx = _build_user_context_str(profile)
+    user_ctx = await _build_user_context_with_workspace(db, paper.user_id, profile)
     prefs = get_effective_model_prefs(profile)
     use_en = is_english(resolve_user_lang(profile))
 

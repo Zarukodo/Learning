@@ -196,9 +196,11 @@ export function TastePage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20 text-sm text-[#7d5a68] gap-2">
-        <Loader2 className="h-4 w-4 animate-spin text-[#d6336c]" />
-        {t('taste.loadingMsg')}
+      <div className="mx-auto max-w-6xl px-4 sm:px-6 py-12">
+        <div className="salon-surface rounded-2xl py-16 flex items-center justify-center text-sm text-[#5e3646] gap-2">
+          <Loader2 className="h-4 w-4 animate-spin text-[#d6336c]" />
+          {t('taste.loadingMsg')}
+        </div>
       </div>
     )
   }
@@ -207,14 +209,14 @@ export function TastePage() {
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="salon-surface rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-medium text-[#d6336c]">
             <Compass className="h-3.5 w-3.5" />
             <span>{t('taste.badge')}</span>
           </div>
           <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#3d1e2b] mt-1">{t('taste.title')}</h1>
-          <p className="text-xs text-[#6e4556] mt-1">
+          <p className="text-xs text-[#5e3646] mt-1">
             {t('taste.subtitle')}
           </p>
         </div>

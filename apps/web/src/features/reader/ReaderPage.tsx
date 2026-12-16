@@ -675,10 +675,18 @@ export function ReaderPage() {
   }, [translationsByKey, targetLanguage, activeWebScopeKey])
 
   if (loading) {
-    return <div className="p-12 text-center text-sm text-[#7d5a68]">{t('reader.loadingDoc')}</div>
+    return (
+      <div className="mx-auto max-w-md px-4 py-16">
+        <div className="salon-surface rounded-2xl p-8 text-center text-sm text-[#5e3646]">{t('reader.loadingDoc')}</div>
+      </div>
+    )
   }
   if (!paper) {
-    return <div className="p-12 text-center text-sm text-[#be185d]">{error || t('reader.notFound')}</div>
+    return (
+      <div className="mx-auto max-w-md px-4 py-16">
+        <div className="salon-surface rounded-2xl p-8 text-center text-sm text-[#be185d]">{error || t('reader.notFound')}</div>
+      </div>
+    )
   }
 
   if (paper.parse_status === 'processing' || paper.parse_status === 'pending') {

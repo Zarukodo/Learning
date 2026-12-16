@@ -302,11 +302,39 @@ def _notify_and_manage_window(
     webbrowser.open(url)
 
 
+def _configure_mcp_stderr(app_dir: Path) -> None:
+    """In --mcp stdio mode, never redirect stdout/stdin; only ensure stderr is writable."""
+    if sys.stderr is None:
+        log_dir = app_dir / "data"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        sys.stderr = open(log_dir / "mcp.log", "a", encoding="utf-8", buffering=1)
+
+
+def _run_mcp_stdio_mode(app_dir: Path, token: str | None) -> int:
+    import asyncio
+
+    _configure_mcp_stderr(app_dir)
+    env_values = _ensure_portable_env(app_dir)
+    for k, v in env_values.items():
+        os.environ.setdefault(k, v)
+    os.environ.setdefault("SECRET_KEY", env_values["SECRET_KEY"])
+
+    from app.mcp_server import run_stdio_mcp_server
+    from app.services.mcp import McpAuthError
+
+    try:
+        asyncio.run(run_stdio_mcp_server(token=token))
+        return 0
+    except McpAuthError as exc:
+        if sys.stderr is not None:
+            sys.stderr.write(f"MCP authentication failed: {exc}\n")
+        return 2
+
+
 def main() -> None:
     multiprocessing.freeze_support()
     app_dir = _resolve_app_dir()
     os.chdir(app_dir)
-    _configure_output_streams(app_dir)
 
     parser = argparse.ArgumentParser(description="LearningLibrary 本機啟動器")
     parser.add_argument("--host", default=os.environ.get("NEBULA_HOST", "127.0.0.1"))
@@ -316,7 +344,44 @@ def main() -> None:
         action="store_true",
         default=os.environ.get("NEBULA_NO_BROWSER", "").lower() in {"1", "true", "yes"},
     )
+    parser.add_argument(
+        "--mcp",
+        action="store_true",
+        help="Run built-in local stdio MCP Server without starting web UI or browser window",
+    )
+    parser.add_argument(
+        "--token",
+        default=None,
+        help="Local MCP access token (neb_local_...) used with --mcp",
+    )
+    parser.add_argument(
+        "--reset-password",
+        action="store_true",
+        help="Reset a local account password via CLI without starting the web window",
+    )
+    parser.add_argument("--email", default=None, help="Account email used with --reset-password")
+    parser.add_argument("--password", default="", help="New password used with --reset-password")
     args = parser.parse_args()
+
+    if args.mcp:
+        exit_code = _run_mcp_stdio_mode(app_dir, args.token)
+        if exit_code != 0:
+            raise SystemExit(exit_code)
+        return
+
+    if args.reset_password:
+        env_values = _ensure_portable_env(app_dir)
+        for k, v in env_values.items():
+            os.environ.setdefault(k, v)
+        os.environ.setdefault("SECRET_KEY", env_values["SECRET_KEY"])
+        import asyncio
+        from app.reset_password import _reset_password_async
+        if not args.email or len(args.password) < 6:
+            print("Usage: LearningLibrary.exe --reset-password --email user@example.com --password newpass", file=sys.stderr)
+            raise SystemExit(1)
+        raise SystemExit(asyncio.run(_reset_password_async(args.email, args.password)))
+
+    _configure_output_streams(app_dir)
 
     # If the desktop app is already running, open a window pointing to it and exit.
     if not args.no_browser:

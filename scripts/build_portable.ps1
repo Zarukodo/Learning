@@ -69,6 +69,10 @@ LearningLibrary — 發散思維的個人書庫 (Windows x64)
 【AI 模型設定】
 - 開啟軟體並註冊/登入本機帳號後，可於「AI 設定」填入您自己的 Gemini / OpenAI / Anthropic API Key，
   或連接您電腦上本機執行的 Ollama（預設 http://localhost:11434）。
+
+【外部 AI 助手 (MCP) 串接】
+- 前往「AI 設定 -> 外部代理協作 (MCP)」建立本機 Token，即可讓 Antigravity / Cursor / Claude Desktop
+  透過「LearningLibrary.exe --mcp」免開視窗直接讀寫您的個人書庫與知識星圖。
 "@
 Set-Content -Path (Join-Path $TargetDir "使用說明_README.txt") -Value $UsageText -Encoding UTF8
 

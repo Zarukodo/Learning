@@ -16,12 +16,14 @@ from app.routers import (
     collision,
     discovery,
     events,
+    mcp_integrations,
     nebula,
     papers,
     profile,
     settings as settings_router,
     taste,
 )
+from app.routers.mcp_http import mcp_http_asgi_app
 from app.workers.scheduler import run_daily_pipeline
 import app.models  # noqa: F401 - ensure all models registered on Base.metadata
 
@@ -56,7 +58,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title=settings.APP_NAME,
-    version="0.3.0-phase3",
+    version="0.4.0-phase4",
     lifespan=lifespan,
 )
 
@@ -77,11 +79,15 @@ app.include_router(discovery.router)
 app.include_router(taste.router)
 app.include_router(nebula.router)
 app.include_router(collision.router)
+app.include_router(mcp_integrations.router)
+
+app.add_route("/mcp", mcp_http_asgi_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)
+app.add_route("/mcp/", mcp_http_asgi_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)
 
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "phase": 3}
+    return {"status": "ok", "phase": 4}
 
 
 @app.post("/api/v1/system/shutdown")
@@ -126,7 +132,12 @@ def _mount_frontend_dist(fastapi_app: FastAPI) -> None:
 
     @fastapi_app.get("/{full_path:path}", include_in_schema=False)
     async def serve_spa(full_path: str):
-        if full_path == "api" or full_path.startswith("api/"):
+        if (
+            full_path == "api"
+            or full_path.startswith("api/")
+            or full_path == "mcp"
+            or full_path.startswith("mcp/")
+        ):
             raise HTTPException(status_code=404, detail="Not Found")
         if full_path:
             candidate = (dist_dir / full_path).resolve()

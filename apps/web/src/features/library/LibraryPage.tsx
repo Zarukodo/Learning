@@ -205,12 +205,12 @@ export function LibraryPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-8">
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-6">
       {/* Header & Onboarding Context Pill */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="salon-surface rounded-3xl p-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-serif-display text-3xl font-bold text-[#3d1e2b] tracking-tight">{t('library.title')}</h1>
-          <p className="mt-1.5 text-sm text-[#6e4556]">
+          <p className="mt-1.5 text-sm text-[#5e3646]">
             {t('library.familiarPrefix')}
             <span className="text-[#9d174d] font-medium">
               {user?.familiar_domains?.join(locale === 'en' ? ', ' : '、') || t('library.unset')}
@@ -384,7 +384,7 @@ export function LibraryPage() {
 
       {/* Paper Cards / 3D Gallery */}
       {loading ? (
-        <div className="py-16 text-center text-sm text-[#7d5a68]">{t('library.loading')}</div>
+        <div className="salon-surface rounded-3xl py-16 text-center text-sm text-[#5e3646]">{t('library.loading')}</div>
       ) : papers.length === 0 ? (
         <div className="salon-surface rounded-3xl py-16 text-center space-y-2">
           <Sparkles className="h-8 w-8 text-[#d6336c]/60 mx-auto" />

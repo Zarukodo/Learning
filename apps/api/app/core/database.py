@@ -45,6 +45,28 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
+async def get_sqlite_wal_status(db: AsyncSession) -> dict:
+    """Return active database dialect, SQLite WAL status, and busy_timeout_ms."""
+    dialect = db.bind.dialect.name if getattr(db, "bind", None) is not None else "sqlite"
+    if dialect != "sqlite":
+        return {
+            "dialect": dialect,
+            "journal_mode": dialect,
+            "is_wal": True,
+            "busy_timeout_ms": 0,
+        }
+    jm_res = await db.execute(text("PRAGMA journal_mode"))
+    journal_mode = str(jm_res.scalar() or "").lower()
+    bt_res = await db.execute(text("PRAGMA busy_timeout"))
+    busy_timeout_ms = int(bt_res.scalar() or 0)
+    return {
+        "dialect": "sqlite",
+        "journal_mode": journal_mode,
+        "is_wal": journal_mode == "wal",
+        "busy_timeout_ms": busy_timeout_ms,
+    }
+
+
 async def _ensure_sqlite_columns(conn, table_name: str, columns: dict[str, str]) -> None:
     res = await conn.execute(text(f"PRAGMA table_info({table_name})"))
     existing = {row[1] for row in res.fetchall()}
@@ -66,6 +88,7 @@ async def init_db() -> None:
                 {
                     "google_sub": "VARCHAR(128)",
                     "avatar_url": "VARCHAR(512)",
+                    "recovery_key_hash": "VARCHAR(64)",
                 },
             )
             await _ensure_sqlite_columns(
@@ -77,6 +100,7 @@ async def init_db() -> None:
                     "taste_updated_at": "DATETIME",
                     "cross_domain_ratio": "FLOAT DEFAULT 0.3",
                     "daily_rec_count": "INTEGER DEFAULT 5",
+                    "mcp_preferences": "JSON",
                 },
             )
             await _ensure_sqlite_columns(

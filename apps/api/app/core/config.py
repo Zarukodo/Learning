@@ -41,18 +41,24 @@ class Settings(BaseSettings):
     DAILY_CATALOG_FETCH_LIMIT: int = 8
     OPENALEX_API_EMAIL: str = ""
 
+    # Phase 4 Local MCP Server
+    MCP_ALLOW_REMOTE: bool = False
+
     # Google OAuth 2.0
     GOOGLE_CLIENT_ID: str = ""
     GOOGLE_CLIENT_SECRET: str = ""
     GOOGLE_REDIRECT_URI: str = "http://127.0.0.1:8000/api/v1/auth/google/callback"
 
-    # SMTP for Email OTP Login
+    # SMTP / Email Delivery (for OTP Login & Password Reset)
+    MAIL_PROVIDER: str = ""  # "" (auto) | "none" | "smtp" | "resend"
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USER: str = ""
     SMTP_PASSWORD: str = ""
     SMTP_FROM: str = ""
     SMTP_USE_TLS: bool = True
+    RESEND_API_KEY: str = ""
+    RESEND_FROM: str = ""
 
     CORS_ORIGINS: List[str] = [
         "http://localhost:5173",

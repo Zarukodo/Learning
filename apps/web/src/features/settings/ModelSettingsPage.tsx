@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Check,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   HelpCircle,
   Key,
   Loader2,
+  PlugZap,
   Plus,
   RefreshCw,
   ShieldAlert,
@@ -16,6 +18,8 @@ import {
 } from 'lucide-react'
 import { apiFetch } from '../../api/client'
 import { useI18nStore } from '../../stores/i18nStore'
+import { MailSettingsSection } from './MailSettingsSection'
+import { McpControlPanel } from './McpControlPanel'
 
 type ProtocolType = 'gemini' | 'openai_compatible' | 'anthropic' | 'ollama'
 
@@ -92,6 +96,9 @@ interface TestState {
 
 export function ModelSettingsPage() {
   const { locale, t } = useI18nStore()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const activeTab: 'api' | 'mcp' = location.pathname.startsWith('/integrations/mcp') ? 'mcp' : 'api'
   const [data, setData] = useState<ModelSettingsResponse | null>(null)
   const [providers, setProviders] = useState<ProviderProfile[]>([])
   const [pendingKeys, setPendingKeys] = useState<Record<string, string>>({})
@@ -498,13 +505,10 @@ export function ModelSettingsPage() {
     )
   }
 
-  if (!data) {
-    return <div className="p-12 text-center text-sm text-[#7d5a68]">{t('settings.loadingAi')}</div>
-  }
-
-  const totalTokens =
-    data.usage_summary.total_input_tokens + data.usage_summary.total_output_tokens
-  const byProvider = data.usage_summary.by_provider || []
+  const totalTokens = data
+    ? data.usage_summary.total_input_tokens + data.usage_summary.total_output_tokens
+    : 0
+  const byProvider = data?.usage_summary.by_provider || []
   const usageByProviderId = Object.fromEntries(
     byProvider.map((u) => [u.provider_id, u]),
   ) as Record<string, ProviderUsageItem>
@@ -543,16 +547,17 @@ export function ModelSettingsPage() {
   )
 
   return (
-    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#3d1e2b]">{t('settings.title')}</h1>
-          <p className="mt-1 text-sm text-[#6e4556]">
-            {t('settings.subtitle')}
-          </p>
-        </div>
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-6">
+      <div className="salon-surface rounded-3xl p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#3d1e2b]">{t('settings.title')}</h1>
+            <p className="mt-1 text-sm text-[#5e3646]">
+              {t('settings.subtitle')}
+            </p>
+          </div>
 
-        <div className="flex flex-wrap gap-2.5 text-xs shrink-0">
+          <div className="flex flex-wrap gap-2.5 text-xs shrink-0">
           <button
             type="button"
             onClick={() => window.dispatchEvent(new Event('auth:open-change-password'))}
@@ -565,7 +570,7 @@ export function ModelSettingsPage() {
           <div className="salon-surface rounded-xl px-3.5 py-2 whitespace-nowrap">
             <span className="text-[#7d5a68]">{t('settings.papersLabel')}</span>
             <span className="font-semibold text-[#3d1e2b] tabular-nums">
-              {t('settings.papersCount', { count: data.usage_summary.paper_count })}
+              {t('settings.papersCount', { count: data?.usage_summary.paper_count ?? 0 })}
             </span>
           </div>
 
@@ -642,6 +647,42 @@ export function ModelSettingsPage() {
           </div>
         </div>
       </div>
+
+      {/* Two-Sub-Tab Switcher: API & Model Settings vs External Agent Collaboration (MCP) */}
+      <div className="flex flex-wrap items-center gap-2 border-t border-[#c59b48]/25 pt-4">
+        <button
+          type="button"
+          onClick={() => navigate('/settings/models')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+            activeTab === 'api'
+              ? 'bg-gradient-to-r from-[#d6336c] to-[#ec4899] text-white shadow-md shadow-rose-500/20'
+              : 'border border-[#c59b48]/35 bg-white text-[#5e3646] hover:bg-rose-50'
+          }`}
+        >
+          <Cpu className="h-3.5 w-3.5" />
+          <span>{t('settings.tabs.api')}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/integrations/mcp')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+            activeTab === 'mcp'
+              ? 'bg-gradient-to-r from-[#d6336c] to-[#ec4899] text-white shadow-md shadow-rose-500/20'
+              : 'border border-[#c59b48]/35 bg-white text-[#5e3646] hover:bg-rose-50'
+          }`}
+        >
+          <PlugZap className="h-3.5 w-3.5" />
+          <span>{t('settings.tabs.mcp')}</span>
+        </button>
+      </div>
+      </div>
+
+      {activeTab === 'mcp' ? (
+        <McpControlPanel onSwitchToApiSettings={() => navigate('/settings/models')} />
+      ) : !data ? (
+        <div className="salon-surface rounded-2xl p-10 text-center text-sm text-[#5e3646]">{t('settings.loadingAi')}</div>
+      ) : (
+        <>
 
       {/* Universal Providers Section */}
       <div className="salon-surface rounded-3xl p-6 space-y-5">
@@ -906,7 +947,7 @@ export function ModelSettingsPage() {
 
       {/* Per-Task Advisory Matrix */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="salon-surface rounded-2xl px-5 py-3.5 flex items-center justify-between gap-3">
           <h2 className="font-serif-display text-base font-bold text-[#3d1e2b] flex items-center gap-2">
             <Cpu className="h-4 w-4 text-[#d6336c]" />
             {t('settings.tasksTitle')}
@@ -1021,6 +1062,8 @@ export function ModelSettingsPage() {
         </div>
       </div>
 
+      <MailSettingsSection />
+
       {pendingEmbeddingChange && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#3d1e2b]/35 px-4 backdrop-blur-sm"
@@ -1083,6 +1126,8 @@ export function ModelSettingsPage() {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   )

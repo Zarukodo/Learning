@@ -30,6 +30,10 @@ from app.services.isomorphism.embedding_service import (
     to_float_list,
 )
 from app.services.paper_service import import_pdf_bytes
+from app.services.mcp.workspace_service import (
+    format_active_workspace_context,
+    list_workspace_contexts,
+)
 from app.services.reading.reading_service import _build_user_context_str
 
 logger = logging.getLogger(__name__)
@@ -111,6 +115,7 @@ async def _resolve_user_seed_vectors(
     user_id: str,
     profile: UserProfile | None,
     prefs: dict,
+    workspace_hint: str = "",
 ) -> tuple[list[dict[str, Any]], str, str]:
     """Resolve user query seeds with Cold-Start fallback: star/transformed -> stardust -> virtual seed."""
     dom_model_key = get_configured_model_key(prefs, "embedding_domain")
@@ -176,9 +181,10 @@ async def _resolve_user_seed_vectors(
     bg_note = (profile.familiar_background_note or "") if profile else ""
     taste_md = (profile.taste_summary_md or "") if profile else ""
 
-    virtual_dom_text = f"Research interests: {interests}. Background: {familiar}. {bg_note}".strip()
+    virtual_dom_text = f"Research interests: {interests}. Background: {familiar}. {bg_note} {workspace_hint[:400]}".strip()
     virtual_str_text = (
         f"Core problem preferences: {interests}. {taste_md or bg_note or familiar}. "
+        f"{workspace_hint[:400]} "
         "Seeking structural mechanisms, feedback loops, resource allocation, and resilience."
     ).strip()
 
@@ -231,12 +237,14 @@ def _score_candidate_against_seeds(
     cp: PublicCatalogPaper,
     seeds: list[dict[str, Any]],
     profile: UserProfile | None,
+    workspace_hint: str = "",
 ) -> dict[str, Any]:
     interest_domains = (profile.interest_domains or []) if profile else []
     cp_dom_vec = to_float_list(cp.domain_embedding)
     cp_str_vec = to_float_list(cp.structure_embedding)
     cp_text = f"{cp.title} {cp.abstract} {cp.core_tension} {cp.mechanism_pattern}"
     taste_match = _compute_taste_match(cp, profile)
+    ws_boost = (0.35 * _lexical_overlap(workspace_hint, cp_text)) if workspace_hint else 0.0
 
     best: dict[str, Any] | None = None
     for s in seeds:
@@ -272,8 +280,8 @@ def _score_candidate_against_seeds(
 
         disc_bonus = 1.0 if is_cross_disc else 0.0
         # IsomorphicScore = alpha*cos(s_p, s_q) - beta*cos(d_p, d_q) + gamma*TasteMatch + delta*DisciplineBonus
-        iso_score = (1.0 * s_sim) - (0.45 * d_sim) + (0.25 * taste_match) + (0.30 * disc_bonus)
-        core_score = (0.75 * d_sim) + (0.55 * s_sim) + (0.20 * taste_match)
+        iso_score = (1.0 * s_sim) - (0.45 * d_sim) + (0.25 * taste_match) + (0.30 * disc_bonus) + ws_boost
+        core_score = (0.75 * d_sim) + (0.55 * s_sim) + (0.20 * taste_match) + ws_boost
 
         entry = {
             "catalog": cp,
@@ -428,7 +436,15 @@ async def generate_daily_recommendations_for_user(
         cross_count = total_count - 1
     core_count = max(0, total_count - cross_count)
 
-    seeds, dom_m, str_m = await _resolve_user_seed_vectors(db, user_id, profile, prefs)
+    ws_contexts = await list_workspace_contexts(db, user_id, active_only=True)
+    ws_hint = " ".join(
+        f"{c.project_name} {' '.join(c.active_topics or [])} {c.current_challenges_md}"
+        for c in ws_contexts[:3]
+    ).strip()
+
+    seeds, dom_m, str_m = await _resolve_user_seed_vectors(
+        db, user_id, profile, prefs, workspace_hint=ws_hint
+    )
     pool = await _fetch_catalog_candidates_indexed(
         db,
         seeds=seeds,
@@ -449,7 +465,10 @@ async def generate_daily_recommendations_for_user(
             len(pool),
         )
     await embed_catalog_domains_only(db, pool[:40], prefs=prefs, user_id=user_id)
-    stage1_scored = [_score_candidate_against_seeds(cp, seeds, profile) for cp in pool]
+    stage1_scored = [
+        _score_candidate_against_seeds(cp, seeds, profile, workspace_hint=ws_hint)
+        for cp in pool
+    ]
 
     shortlist_cap = min(len(pool), max(total_count + 3, 8))
     cross_quota = min(shortlist_cap, max(4, cross_count + 2)) if cross_count > 0 else 0
@@ -508,7 +527,10 @@ async def generate_daily_recommendations_for_user(
     )
 
     # Stage 3: Final exact scoring on shortlisted candidates
-    scored = [_score_candidate_against_seeds(cp, seeds, profile) for cp in shortlist]
+    scored = [
+        _score_candidate_against_seeds(cp, seeds, profile, workspace_hint=ws_hint)
+        for cp in shortlist
+    ]
 
     # Select Cross-Domain Isomorphic candidates (encourage multi-discipline diversity)
     cross_candidates = sorted(
@@ -588,8 +610,10 @@ async def generate_daily_recommendations_for_user(
             f"mechanism={item['catalog'].mechanism_pattern}"
             for item in combined
         )
+        ws_block = format_active_workspace_context(ws_contexts, lang=lang)
+        user_ctx_full = _build_user_context_str(profile) + (f"\n{ws_block}" if ws_block else "")
         prompt = build_isomorphic_rerank_prompt(
-            user_context=_build_user_context_str(profile),
+            user_context=user_ctx_full,
             seed_digest=seed_digest,
             candidates_digest=cand_digest,
             lang=lang,
@@ -740,9 +764,12 @@ async def generate_catalog_preview(
 
     preview_data: dict[str, Any]
     model_used = "skeleton/fallback"
+    ws_contexts = await list_workspace_contexts(db, user_id, active_only=True)
+    ws_block = format_active_workspace_context(ws_contexts, lang=lang)
+    user_ctx_full = _build_user_context_str(profile) + (f"\n{ws_block}" if ws_block else "")
     try:
         prompt = build_catalog_preview_prompt(
-            user_context=_build_user_context_str(profile),
+            user_context=user_ctx_full,
             title=cp.title,
             discipline=cp.primary_discipline,
             abstract=cp.abstract,

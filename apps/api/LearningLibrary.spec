@@ -64,9 +64,18 @@ hiddenimports = [
     "numba",
     "llvmlite",
     "joblib",
+    "anyio",
+    "httpx_sse",
+    "sse_starlette",
+    "jsonschema",
+    "referencing",
+    "rpds",
 ]
 hiddenimports += collect_submodules("app")
 hiddenimports += collect_submodules("passlib.handlers")
+hiddenimports += collect_submodules("mcp.server")
+hiddenimports += collect_submodules("mcp.shared")
+hiddenimports += ["mcp", "mcp.types"]
 
 a = Analysis(
     [str(api_dir / "launcher.py")],

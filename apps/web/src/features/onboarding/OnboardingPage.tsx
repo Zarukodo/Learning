@@ -90,34 +90,34 @@ export function OnboardingPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-10 sm:py-14">
-      <div className="mb-8 text-center">
+    <div className="mx-auto max-w-3xl px-4 py-10 sm:py-14 space-y-6">
+      <div className="salon-surface rounded-3xl p-6 text-center">
         <div className="inline-flex items-center gap-1.5 rounded-full border border-[#c59b48]/45 bg-[#fffcf9]/90 px-3.5 py-1 text-xs font-medium text-[#881337] mb-3 shadow-sm">
           <Sparkles className="h-3.5 w-3.5 text-[#c59b48]" />
           {t('onboarding.badge', { step })}
         </div>
         <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#3d1e2b]">{t('onboarding.title')}</h1>
-        <p className="mt-2 text-sm text-[#6e4556]">
+        <p className="mt-2 text-sm text-[#5e3646]">
           {t('onboarding.subtitle')}
         </p>
-      </div>
 
-      {/* Step Indicator */}
-      <div className="mb-8 flex items-center justify-center gap-3">
-        {[1, 2, 3].map((s) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => setStep(s)}
-            className={`h-2 rounded-full transition-all ${
-              s === step
-                ? 'w-12 bg-gradient-to-r from-[#d6336c] to-[#ec4899]'
-                : s < step
-                ? 'w-8 bg-[#c59b48]/70'
-                : 'w-8 bg-rose-200/70'
-            }`}
-          />
-        ))}
+        {/* Step Indicator */}
+        <div className="mt-5 flex items-center justify-center gap-3">
+          {[1, 2, 3].map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setStep(s)}
+              className={`h-2 rounded-full transition-all ${
+                s === step
+                  ? 'w-12 bg-gradient-to-r from-[#d6336c] to-[#ec4899]'
+                  : s < step
+                  ? 'w-8 bg-[#c59b48]/70'
+                  : 'w-8 bg-rose-200/70'
+              }`}
+            />
+          ))}
+        </div>
       </div>
 
       <div className="salon-surface rounded-3xl p-6 sm:p-8">

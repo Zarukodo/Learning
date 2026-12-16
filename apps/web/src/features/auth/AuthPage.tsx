@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Sparkles, Compass, Layers, Share2, Mail, KeyRound } from 'lucide-react'
+import { Sparkles, Compass, Layers, Share2, Mail, KeyRound, LifeBuoy, FileText } from 'lucide-react'
 import { apiFetch } from '../../api/client'
 import { LocaleSwitcher } from '../../components/LocaleSwitcher'
 import { useAuthStore } from '../../stores/authStore'
@@ -10,21 +10,28 @@ interface AuthProviders {
   password_enabled: boolean
   google_enabled: boolean
   email_otp_enabled: boolean
+  mail_provider?: string
+  local_reset_available?: boolean
 }
 
 export function AuthPage() {
   const [mode, setMode] = useState<'login' | 'otp' | 'register' | 'forgot'>('login')
+  const [forgotMethod, setForgotMethod] = useState<'code' | 'recovery_key'>('code')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
+  const [recoveryKey, setRecoveryKey] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [otpCode, setOtpCode] = useState('')
   const [otpSent, setOtpSent] = useState(false)
   const [resetSent, setResetSent] = useState(false)
+  const [localResetFile, setLocalResetFile] = useState('')
   const [providers, setProviders] = useState<AuthProviders>({
     password_enabled: true,
     google_enabled: false,
     email_otp_enabled: false,
+    mail_provider: 'none',
+    local_reset_available: false,
   })
   const [infoMsg, setInfoMsg] = useState('')
   const [error, setError] = useState('')
@@ -140,13 +147,20 @@ export function AuthPage() {
     }
     setError('')
     setInfoMsg('')
+    setLocalResetFile('')
     setSubmitting(true)
     try {
-      const res = await apiFetch<{ sent: boolean; message: string }>(
-        '/api/v1/auth/forgot-password/request',
-        { method: 'POST', body: JSON.stringify({ email: email.trim() }) },
-      )
+      const res = await apiFetch<{
+        sent: boolean
+        delivery_mode?: 'email' | 'local_file'
+        local_file_path?: string | null
+        message: string
+      }>('/api/v1/auth/forgot-password/request', {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim() }),
+      })
       setResetSent(true)
+      setLocalResetFile(res.delivery_mode === 'local_file' ? res.local_file_path || '' : '')
       setInfoMsg(res.message)
     } catch (err) {
       setError(err instanceof Error ? err.message : t('auth.sendOtpFailed'))
@@ -177,6 +191,38 @@ export function AuthPage() {
       setNewPassword('')
       setOtpCode('')
       setResetSent(false)
+      setLocalResetFile('')
+      setInfoMsg(res.message || t('auth.forgotSuccess'))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('auth.actionFailed'))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleResetWithRecoveryKey = async (e: FormEvent) => {
+    e.preventDefault()
+    setError('')
+    setInfoMsg('')
+    setSubmitting(true)
+    try {
+      const res = await apiFetch<{ reset: boolean; message: string }>(
+        '/api/v1/auth/forgot-password/reset-with-recovery-key',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            email: email.trim(),
+            recovery_key: recoveryKey.trim(),
+            new_password: newPassword,
+          }),
+        },
+      )
+      setMode('login')
+      setPassword('')
+      setNewPassword('')
+      setRecoveryKey('')
+      setResetSent(false)
+      setLocalResetFile('')
       setInfoMsg(res.message || t('auth.forgotSuccess'))
     } catch (err) {
       setError(err instanceof Error ? err.message : t('auth.actionFailed'))
@@ -200,22 +246,24 @@ export function AuthPage() {
       </div>
       <div className="grid w-full max-w-5xl grid-cols-1 lg:grid-cols-12 gap-8 items-center">
         {/* Left Vision Showcase */}
-        <div className="lg:col-span-7 space-y-6 pr-2">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#c59b48]/45 bg-[#fffcf9]/90 px-3.5 py-1 text-xs font-medium text-[#881337] shadow-sm">
-            <Sparkles className="h-3.5 w-3.5 text-[#c59b48]" />
-            {t('auth.badge')}
+        <div className="lg:col-span-7 space-y-5">
+          <div className="salon-surface rounded-3xl p-6 sm:p-7 space-y-4">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#c59b48]/45 bg-[#fffcf9] px-3.5 py-1 text-xs font-medium text-[#881337] shadow-sm">
+              <Sparkles className="h-3.5 w-3.5 text-[#c59b48]" />
+              {t('auth.badge')}
+            </div>
+            <h1 className="font-serif-display text-3xl sm:text-4xl font-bold tracking-tight text-[#3d1e2b] leading-tight">
+              {t('auth.heroTitleLine1')}<br />
+              <span className="bg-gradient-to-r from-[#d6336c] via-[#ec4899] to-[#0284c7] bg-clip-text text-transparent">
+                {t('auth.heroTitleHighlight')}
+              </span>
+            </h1>
+            <p className="text-[#5e3646] leading-relaxed max-w-xl">
+              {t('auth.heroDesc')}<br />
+            </p>
           </div>
-          <h1 className="font-serif-display text-3xl sm:text-4xl font-bold tracking-tight text-[#3d1e2b] leading-tight">
-            {t('auth.heroTitleLine1')}<br />
-            <span className="bg-gradient-to-r from-[#d6336c] via-[#ec4899] to-[#0284c7] bg-clip-text text-transparent">
-              {t('auth.heroTitleHighlight')}
-            </span>
-          </h1>
-          <p className="text-[#5e3646] leading-relaxed max-w-xl">
-            {t('auth.heroDesc')}<br />
-          </p>
 
-          <div className="grid sm:grid-cols-3 gap-4 pt-2">
+          <div className="grid sm:grid-cols-3 gap-4">
             <div className="salon-surface rounded-2xl p-4">
               <Compass className="h-5 w-5 text-[#d6336c] mb-2" />
               <div className="font-serif-display text-sm font-semibold text-[#3d1e2b]">{t('auth.feature1Title')}</div>
@@ -328,6 +376,7 @@ export function AuthPage() {
                       setMode('login')
                       setError('')
                       setInfoMsg('')
+                      setLocalResetFile('')
                     }}
                     className="text-xs font-medium text-[#d6336c] hover:underline"
                   >
@@ -335,7 +384,106 @@ export function AuthPage() {
                   </button>
                 </div>
 
-                {providers.email_otp_enabled ? (
+                <div className="grid grid-cols-2 rounded-xl border border-[#c59b48]/30 bg-[#fffcf9] p-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotMethod('code')
+                      setError('')
+                      setInfoMsg('')
+                    }}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium transition ${
+                      forgotMethod === 'code'
+                        ? 'bg-[#3d1e2b] text-white shadow-sm'
+                        : 'text-[#6e4556] hover:text-[#3d1e2b]'
+                    }`}
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                    {t('auth.forgotMethodCode')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotMethod('recovery_key')
+                      setError('')
+                      setInfoMsg('')
+                    }}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium transition ${
+                      forgotMethod === 'recovery_key'
+                        ? 'bg-[#3d1e2b] text-white shadow-sm'
+                        : 'text-[#6e4556] hover:text-[#3d1e2b]'
+                    }`}
+                  >
+                    <LifeBuoy className="h-3.5 w-3.5" />
+                    {t('auth.forgotMethodRecoveryKey')}
+                  </button>
+                </div>
+
+                {forgotMethod === 'recovery_key' ? (
+                  <form onSubmit={handleResetWithRecoveryKey} className="space-y-3.5">
+                    <div>
+                      <label className="block text-xs font-medium text-[#5e3646] mb-1.5">
+                        {t('auth.emailLabel')}
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder={t('auth.emailPlaceholder')}
+                        className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2.5 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[#5e3646] mb-1.5">
+                        {t('auth.forgotRecoveryKeyLabel')}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={recoveryKey}
+                        onChange={(e) => setRecoveryKey(e.target.value)}
+                        placeholder={t('auth.forgotRecoveryKeyPlaceholder')}
+                        className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2.5 font-mono text-sm uppercase tracking-wider text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[#5e3646] mb-1.5">
+                        {t('auth.newPasswordLabel')}
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder={t('auth.passwordMinHint')}
+                        className="w-full rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2.5 text-sm text-[#3d1e2b] placeholder-[#a58693] focus:border-[#d6336c] focus:outline-none"
+                      />
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-[#7d5a68]">
+                      {t('auth.forgotRecoveryKeyHint')}
+                    </p>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="w-full rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] py-2.5 text-sm font-semibold text-white shadow-lg shadow-rose-500/25 hover:brightness-105 transition disabled:opacity-50"
+                    >
+                      {submitting ? t('auth.processing') : t('auth.forgotRecoveryKeyBtn')}
+                    </button>
+
+                    {infoMsg && (
+                      <div className="rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-800">
+                        {infoMsg}
+                      </div>
+                    )}
+                    {error && (
+                      <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 whitespace-pre-line">
+                        {error}
+                      </div>
+                    )}
+                  </form>
+                ) : providers.email_otp_enabled || providers.local_reset_available ? (
                   <form onSubmit={handleResetPassword} className="space-y-4">
                     <div>
                       <label className="block text-xs font-medium text-[#5e3646] mb-1.5">
@@ -356,11 +504,29 @@ export function AuthPage() {
                           onClick={handleRequestForgotCode}
                           className="inline-flex items-center gap-1 rounded-xl border border-sky-300 bg-sky-50 px-3 py-2 text-xs font-medium text-sky-700 hover:bg-sky-100 whitespace-nowrap transition"
                         >
-                          <Mail className="h-3.5 w-3.5" />
-                          {resetSent ? t('auth.resendOtp') : t('auth.forgotSendCode')}
+                          {providers.email_otp_enabled ? (
+                            <Mail className="h-3.5 w-3.5" />
+                          ) : (
+                            <FileText className="h-3.5 w-3.5" />
+                          )}
+                          {resetSent
+                            ? t('auth.resendOtp')
+                            : providers.email_otp_enabled
+                              ? t('auth.forgotSendCode')
+                              : t('auth.forgotRequestLocalCode')}
                         </button>
                       </div>
                     </div>
+
+                    {resetSent && localResetFile && (
+                      <div className="rounded-xl border border-amber-300 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-950 space-y-1.5">
+                        <div className="font-medium">{t('auth.forgotLocalModeBanner')}</div>
+                        <code className="block break-all rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#3d1e2b] select-all">
+                          {localResetFile}
+                        </code>
+                        <p className="text-[11px] text-amber-900">{t('auth.forgotLocalHint')}</p>
+                      </div>
+                    )}
 
                     {resetSent && (
                       <>
@@ -414,11 +580,10 @@ export function AuthPage() {
                   </form>
                 ) : (
                   <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950 space-y-2 leading-relaxed">
-                    <div className="font-bold">{t('auth.forgotNoSmtpTitle')}</div>
-                    <p>{t('auth.forgotNoSmtpDesc')}</p>
+                    <div className="font-bold">{t('auth.forgotRemoteNoMailTitle')}</div>
+                    <p>{t('auth.forgotRemoteNoMailDesc')}</p>
                     <ul className="space-y-1 text-[11px]">
                       <li>{t('auth.forgotNoSmtpOpt1')}</li>
-                      <li>{t('auth.forgotNoSmtpOpt2')}</li>
                       <li>{t('auth.forgotNoSmtpOpt3')}</li>
                     </ul>
                   </div>

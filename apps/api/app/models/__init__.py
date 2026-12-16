@@ -3,6 +3,7 @@ from app.models.paper import Paper, PaperBlock, PaperArtifact, PaperSkeleton
 from app.models.event import InteractionEvent, ModelUsageLog
 from app.models.discovery import PublicCatalogPaper, DailyRecommendation, SystemJobRun
 from app.models.nebula import NebulaCluster, InsightCard, GraphEdge
+from app.models.mcp import McpToken, McpAuditLog, WorkspaceContext
 
 __all__ = [
     "AuthOtpCode",
@@ -20,4 +21,7 @@ __all__ = [
     "NebulaCluster",
     "InsightCard",
     "GraphEdge",
+    "McpToken",
+    "McpAuditLog",
+    "WorkspaceContext",
 ]

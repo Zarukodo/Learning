@@ -28,7 +28,7 @@ function resolveSceneMode(pathname: string): LibrarySceneMode {
   if (pathname.startsWith('/nebula')) return 'nebula'
   if (pathname.startsWith('/collision')) return 'collision'
   if (pathname.startsWith('/taste')) return 'taste'
-  if (pathname.startsWith('/settings')) return 'settings'
+  if (pathname.startsWith('/settings') || pathname.startsWith('/integrations')) return 'settings'
   return 'library'
 }
 
@@ -486,8 +486,10 @@ function AuthCallbackPage() {
   }, [params, setToken, fetchMe, navigate])
 
   return (
-    <div className="min-h-screen flex items-center justify-center text-sm text-[#5e3646]">
-      {t('nav.googleAuthCallback')}
+    <div className="min-h-screen flex items-center justify-center px-4">
+      <div className="salon-surface rounded-2xl px-6 py-4 text-sm text-[#5e3646]">
+        {t('nav.googleAuthCallback')}
+      </div>
     </div>
   )
 }
@@ -515,15 +517,18 @@ function ProtectedApp() {
   }
   if (loading || !user) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-sm text-[#7d5a68]">
-        {t('nav.wakingUp')}
+      <div className="min-h-screen flex items-center justify-center px-4">
+        <div className="salon-surface rounded-2xl px-6 py-4 text-sm text-[#5e3646]">
+          {t('nav.wakingUp')}
+        </div>
       </div>
     )
   }
   if (
     !user.onboarding_completed &&
     location.pathname !== '/onboarding' &&
-    !location.pathname.startsWith('/settings')
+    !location.pathname.startsWith('/settings') &&
+    !location.pathname.startsWith('/integrations')
   ) {
     return <Navigate to="/onboarding" replace />
   }
@@ -565,6 +570,7 @@ export default function App() {
             <Route path="/taste" element={<TastePage />} />
             <Route path="/papers/:id" element={<ReaderPage />} />
             <Route path="/settings/models" element={<ModelSettingsPage />} />
+            <Route path="/integrations/mcp" element={<ModelSettingsPage />} />
             <Route
               path="*"
               element={

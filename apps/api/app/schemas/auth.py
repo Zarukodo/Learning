@@ -37,10 +37,18 @@ class ForgotPasswordResetRequest(BaseModel):
     new_password: str = Field(min_length=6, max_length=128)
 
 
+class ForgotPasswordRecoveryKeyRequest(BaseModel):
+    email: EmailStr
+    recovery_key: str = Field(min_length=8, max_length=64)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
 class AuthProvidersResponse(BaseModel):
     password_enabled: bool = True
     google_enabled: bool
     email_otp_enabled: bool
+    mail_provider: str = "none"
+    local_reset_available: bool = True
 
 
 class TokenResponse(BaseModel):
@@ -56,6 +64,7 @@ class UserMeResponse(BaseModel):
     avatar_url: str | None = None
     has_password: bool = True
     google_linked: bool = False
+    has_recovery_key: bool = False
     onboarding_completed: bool
     interest_domains: list[str]
     familiar_domains: list[str]

@@ -23,6 +23,7 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(120), nullable=False)
     google_sub: Mapped[str | None] = mapped_column(String(128), unique=True, index=True, nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    recovery_key_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     profile: Mapped["UserProfile"] = relationship(
@@ -53,6 +54,7 @@ class UserProfile(Base):
     familiar_background_note: Mapped[str] = mapped_column(Text, default="")
     reading_preferences: Mapped[dict] = mapped_column(JSONType, default=dict)
     model_preferences: Mapped[dict] = mapped_column(JSONType, default=dict)
+    mcp_preferences: Mapped[dict] = mapped_column(JSONType, default=dict)
     onboarding_completed: Mapped[bool] = mapped_column(Boolean, default=False)
 
     # Phase 2 forward-compatible taste & discovery fields

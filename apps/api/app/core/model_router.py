@@ -302,7 +302,7 @@ class ModelAdvisoryService:
         {
             "task_type": "macro_overview",
             "label": "解析",
-            "phase": "Phase 1",
+            "phase": "閱讀理解",
             "recommended_deployment": "cloud",
             "recommendation_badge": "建議維持雲端 API",
             "rationale": "需要快速產出解析，雲端模型延遲低且比喻品質最穩定；建議僅在大量匯入機密未公開手稿時可考慮本機模型。",
@@ -311,7 +311,7 @@ class ModelAdvisoryService:
         {
             "task_type": "micro_rigor",
             "label": "深度拆解與批判審查",
-            "phase": "Phase 1",
+            "phase": "閱讀理解",
             "recommended_deployment": "cloud",
             "recommendation_badge": "強烈建議雲端旗艦模型",
             "rationale": "涉及複雜數學符號推導與實驗設計盲點批判，本地模型容易產生幻覺。",
@@ -320,7 +320,7 @@ class ModelAdvisoryService:
         {
             "task_type": "analogy_chat",
             "label": "框選畫線追問",
-            "phase": "Phase 1",
+            "phase": "閱讀理解",
             "recommended_deployment": "cloud",
             "recommendation_badge": "建議維持雲端 API",
             "rationale": "必須同時跨足『陌生領域』與『你的熟悉背景領域』，高度依賴雲端大模型的淵博跨界知識。",
@@ -329,7 +329,7 @@ class ModelAdvisoryService:
         {
             "task_type": "skeleton_extract",
             "label": "底層邏輯推演",
-            "phase": "Phase 2",
+            "phase": "跨界探索",
             "recommended_deployment": "cloud",
             "recommendation_badge": "強烈建議雲端結構化模型",
             "rationale": "決定跨領域推薦精準度的關鍵步驟，需要高度穩定的去領域化抽象能力。",
@@ -338,7 +338,7 @@ class ModelAdvisoryService:
         {
             "task_type": "embedding_domain",
             "label": "文獻語意向量化(Embedding)",
-            "phase": "Phase 2+",
+            "phase": "語意索引",
             "recommended_deployment": "cloud",
             "recommendation_badge": "低量用雲端；高量推薦切本地",
             "rationale": "初期文獻數少時雲端成本極低且免維運；若個人書庫超過 200 篇或每日批次索引大量新論文，切換本地模型可降低成本。",
@@ -347,7 +347,7 @@ class ModelAdvisoryService:
         {
             "task_type": "embedding_structure",
             "label": "底層邏輯向量化(Embedding)",
-            "phase": "Phase 2+",
+            "phase": "語意索引",
             "recommended_deployment": "cloud",
             "recommendation_badge": "低量用雲端；高量推薦切本地",
             "rationale": "對底層邏輯做向量索引，高用量情境下切換至本地模型具備極高性價比。",
@@ -356,7 +356,7 @@ class ModelAdvisoryService:
         {
             "task_type": "collision_synthesis",
             "label": "雙文獻概念碰撞推演",
-            "phase": "Phase 3",
+            "phase": "概念碰撞",
             "recommended_deployment": "cloud",
             "recommendation_badge": "強烈建議雲端旗艦模型",
             "rationale": "需要深度推理，請保留最強雲端推理模型。",
@@ -365,7 +365,7 @@ class ModelAdvisoryService:
         {
             "task_type": "academic_brain_mcp",
             "label": "MCP協作",
-            "phase": "Phase 4",
+            "phase": "外部協作",
             "recommended_deployment": "cloud",
             "recommendation_badge": "依情境選擇",
             "rationale": ("使用情境A(外部agent較弱)：\n建議雲端高階模型。將此工具作為外部 Agent 的一個模組，像是外掛的大腦專門整理多篇參考資料，再將整理且分析過的內容交給外部 Agent 運用。"
@@ -376,41 +376,49 @@ class ModelAdvisoryService:
 
     EN_OVERRIDES = {
         "macro_overview": {
+            "phase": "Reading",
             "label": "15s Macro Overview",
             "recommendation_badge": "Cloud API Recommended",
             "rationale": "Fast 15-second overviews work best with low-latency Cloud models and strong metaphor quality; switch to local only for sensitive unpublished drafts.",
         },
         "micro_rigor": {
+            "phase": "Reading",
             "label": "Deep Rigor & Critical Review",
             "recommendation_badge": "Flagship Cloud Model Recommended",
             "rationale": "Involves formal math derivations and experimental blind-spot analysis where small local models may hallucinate.",
         },
         "analogy_chat": {
+            "phase": "Reading",
             "label": "Analogy Tutor Q&A",
             "recommendation_badge": "Cloud API Recommended",
             "rationale": "Must bridge both unfamiliar research jargon and your familiar domains simultaneously, relying on broad world knowledge.",
         },
         "skeleton_extract": {
+            "phase": "Discovery",
             "label": "Problem Skeleton Extraction",
             "recommendation_badge": "Cloud Structured Model Recommended",
             "rationale": "Core step for cross-domain recommendation accuracy; requires reliable de-domainized structural abstraction.",
         },
         "embedding_domain": {
+            "phase": "Indexing",
             "label": "Domain Semantic Embedding",
             "recommendation_badge": "Cloud for small libraries; Local at scale",
             "rationale": "Cloud is ultra-cheap for small libraries; once you exceed 200 papers or batch-index daily, switching to local Ollama saves cost.",
         },
         "embedding_structure": {
+            "phase": "Indexing",
             "label": "Structural Logic Embedding",
             "recommendation_badge": "Cloud for small libraries; Local at scale",
             "rationale": "Indexes abstract problem skeletons; switching to local Ollama (bge-m3) gives high cost-efficiency at larger scale.",
         },
         "collision_synthesis": {
+            "phase": "Synthesis",
             "label": "Dual-Paper Collision Synthesis",
             "recommendation_badge": "Flagship Cloud Model Recommended",
             "rationale": "Requires deep cross-paper reasoning; keep your strongest reasoning model here.",
         },
         "academic_brain_mcp": {
+            "phase": "MCP",
             "label": "MCP Collaboration",
             "recommendation_badge": "Depends on Client Agent",
             "rationale": "Scenario A (weaker external agent): Use a strong Cloud model as an external reasoning brain.\nScenario B (strong external agent): A lighter model can act purely as retrieval/organization.",
@@ -536,7 +544,7 @@ class ModelAdvisoryService:
                 ModelAdvisoryItem(
                     task_type=tt,
                     label=label,
-                    phase=entry["phase"],
+                    phase=en_entry.get("phase", entry["phase"]),
                     current_config=cfg,
                     recommended_deployment=rec_dep,
                     recommendation_badge=badge,

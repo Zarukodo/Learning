@@ -433,12 +433,12 @@ export function DiscoveryPage() {
           {/* Cross-Domain Isomorphic Cards */}
           {crossRecs.length > 0 && (
             <section className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="salon-surface rounded-2xl px-4 py-3 flex items-center justify-between">
                 <h2 className="font-serif-display text-lg font-bold text-[#6e1f3a] flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-[#c59b48]" />
                   {t('discovery.sectionCrossTitle')}
                 </h2>
-                <span className="text-xs text-[#7d5a68]">{t('discovery.sectionCrossCount', { count: crossRecs.length })}</span>
+                <span className="text-xs text-[#5e3646]">{t('discovery.sectionCrossCount', { count: crossRecs.length })}</span>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -559,7 +559,7 @@ export function DiscoveryPage() {
           {/* Core Deep-Dive Cards */}
           {coreRecs.length > 0 && (
             <section className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="salon-surface rounded-2xl px-4 py-3 flex items-center justify-between">
                 <h2 className="font-serif-display text-lg font-bold text-[#3d1e2b] flex items-center gap-2">
                   <Target className="h-4 w-4 text-sky-600" />
                   {t('discovery.sectionCoreTitle')}

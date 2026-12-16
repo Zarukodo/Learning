@@ -380,12 +380,21 @@ async def test_forgot_password_change_password_and_google_origin(monkeypatch):
         st_evil = jwt.decode(q_evil["state"][0], settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
         assert st_evil["frontend_origin"] == settings.FRONTEND_URL.rstrip("/")
 
-        # 2. Forgot password without SMTP returns clear 503 guidance
-        r_no_smtp = await client.post(
+        # 2. Forgot password without SMTP: localhost falls back to local file, remote returns 503
+        r_no_smtp_local = await client.post(
             "/api/v1/auth/forgot-password/request",
             json={"email": "resetuser@example.com"},
         )
-        assert r_no_smtp.status_code == 503
+        assert r_no_smtp_local.status_code == 200
+        assert r_no_smtp_local.json()["delivery_mode"] == "local_file"
+
+        remote_transport = ASGITransport(app=app, client=("203.0.113.10", 54321))
+        async with AsyncClient(transport=remote_transport, base_url="http://test") as remote_client:
+            r_no_smtp_remote = await remote_client.post(
+                "/api/v1/auth/forgot-password/request",
+                json={"email": "resetuser@example.com"},
+            )
+            assert r_no_smtp_remote.status_code == 503
 
         # 3. Passwordless OTP user can set initial password via /change-password
         monkeypatch.setattr(settings, "SMTP_HOST", "smtp.test.local")
@@ -842,3 +851,221 @@ async def test_list_provider_models_endpoint(monkeypatch):
         names_by_id = {p["id"]: p["name"] for p in r_save.json()["providers"]}
         assert names_by_id["gemini"] == "Google Gemini"
         assert names_by_id["openrouter"] == "OpenRouter"
+
+
+@pytest.mark.asyncio
+async def test_password_recovery_modes_and_mail_settings(monkeypatch):
+    import re
+    from app.core.config import settings
+    from app.core.mail import get_local_reset_code_path
+    from app.routers import auth as auth_router
+    from app.routers import settings as settings_router
+
+    monkeypatch.setattr(settings, "SMTP_HOST", "")
+    monkeypatch.setattr(settings, "MAIL_PROVIDER", "none")
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "")
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r_reg = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "recover@example.com",
+                "password": "initialpass1",
+                "display_name": "Recover User",
+            },
+        )
+        assert r_reg.status_code == 201
+        headers = {"Authorization": f"Bearer {r_reg.json()['access_token']}"}
+
+        # 1. Localhost zero-setup fallback writes password_reset_code.txt & clears it after reset
+        r_prov = await client.get("/api/v1/auth/providers")
+        assert r_prov.status_code == 200
+        prov_data = r_prov.json()
+        assert prov_data["email_otp_enabled"] is False
+        assert prov_data["local_reset_available"] is True
+        assert prov_data["mail_provider"] == "none"
+
+        r_local_fp = await client.post(
+            "/api/v1/auth/forgot-password/request",
+            json={"email": "recover@example.com"},
+        )
+        assert r_local_fp.status_code == 200
+        fp_data = r_local_fp.json()
+        assert fp_data["delivery_mode"] == "local_file"
+
+        code_file = get_local_reset_code_path()
+        assert code_file.exists()
+        content = code_file.read_text(encoding="utf-8")
+        m = re.search(r"(\d{6})", content)
+        assert m is not None
+        local_code = m.group(1)
+
+        r_reset_ok = await client.post(
+            "/api/v1/auth/forgot-password/reset",
+            json={
+                "email": "recover@example.com",
+                "code": local_code,
+                "new_password": "localresetpass2",
+            },
+        )
+        assert r_reset_ok.status_code == 200
+        assert not code_file.exists()
+
+        r_login2 = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "recover@example.com", "password": "localresetpass2"},
+        )
+        assert r_login2.status_code == 200
+
+        # Remote client without mail config should be rejected with 503
+        remote_transport = ASGITransport(app=app, client=("203.0.113.5", 43210))
+        async with AsyncClient(transport=remote_transport, base_url="http://test") as remote_client:
+            r_remote_prov = await remote_client.get("/api/v1/auth/providers")
+            assert r_remote_prov.status_code == 200
+            assert r_remote_prov.json()["local_reset_available"] is False
+
+            r_remote_fp = await remote_client.post(
+                "/api/v1/auth/forgot-password/request",
+                json={"email": "recover@example.com"},
+            )
+            assert r_remote_fp.status_code == 503
+
+        # 2. Offline Recovery Key generation, usage, and single-use invalidation
+        r_me_before = await client.get("/api/v1/auth/me", headers=headers)
+        assert r_me_before.json()["has_recovery_key"] is False
+
+        r_gen = await client.post("/api/v1/auth/recovery-key/generate", headers=headers)
+        assert r_gen.status_code == 200
+        gen_data = r_gen.json()
+        assert gen_data["recovery_key"].startswith("NEB-")
+        assert gen_data["has_recovery_key"] is True
+
+        r_me_after = await client.get("/api/v1/auth/me", headers=headers)
+        assert r_me_after.json()["has_recovery_key"] is True
+
+        r_bad_key = await client.post(
+            "/api/v1/auth/forgot-password/reset-with-recovery-key",
+            json={
+                "email": "recover@example.com",
+                "recovery_key": "NEB-0000-0000-0000",
+                "new_password": "shouldfail9",
+            },
+        )
+        assert r_bad_key.status_code == 400
+
+        r_rk_ok = await client.post(
+            "/api/v1/auth/forgot-password/reset-with-recovery-key",
+            json={
+                "email": "recover@example.com",
+                "recovery_key": gen_data["recovery_key"].lower(),
+                "new_password": "recoverykeypass3",
+            },
+        )
+        assert r_rk_ok.status_code == 200
+
+        r_rk_reuse = await client.post(
+            "/api/v1/auth/forgot-password/reset-with-recovery-key",
+            json={
+                "email": "recover@example.com",
+                "recovery_key": gen_data["recovery_key"],
+                "new_password": "reusefail9",
+            },
+        )
+        assert r_rk_reuse.status_code == 400
+
+        r_login3 = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "recover@example.com", "password": "recoverykeypass3"},
+        )
+        assert r_login3.status_code == 200
+
+        r_me_consumed = await client.get("/api/v1/auth/me", headers=headers)
+        assert r_me_consumed.json()["has_recovery_key"] is False
+
+        # 3. Mail settings persistence (SMTP & Resend) + masked secrets + test endpoint
+        r_mail_get0 = await client.get("/api/v1/settings/mail", headers=headers)
+        assert r_mail_get0.status_code == 200
+        assert r_mail_get0.json()["is_configured"] is False
+
+        r_mail_smtp = await client.put(
+            "/api/v1/settings/mail",
+            headers=headers,
+            json={
+                "provider": "smtp",
+                "smtp_host": "smtp.gmail.com",
+                "smtp_port": 587,
+                "smtp_user": "sender@gmail.com",
+                "smtp_password": "app-secret-password",
+                "smtp_from": "LearningLibrary <sender@gmail.com>",
+                "smtp_use_tls": True,
+            },
+        )
+        assert r_mail_smtp.status_code == 200
+        smtp_body = r_mail_smtp.json()["mail"]
+        assert smtp_body["provider"] == "smtp"
+        assert smtp_body["is_configured"] is True
+        assert smtp_body["has_smtp_password"] is True
+        assert "app-secret-password" not in json.dumps(smtp_body)
+
+        # Updating without smtp_password preserves existing secret
+        r_mail_smtp2 = await client.put(
+            "/api/v1/settings/mail",
+            headers=headers,
+            json={
+                "provider": "smtp",
+                "smtp_host": "smtp.gmail.com",
+                "smtp_port": 587,
+                "smtp_user": "sender@gmail.com",
+                "smtp_from": "LearningLibrary <sender@gmail.com>",
+                "smtp_use_tls": True,
+            },
+        )
+        assert r_mail_smtp2.status_code == 200
+        assert r_mail_smtp2.json()["mail"]["has_smtp_password"] is True
+
+        r_prov_smtp = await client.get("/api/v1/auth/providers")
+        assert r_prov_smtp.json()["email_otp_enabled"] is True
+        assert r_prov_smtp.json()["mail_provider"] == "smtp"
+
+        # Configure Resend and test delivery + forgot-password email path
+        sent_resend = []
+
+        async def fake_resend(recipient: str, subject: str, body: str, cfg=None):
+            sent_resend.append((recipient, subject, body))
+
+        monkeypatch.setattr(settings_router, "send_resend_email_async", fake_resend)
+        monkeypatch.setattr(auth_router, "send_resend_email_async", fake_resend)
+
+        r_mail_resend = await client.put(
+            "/api/v1/settings/mail",
+            headers=headers,
+            json={
+                "provider": "resend",
+                "resend_api_key": "re_test_123456",
+                "resend_from": "LearningLibrary <onboarding@resend.dev>",
+            },
+        )
+        assert r_mail_resend.status_code == 200
+        assert r_mail_resend.json()["mail"]["provider"] == "resend"
+        assert r_mail_resend.json()["mail"]["has_resend_api_key"] is True
+
+        r_prov_resend = await client.get("/api/v1/auth/providers")
+        assert r_prov_resend.json()["mail_provider"] == "resend"
+
+        r_test_mail = await client.post(
+            "/api/v1/settings/mail/test",
+            headers=headers,
+            json={"recipient": "check@example.com"},
+        )
+        assert r_test_mail.status_code == 200
+        assert sent_resend[-1][0] == "check@example.com"
+
+        r_fp_resend = await client.post(
+            "/api/v1/auth/forgot-password/request",
+            json={"email": "recover@example.com"},
+        )
+        assert r_fp_resend.status_code == 200
+        assert r_fp_resend.json()["delivery_mode"] == "email"
+        assert sent_resend[-1][0] == "recover@example.com"
+

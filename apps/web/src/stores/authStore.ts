@@ -9,6 +9,7 @@ export interface UserProfileMe {
   avatar_url?: string | null
   has_password?: boolean
   google_linked?: boolean
+  has_recovery_key?: boolean
   onboarding_completed: boolean
   interest_domains: string[]
   familiar_domains: string[]

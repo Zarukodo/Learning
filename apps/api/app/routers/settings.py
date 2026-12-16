@@ -1,9 +1,20 @@
+import asyncio
+from typing import Literal
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import database as db_mod
 from app.core.database import get_db
+from app.core.mail import (
+    is_mail_delivery_enabled,
+    load_mail_settings,
+    save_mail_settings,
+    send_resend_email_async,
+    send_smtp_email_sync,
+)
 from app.core.model_router import (
     ModelAdvisoryService,
     ModelConfigError,
@@ -225,3 +236,81 @@ async def trigger_user_reindex(
         reindexed_count=count,
         message=f"已完成 {count} 篇個人文獻的 {payload.space} 向量空間重建。",
     )
+
+
+class MailSettingsUpdateRequest(BaseModel):
+    provider: Literal["none", "smtp", "resend"] = "none"
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_user: str = ""
+    smtp_password: str | None = None
+    smtp_from: str = ""
+    smtp_use_tls: bool = True
+    resend_api_key: str | None = None
+    resend_from: str = "LearningLibrary <onboarding@resend.dev>"
+
+
+class MailTestRequest(BaseModel):
+    recipient: EmailStr | None = None
+
+
+def _serialize_mail_settings(cfg: dict) -> dict:
+    return {
+        "provider": cfg["provider"],
+        "is_configured": is_mail_delivery_enabled(cfg),
+        "smtp_host": cfg["smtp_host"],
+        "smtp_port": cfg["smtp_port"],
+        "smtp_user": cfg["smtp_user"],
+        "has_smtp_password": bool(cfg["smtp_password"]),
+        "smtp_from": cfg["smtp_from"],
+        "smtp_use_tls": cfg["smtp_use_tls"],
+        "has_resend_api_key": bool(cfg["resend_api_key"]),
+        "resend_from": cfg["resend_from"],
+    }
+
+
+@router.get("/mail")
+async def get_mail_settings(_current_user: User = Depends(get_current_user)):
+    return _serialize_mail_settings(load_mail_settings())
+
+
+@router.put("/mail")
+async def update_mail_settings(
+    payload: MailSettingsUpdateRequest,
+    _current_user: User = Depends(get_current_user),
+):
+    saved = save_mail_settings(payload.model_dump())
+    return {
+        "ok": True,
+        "mail": _serialize_mail_settings(saved),
+        "message": "寄信服務設定已儲存並立即生效。",
+    }
+
+
+@router.post("/mail/test")
+async def test_mail_delivery(
+    payload: MailTestRequest,
+    current_user: User = Depends(get_current_user),
+):
+    cfg = load_mail_settings()
+    if not is_mail_delivery_enabled(cfg):
+        raise HTTPException(
+            status_code=400,
+            detail="尚未設定有效的寄信模式（SMTP 主機或 Resend API Key）",
+        )
+    target = str(payload.recipient or current_user.email)
+    subject = "【LearningLibrary】寄信服務測試成功"
+    body = (
+        f"您好 {current_user.display_name}，\n\n"
+        "這是一封來自 LearningLibrary 的測試信件。\n"
+        f"目前寄信協定：{cfg['provider'].upper()}\n"
+        "您的「忘記密碼」與「Email 驗證碼登入」功能已可正常寄信。"
+    )
+    try:
+        if cfg["provider"] == "resend":
+            await send_resend_email_async(target, subject, body, cfg)
+        else:
+            await asyncio.to_thread(send_smtp_email_sync, target, subject, body, cfg)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"測試信寄送失敗：{exc}")
+    return {"ok": True, "recipient": target, "message": f"測試信已成功寄出至 {target}"}

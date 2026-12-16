@@ -1,5 +1,21 @@
 import { Link, Outlet, useLocation } from 'react-router-dom'
-import { BookOpen, ChevronDown, Compass, Cpu, Download, Eye, EyeOff, FlaskConical, KeyRound, Loader2, LogOut, Network, Sparkles } from 'lucide-react'
+import {
+  BookOpen,
+  ChevronDown,
+  Compass,
+  Cpu,
+  Download,
+  Eye,
+  EyeOff,
+  FlaskConical,
+  KeyRound,
+  Loader2,
+  LogOut,
+  Network,
+  PlugZap,
+  Sparkles,
+  UserCircle2,
+} from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { apiDownloadBlob } from '../api/client'
 import { useAuthStore } from '../stores/authStore'
@@ -10,6 +26,8 @@ import { useSpatialStore } from '../stores/spatialStore'
 import { ChangePasswordModal } from './ChangePasswordModal'
 import { LocaleSwitcher } from './LocaleSwitcher'
 
+type NavMenuId = 'graph' | 'explore' | 'settings' | 'account' | null
+
 export function Layout() {
   const { user, logout } = useAuthStore()
   const discoveryRunning = useDiscoveryStore((s) => s.jobStatus?.status === 'running')
@@ -19,6 +37,7 @@ export function Layout() {
   const location = useLocation()
   const [exporting, setExporting] = useState(false)
   const [navVisible, setNavVisible] = useState(false)
+  const [openMenu, setOpenMenu] = useState<NavMenuId>(null)
   const [passwordModalOpen, setPasswordModalOpen] = useState(false)
   const hideTimerRef = useRef<number | null>(null)
   const headerRef = useRef<HTMLElement | null>(null)
@@ -41,6 +60,7 @@ export function Layout() {
     hideTimerRef.current = window.setTimeout(() => {
       if (headerRef.current?.contains(document.activeElement)) return
       setNavVisible(false)
+      setOpenMenu(null)
     }, 360)
   }
 
@@ -68,6 +88,7 @@ export function Layout() {
 
   // Return to UI panel when user switches routes after initial launch (preserving direct-hall entry)
   useEffect(() => {
+    setOpenMenu(null)
     const prev = prevPathRef.current
     prevPathRef.current = location.pathname
     if (prev === null || prev === '/' || prev === location.pathname) {
@@ -99,11 +120,29 @@ export function Layout() {
   }
 
   const navLinkClass = (active: boolean) =>
-    `inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-medium transition ${
+    `inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-medium transition ${
       active
         ? 'bg-gradient-to-r from-[#d6336c]/15 to-[#f472b6]/15 text-[#9d174d] ring-1 ring-[#c59b48]/45 shadow-sm'
-        : 'text-[#5e3646] hover:bg-rose-100/60 hover:text-[#3d1e2b]'
+        : 'text-[#4e2d3b] hover:bg-rose-100/60 hover:text-[#3d1e2b]'
     }`
+
+  const dropdownItemClass = (active: boolean) =>
+    `flex items-center gap-2.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-medium transition ${
+      active
+        ? 'bg-[#fceef3] text-[#9d174d] font-semibold'
+        : 'text-[#4e2d3b] hover:bg-rose-50 hover:text-[#3d1e2b]'
+    }`
+
+  const isLibraryActive =
+    location.pathname.startsWith('/library') || location.pathname.startsWith('/papers')
+  const isGraphActive =
+    location.pathname.startsWith('/nebula') || location.pathname.startsWith('/collision')
+  const isExploreActive =
+    location.pathname.startsWith('/discovery') ||
+    location.pathname.startsWith('/taste') ||
+    location.pathname === '/onboarding'
+  const isSettingsActive =
+    location.pathname.startsWith('/settings') || location.pathname.startsWith('/integrations')
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -117,8 +156,8 @@ export function Layout() {
           type="button"
           onClick={showNav}
           aria-label={t('nav.navHandle')}
-          className={`inline-flex items-center gap-1.5 rounded-b-xl border border-t-0 border-[#c59b48]/45 bg-[#fffcf9]/85 backdrop-blur-md px-3.5 py-0.5 text-[10px] font-medium text-[#7d5a68] shadow-sm transition-all duration-300 ${
-            navVisible ? 'opacity-0 -translate-y-full pointer-events-none' : 'opacity-80 hover:opacity-100 hover:text-[#d6336c]'
+          className={`inline-flex items-center gap-1.5 rounded-b-xl border border-t-0 border-[#c59b48]/45 bg-[#fffcf9]/90 backdrop-blur-md px-3.5 py-0.5 text-[10px] font-medium text-[#7d5a68] shadow-sm transition-all duration-300 ${
+            navVisible ? 'opacity-0 -translate-y-full pointer-events-none' : 'opacity-85 hover:opacity-100 hover:text-[#d6336c]'
           }`}
         >
           <Sparkles className="h-2.5 w-2.5 text-[#c59b48]" />
@@ -127,7 +166,7 @@ export function Layout() {
         </button>
       </div>
 
-      {/* Auto-Hiding Top Navigation Bar */}
+      {/* Auto-Hiding Top Navigation Bar (Compact 4-Group Architecture) */}
       <header
         ref={headerRef}
         data-spatial-hud="true"
@@ -135,95 +174,189 @@ export function Layout() {
         onMouseLeave={scheduleHideNav}
         onFocus={showNav}
         onBlur={scheduleHideNav}
-        className={`fixed top-0 inset-x-0 z-50 border-b border-[#c59b48]/35 bg-[#fffcf9]/92 backdrop-blur-xl shadow-lg shadow-rose-900/10 transition-all duration-300 ${
+        className={`fixed top-0 inset-x-0 z-50 border-b border-[#c59b48]/35 bg-[#fffcf9]/95 backdrop-blur-xl shadow-lg shadow-rose-900/10 transition-all duration-300 ${
           navVisible
             ? 'translate-y-0 opacity-100 pointer-events-auto'
             : '-translate-y-full opacity-0 pointer-events-none'
         }`}
       >
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-6">
-            <Link to="/library" className="flex items-center gap-2.5 text-[#3d1e2b] font-semibold">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 pl-4 sm:pl-6 pr-20">
+          <div className="flex items-center gap-5 min-w-0">
+            <Link to="/library" className="flex items-center gap-2.5 text-[#3d1e2b] font-semibold shrink-0">
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#d6336c] via-[#ec4899] to-[#d4af57] shadow-md shadow-rose-500/25 ring-1 ring-[#c59b48]/40">
                 <Sparkles className="h-4 w-4 text-white" />
               </span>
-              <span className="font-serif-display text-base tracking-tight text-[#4a1226]">
+              <span className="font-serif-display text-base tracking-tight text-[#4a1226] whitespace-nowrap">
                 {t('common.appName')}
               </span>
             </Link>
 
             <nav className="flex items-center gap-1.5">
-              <Link to="/library" className={navLinkClass(location.pathname.startsWith('/library') || location.pathname.startsWith('/papers'))}>
-                <BookOpen className="h-4 w-4" />
-                {t('nav.library')}
+              {/* 1. My Library */}
+              <Link to="/library" className={navLinkClass(isLibraryActive)}>
+                <BookOpen className="h-4 w-4 shrink-0" />
+                <span>{t('nav.library')}</span>
               </Link>
-              <Link to="/nebula" className={navLinkClass(location.pathname.startsWith('/nebula'))}>
-                <Network className="h-4 w-4" />
-                {t('nav.nebula')}
-              </Link>
-              <Link to="/collision" className={navLinkClass(location.pathname.startsWith('/collision'))}>
-                <FlaskConical className="h-4 w-4" />
-                {t('nav.collision')}
-              </Link>
-              <Link to="/discovery" className={navLinkClass(location.pathname.startsWith('/discovery'))}>
-                {discoveryRunning ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-sky-600" />
-                ) : (
-                  <Sparkles className="h-4 w-4" />
+
+              {/* 2. Knowledge Map & Synthesis Lab */}
+              <div
+                className="relative"
+                onMouseEnter={() => setOpenMenu('graph')}
+                onMouseLeave={() => setOpenMenu((m) => (m === 'graph' ? null : m))}
+              >
+                <div className="flex items-center">
+                  <Link to="/nebula" className={navLinkClass(isGraphActive)}>
+                    <Network className="h-4 w-4 shrink-0" />
+                    <span>{t('nav.groupGraph')}</span>
+                    <ChevronDown className="h-3.5 w-3.5 opacity-65" />
+                  </Link>
+                </div>
+                {openMenu === 'graph' && (
+                  <div className="absolute left-0 top-full pt-1.5 z-50">
+                    <div className="w-48 rounded-2xl border border-[#c59b48]/40 bg-[#fffcf9] p-1.5 shadow-2xl space-y-0.5">
+                      <Link to="/nebula" className={dropdownItemClass(location.pathname.startsWith('/nebula'))}>
+                        <Network className="h-3.5 w-3.5 text-[#d6336c]" />
+                        <span>{t('nav.nebula')}</span>
+                      </Link>
+                      <Link to="/collision" className={dropdownItemClass(location.pathname.startsWith('/collision'))}>
+                        <FlaskConical className="h-3.5 w-3.5 text-[#c59b48]" />
+                        <span>{t('nav.collision')}</span>
+                      </Link>
+                    </div>
+                  </div>
                 )}
-                {t('nav.discovery')}
-                {discoveryRunning && (
-                  <span className="ml-0.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-700 border border-sky-300">
-                    {t('nav.searching')}
-                  </span>
+              </div>
+
+              {/* 3. Discovery, Taste & Background */}
+              <div
+                className="relative"
+                onMouseEnter={() => setOpenMenu('explore')}
+                onMouseLeave={() => setOpenMenu((m) => (m === 'explore' ? null : m))}
+              >
+                <Link to="/discovery" className={navLinkClass(isExploreActive)}>
+                  {discoveryRunning ? (
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-600" />
+                  ) : (
+                    <Compass className="h-4 w-4 shrink-0" />
+                  )}
+                  <span>{t('nav.groupExplore')}</span>
+                  {discoveryRunning && (
+                    <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-700 border border-sky-300">
+                      {t('nav.searching')}
+                    </span>
+                  )}
+                  <ChevronDown className="h-3.5 w-3.5 opacity-65" />
+                </Link>
+                {openMenu === 'explore' && (
+                  <div className="absolute left-0 top-full pt-1.5 z-50">
+                    <div className="w-52 rounded-2xl border border-[#c59b48]/40 bg-[#fffcf9] p-1.5 shadow-2xl space-y-0.5">
+                      <Link to="/discovery" className={dropdownItemClass(location.pathname.startsWith('/discovery'))}>
+                        <Sparkles className="h-3.5 w-3.5 text-[#c59b48]" />
+                        <span>{t('nav.discovery')}</span>
+                      </Link>
+                      <Link to="/taste" className={dropdownItemClass(location.pathname.startsWith('/taste'))}>
+                        <Compass className="h-3.5 w-3.5 text-[#d6336c]" />
+                        <span>{t('nav.taste')}</span>
+                      </Link>
+                      <Link to="/onboarding" className={dropdownItemClass(location.pathname === '/onboarding')}>
+                        <BookOpen className="h-3.5 w-3.5 text-sky-600" />
+                        <span>{t('nav.interests')}</span>
+                      </Link>
+                    </div>
+                  </div>
                 )}
-              </Link>
-              <Link to="/taste" className={navLinkClass(location.pathname.startsWith('/taste'))}>
-                <Compass className="h-4 w-4" />
-                {t('nav.taste')}
-              </Link>
-              <Link to="/onboarding" className={navLinkClass(location.pathname === '/onboarding')}>
-                <Compass className="h-4 w-4" />
-                {t('nav.interests')}
-              </Link>
-              <Link to="/settings/models" className={navLinkClass(location.pathname.startsWith('/settings'))}>
-                <Cpu className="h-4 w-4" />
-                {t('nav.aiSettings')}
-              </Link>
+              </div>
+
+              {/* 4. AI Settings & MCP */}
+              <div
+                className="relative"
+                onMouseEnter={() => setOpenMenu('settings')}
+                onMouseLeave={() => setOpenMenu((m) => (m === 'settings' ? null : m))}
+              >
+                <Link to="/settings/models" className={navLinkClass(isSettingsActive)}>
+                  <Cpu className="h-4 w-4 shrink-0" />
+                  <span>{t('nav.aiSettings')}</span>
+                  <ChevronDown className="h-3.5 w-3.5 opacity-65" />
+                </Link>
+                {openMenu === 'settings' && (
+                  <div className="absolute left-0 top-full pt-1.5 z-50">
+                    <div className="w-56 rounded-2xl border border-[#c59b48]/40 bg-[#fffcf9] p-1.5 shadow-2xl space-y-0.5">
+                      <Link
+                        to="/settings/models"
+                        className={dropdownItemClass(location.pathname.startsWith('/settings'))}
+                      >
+                        <Cpu className="h-3.5 w-3.5 text-[#c59b48]" />
+                        <span>{t('nav.settingsApi')}</span>
+                      </Link>
+                      <Link
+                        to="/integrations/mcp"
+                        className={dropdownItemClass(location.pathname.startsWith('/integrations'))}
+                      >
+                        <PlugZap className="h-3.5 w-3.5 text-[#d6336c]" />
+                        <span>{t('nav.settingsMcp')}</span>
+                      </Link>
+                    </div>
+                  </div>
+                )}
+              </div>
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 shrink-0">
             <LocaleSwitcher compact />
 
-            <button
-              onClick={handleExport}
-              disabled={exporting}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[#c59b48]/35 bg-[#fffcf9]/90 px-3 py-1.5 text-xs font-medium text-[#4e2d3b] hover:border-[#d6336c]/45 hover:bg-rose-50/70 transition disabled:opacity-50 shadow-sm"
-              title={t('nav.exportTooltip')}
+            {/* Account & Vault Export Dropdown */}
+            <div
+              className="relative"
+              onMouseEnter={() => setOpenMenu('account')}
+              onMouseLeave={() => setOpenMenu((m) => (m === 'account' ? null : m))}
             >
-              <Download className="h-3.5 w-3.5 text-[#c59b48]" />
-              {exporting ? t('nav.exporting') : t('nav.exportMd')}
-            </button>
-
-            <div className="flex items-center gap-2 pl-2 border-l border-[#c59b48]/30">
               <button
                 type="button"
-                onClick={() => setPasswordModalOpen(true)}
-                className="inline-flex items-center gap-1 rounded-xl border border-[#c59b48]/30 bg-white/80 px-2.5 py-1 text-xs font-medium text-[#5e3646] hover:border-[#d6336c]/45 hover:bg-rose-50 hover:text-[#3d1e2b] transition"
-                title={t('auth.changePasswordTitle')}
+                onClick={() => setOpenMenu((m) => (m === 'account' ? null : 'account'))}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#c59b48]/35 bg-white/90 px-3 py-1.5 text-xs font-medium text-[#3d1e2b] hover:border-[#d6336c]/45 hover:bg-rose-50 transition shadow-sm"
               >
-                <KeyRound className="h-3 w-3 text-[#c59b48]" />
-                <span className="hidden md:inline">{user?.display_name}</span>
-                <span className="text-[10px] text-[#9d174d]">{t('auth.changePasswordBtn')}</span>
+                <UserCircle2 className="h-3.5 w-3.5 text-[#c59b48]" />
+                <span className="max-w-[110px] truncate">{user?.display_name || t('nav.accountMenu')}</span>
+                <ChevronDown className="h-3 w-3 opacity-65" />
               </button>
-              <button
-                onClick={handleLogout}
-                className="rounded-xl p-1.5 text-[#7d5a68] hover:bg-rose-100/70 hover:text-[#881337] transition"
-                title={t('nav.logout')}
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
+
+              {openMenu === 'account' && (
+                <div className="absolute right-0 top-full pt-1.5 z-50">
+                  <div className="w-56 rounded-2xl border border-[#c59b48]/40 bg-[#fffcf9] p-1.5 shadow-2xl space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={handleExport}
+                      disabled={exporting}
+                      title={t('nav.exportTooltip')}
+                      className="w-full flex items-center gap-2.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-medium text-[#4e2d3b] hover:bg-rose-50 hover:text-[#3d1e2b] disabled:opacity-50 transition text-left"
+                    >
+                      <Download className="h-3.5 w-3.5 text-[#c59b48]" />
+                      <span>{exporting ? t('nav.exporting') : t('nav.exportMd')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null)
+                        setPasswordModalOpen(true)
+                      }}
+                      className="w-full flex items-center gap-2.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-medium text-[#4e2d3b] hover:bg-rose-50 hover:text-[#3d1e2b] transition text-left"
+                    >
+                      <KeyRound className="h-3.5 w-3.5 text-[#9d174d]" />
+                      <span>{t('auth.changePasswordTitle')}</span>
+                    </button>
+                    <div className="my-1 border-t border-[#c59b48]/20" />
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="w-full flex items-center gap-2.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 transition text-left"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>{t('nav.logout')}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
