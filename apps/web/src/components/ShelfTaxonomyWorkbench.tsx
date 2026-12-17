@@ -216,7 +216,7 @@ export function ShelfTaxonomyWorkbench() {
             </span>
             <div>
               <h2 className="font-serif-display text-lg font-bold text-[#3b2110]">
-                {isEn ? 'Bookshelf Classification Workbench' : '藏書分類臺 · 自動歸類工坊'}
+                {isEn ? 'Sorting Hat · Auto-Shelving Workbench' : '藏書分類帽 · 自動歸類工坊'}
               </h2>
               <p className="text-xs text-[#6f4b32]">
                 {isEn

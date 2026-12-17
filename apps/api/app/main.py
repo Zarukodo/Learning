@@ -13,6 +13,7 @@ from app.core.config import resolve_web_dist_dir, settings
 from app.core.database import init_db
 from app.routers import (
     auth,
+    boards,
     collision,
     discovery,
     events,
@@ -80,6 +81,7 @@ app.include_router(taste.router)
 app.include_router(nebula.router)
 app.include_router(collision.router)
 app.include_router(mcp_integrations.router)
+app.include_router(boards.router)
 
 app.add_route("/mcp", mcp_http_asgi_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)
 app.add_route("/mcp/", mcp_http_asgi_app, methods=["GET", "POST", "DELETE"], include_in_schema=False)

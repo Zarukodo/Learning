@@ -14,6 +14,7 @@ import {
   LogOut,
   Network,
   PlugZap,
+  Presentation,
   Sparkles,
   UserCircle2,
 } from 'lucide-react'
@@ -98,6 +99,7 @@ export function Layout() {
       return
     }
     setExploreMode(false)
+    useSpatialStore.getState().setLibrarianOpen(false)
   }, [location.pathname, setExploreMode])
 
   const handleLogout = () => {
@@ -138,6 +140,7 @@ export function Layout() {
 
   const isLibraryActive =
     location.pathname.startsWith('/library') || location.pathname.startsWith('/papers')
+  const isOrganizeActive = location.pathname.startsWith('/organize')
   const isGraphActive =
     location.pathname.startsWith('/nebula') || location.pathname.startsWith('/collision')
   const isExploreActive =
@@ -199,6 +202,12 @@ export function Layout() {
               <Link to="/library" className={navLinkClass(isLibraryActive)}>
                 <BookOpen className="h-4 w-4 shrink-0" />
                 <span>{t('nav.library')}</span>
+              </Link>
+
+              {/* 1b. Organize Knowledge (Glass Whiteboard) */}
+              <Link to="/organize" className={navLinkClass(isOrganizeActive)}>
+                <Presentation className="h-4 w-4 shrink-0" />
+                <span>{t('nav.organize')}</span>
               </Link>
 
               {/* 2. Knowledge Map & Synthesis Lab */}
@@ -395,6 +404,7 @@ export function Layout() {
           type="button"
           onClick={() => {
             const entering = !exploreMode
+            useSpatialStore.getState().setLibrarianOpen(false)
             toggleExploreMode()
             if (entering) {
               window.dispatchEvent(new Event('spatial:request-look-lock'))

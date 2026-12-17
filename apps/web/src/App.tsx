@@ -12,6 +12,8 @@ import { TastePage } from './features/discovery/TastePage'
 import { LibraryPage } from './features/library/LibraryPage'
 import { NebulaPage } from './features/nebula/NebulaPage'
 import { OnboardingPage } from './features/onboarding/OnboardingPage'
+import { LibrarianDrawer } from './features/organize/LibrarianDrawer'
+import { OrganizePage } from './features/organize/OrganizePage'
 import { ReaderPage } from './features/reader/ReaderPage'
 import { ModelSettingsPage } from './features/settings/ModelSettingsPage'
 import { useAuthStore } from './stores/authStore'
@@ -24,6 +26,7 @@ function resolveSceneMode(pathname: string): LibrarySceneMode {
   if (pathname.startsWith('/auth')) return 'auth'
   if (pathname === '/onboarding') return 'onboarding'
   if (pathname.startsWith('/papers')) return 'reader'
+  if (pathname.startsWith('/organize')) return 'organize'
   if (pathname.startsWith('/discovery')) return 'discovery'
   if (pathname.startsWith('/nebula')) return 'nebula'
   if (pathname.startsWith('/collision')) return 'collision'
@@ -42,6 +45,7 @@ function SpatialBackdrop() {
     pointerLocked,
     tutorialOpen,
     taxonomyOpen,
+    librarianOpen,
     exitDoorStep,
     nearLadderPrompt,
     hoveredTarget,
@@ -52,6 +56,7 @@ function SpatialBackdrop() {
     setLastPaperId,
     setInspectedCatalogItem,
     setTaxonomyOpen,
+    setLibrarianOpen,
     setExitDoorStep,
     setSaveToast,
     refreshShelves,
@@ -165,6 +170,7 @@ function SpatialBackdrop() {
         onOpenPaper={(paperId) => navigate(`/papers/${paperId}`)}
         onInspectCatalogItem={(item) => setInspectedCatalogItem(item)}
         onOpenTaxonomy={() => setTaxonomyOpen(true)}
+        onOpenLibrarian={() => setLibrarianOpen(true)}
         onOpenExitDoor={() => setExitDoorStep('leave')}
       />
 
@@ -209,8 +215,15 @@ function SpatialBackdrop() {
       {/* Custom Bookshelf Classification Workbench */}
       <ShelfTaxonomyWorkbench />
 
+      {/* Standby AI Librarian Drawer (always mounted outside <main> so it works on all routes & in 3D Hall) */}
+      <LibrarianDrawer
+        open={librarianOpen}
+        onClose={() => setLibrarianOpen(false)}
+        onPinnedToBoard={() => window.dispatchEvent(new Event('boards:refresh'))}
+      />
+
       {/* Projected 3D Hover Tooltip (Stations / User Books / Exploration Pool Books) */}
-      {hoveredTarget && exploreMode && !tutorialOpen && !taxonomyOpen && !inspectedCatalogItem && !exitDoorStep && (
+      {hoveredTarget && exploreMode && !tutorialOpen && !taxonomyOpen && !librarianOpen && !inspectedCatalogItem && !exitDoorStep && (
         <div
           style={{
             left: Math.min(window.innerWidth - 150, Math.max(150, hoveredTarget.x)),
@@ -601,6 +614,7 @@ export default function App() {
           <Route element={<ProtectedApp />}>
             <Route path="/onboarding" element={<OnboardingPage />} />
             <Route path="/library" element={<LibraryPage />} />
+            <Route path="/organize" element={<OrganizePage />} />
             <Route path="/nebula" element={<NebulaPage />} />
             <Route path="/collision" element={<CollisionPage />} />
             <Route path="/discovery" element={<DiscoveryPage />} />

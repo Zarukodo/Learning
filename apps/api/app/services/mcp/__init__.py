@@ -27,6 +27,8 @@ from app.services.mcp.workspace_service import (
 )
 from app.services.mcp.brain_service import (
     consult_academic_brain,
+    get_active_board_guide,
+    get_boards_list_for_mcp,
     get_insights_list,
     get_library_index,
     get_nebula_neighbors,
@@ -34,8 +36,10 @@ from app.services.mcp.brain_service import (
     get_paper_multiscale,
     get_paper_skeleton,
     get_taste_profile,
+    request_librarian_supplement_via_mcp,
     save_insight_card_via_mcp,
     search_papers_by_problem_structure,
+    submit_to_return_inbox_via_mcp,
 )
 
 __all__ = [
@@ -63,6 +67,8 @@ __all__ = [
     "clear_workspace_contexts",
     "format_active_workspace_context",
     "get_library_index",
+    "get_active_board_guide",
+    "get_boards_list_for_mcp",
     "get_paper_multiscale",
     "get_paper_skeleton",
     "get_nebula_neighbors",
@@ -72,4 +78,6 @@ __all__ = [
     "get_paper_details_and_notes",
     "consult_academic_brain",
     "save_insight_card_via_mcp",
+    "request_librarian_supplement_via_mcp",
+    "submit_to_return_inbox_via_mcp",
 ]

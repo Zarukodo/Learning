@@ -173,24 +173,30 @@ export function SpatialTutorialOrb() {
                     </span>
                   </button>
 
-                  {/* Hearth & Center Manor Landmarks */}
+                  {/* Hearth & Flanking Manor Landmarks (Clear Center Aisle) */}
                   <div className="absolute left-1/2 top-2 -translate-x-1/2 rounded-lg border border-amber-500/45 bg-amber-50/90 px-2.5 py-0.5 text-[10px] font-semibold text-amber-900">
                     🔥 {isEn ? 'Hearth' : '壁爐'}
                   </div>
                   <div className="absolute left-1/2 top-11 -translate-x-1/2 rounded-full border border-[#c59b48]/50 bg-[#fffaf0] px-2.5 py-0.5 text-[10px] font-semibold text-[#9a6b1b]">
                     🗺️ {isEn ? 'Taste Map' : '品味地圖'}
                   </div>
-                  <div className="absolute left-16 top-[44%] -translate-y-1/2 rounded-lg border border-[#c59b48]/45 bg-[#fceef3] px-2 py-1 text-[10px] font-semibold text-[#5b1831]">
-                    🪑 {isEn ? 'Desk' : '書桌'}
-                  </div>
-                  <div className="absolute right-16 top-[48%] -translate-y-1/2 rounded-lg border border-[#c59b48]/40 bg-white px-2 py-1 text-[10px] font-medium text-[#4e2d3b]">
+                  <div className="absolute right-16 top-[27%] rounded-lg border border-[#c59b48]/40 bg-white px-2 py-1 text-[10px] font-medium text-[#4e2d3b]">
                     🧭 {isEn ? 'Compass' : '品味羅盤'}
                   </div>
-                  <div className="absolute left-16 bottom-12 rounded-lg border border-[#c59b48]/40 bg-white px-2 py-1 text-[10px] font-medium text-[#4e2d3b]">
+                  <div className="absolute left-16 top-[54%] -translate-y-1/2 rounded-lg border border-[#c59b48]/45 bg-[#fceef3] px-2 py-1 text-[10px] font-semibold text-[#5b1831]">
+                    🪑 {isEn ? 'Desk' : '書桌'}
+                  </div>
+                  <div className="absolute right-16 top-[54%] -translate-y-1/2 rounded-lg border border-[#c59b48]/55 bg-[#fbf6ec] px-2 py-1 text-[10px] font-semibold text-[#6b3f1c]">
+                    🎩 {isEn ? 'Sorting Hat' : '藏書分類帽'}
+                  </div>
+                  <div className="absolute left-16 bottom-4 rounded-lg border border-[#c59b48]/40 bg-white px-2 py-1 text-[10px] font-medium text-[#4e2d3b]">
                     ⚙️ {isEn ? 'Workbench' : '工作臺'}
                   </div>
-                  <div className="absolute left-1/2 bottom-3 -translate-x-1/2 rounded-lg border border-[#c59b48]/55 bg-[#fbf6ec] px-2.5 py-1 text-[10px] font-semibold text-[#6b3f1c]">
-                    🗂️ {isEn ? 'Classification' : '藏書分類臺'}
+                  <div className="absolute right-16 bottom-4 rounded-lg border border-rose-300 bg-[#fff8fa] px-2 py-1 text-[10px] font-semibold text-[#9d174d]">
+                    🪟 {isEn ? 'Organize' : '整理知識'}
+                  </div>
+                  <div className="absolute left-1/2 top-[62%] -translate-x-1/2 rounded-full border border-[#c59b48]/50 bg-[#fffaf0] px-2 py-0.5 text-[9px] font-medium text-[#6b3f1c]">
+                    🤖 {isEn ? 'Librarian (Roaming)' : '管理員（中庭漫步）'}
                   </div>
 
                   {/* Walkable & Jumpable Player Dot */}
@@ -318,12 +324,16 @@ export function SpatialTutorialOrb() {
 
                 <div className="rounded-xl border border-[#c59b48]/30 bg-white p-3 space-y-1.5">
                   <div className="font-semibold text-[#3d1e2b]">
-                    {isEn ? '5 Interactive Hall Stations' : '大廳五大互動設施'}
+                    {isEn ? 'Interactive Hall Stations' : '大廳互動設施與助手'}
                   </div>
                   <ul className="space-y-1 text-[11px] text-[#5e3646]">
                     <li className="flex items-center gap-1.5">
                       <BookOpen className="h-3 w-3 text-[#be185d]" />
                       <strong>{t('nav.stationDeskTitle')}</strong>：{t('nav.stationDeskSub')}
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <Sparkles className="h-3 w-3 text-[#d6336c]" />
+                      <strong>{t('nav.stationOrganizeTitle')}</strong>：{t('nav.stationOrganizeSub')}
                     </li>
                     <li className="flex items-center gap-1.5">
                       <Wrench className="h-3 w-3 text-[#c59b48]" />
@@ -340,6 +350,10 @@ export function SpatialTutorialOrb() {
                     <li className="flex items-center gap-1.5">
                       <FolderKanban className="h-3 w-3 text-[#8c5628]" />
                       <strong>{t('nav.stationTaxonomyTitle')}</strong>：{t('nav.stationTaxonomySub')}
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <Sparkles className="h-3 w-3 text-[#6b252b]" />
+                      <strong>{t('nav.stationLibrarianTitle')}</strong>：{t('nav.stationLibrarianSub')}
                     </li>
                   </ul>
                 </div>

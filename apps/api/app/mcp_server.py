@@ -29,6 +29,8 @@ from app.services.mcp import (
     authenticate_mcp_token,
     check_rate_limit,
     consult_academic_brain,
+    get_active_board_guide,
+    get_boards_list_for_mcp,
     get_effective_mcp_prefs,
     get_insights_list,
     get_library_index,
@@ -38,9 +40,11 @@ from app.services.mcp import (
     get_paper_skeleton,
     get_taste_profile,
     record_audit_log,
+    request_librarian_supplement_via_mcp,
     require_scope,
     save_insight_card_via_mcp,
     search_papers_by_problem_structure,
+    submit_to_return_inbox_via_mcp,
     sync_workspace_context,
 )
 
@@ -101,6 +105,18 @@ def create_mcp_server() -> Server:
     async def handle_list_resources() -> list[types.Resource]:
         return [
             types.Resource(
+                uri="nebula://board/active",
+                name="Active Knowledge Whiteboard Briefing",
+                description="取得目前活躍玻璃白板（「整理知識」）的導覽地圖、角色標籤、交辦備註與透明簡報包",
+                mimeType="application/json",
+            ),
+            types.Resource(
+                uri="nebula://boards/list",
+                name="Knowledge Boards List",
+                description="取得使用者的所有整理知識任務白板清單",
+                mimeType="application/json",
+            ),
+            types.Resource(
                 uri="nebula://library/index",
                 name="Personal Library Index",
                 description="個人文獻庫索引（含標題、領域、進度 stardust/star/transformed、一句話摘要與建立時間）",
@@ -159,7 +175,11 @@ def create_mcp_server() -> Server:
                 prefs = await _get_prefs(db, principal.user_id)
                 await check_rate_limit(db, principal, prefs, is_deep_consult=False)
 
-                if uri_str == "nebula://library/index":
+                if uri_str == "nebula://board/active":
+                    payload = await get_active_board_guide(db, principal.user_id)
+                elif uri_str == "nebula://boards/list":
+                    payload = await get_boards_list_for_mcp(db, principal.user_id)
+                elif uri_str == "nebula://library/index":
                     payload = await get_library_index(db, principal.user_id)
                 elif uri_str == "nebula://insights/list":
                     payload = await get_insights_list(db, principal.user_id)
@@ -177,6 +197,44 @@ def create_mcp_server() -> Server:
                     pid = m.group(1)
                     ref_ids = [pid]
                     payload = await get_nebula_neighbors(db, principal.user_id, pid)
+                elif name == "request_librarian_supplement":
+                    require_scope(principal, "read:library")
+                    await check_rate_limit(db, principal, prefs, is_deep_consult=False)
+                    gap = str(arguments.get("gap_description") or "").strip()
+                    summary = f"librarian_supplement: {gap[:220]}"
+                    can_write = "write:insights" in set(principal.scopes or [])
+                    res = await request_librarian_supplement_via_mcp(
+                        db,
+                        principal.user_id,
+                        gap_description=gap,
+                        top_k=int(arguments.get("top_k", 3) or 3),
+                        save_to_inbox=bool(arguments.get("save_to_inbox", True)),
+                        can_write=can_write,
+                    )
+                    ref_ids = [
+                        str(c.get("paper_id"))
+                        for c in res.get("candidates", [])
+                        if c.get("paper_id")
+                    ]
+
+                elif name == "submit_to_return_inbox":
+                    require_scope(principal, "write:insights")
+                    await check_rate_limit(db, principal, prefs, is_deep_consult=False)
+                    title = str(arguments.get("title") or "").strip()
+                    src_ids = [str(x) for x in (arguments.get("source_paper_ids") or []) if x]
+                    ref_ids = src_ids
+                    summary = f"inbox_submit: {title[:220]}"
+                    res = await submit_to_return_inbox_via_mcp(
+                        db,
+                        principal.user_id,
+                        title=title,
+                        content_md=str(arguments.get("content_md") or ""),
+                        entry_type=str(arguments.get("entry_type") or "insight_draft"),
+                        source_paper_ids=src_ids,
+                        board_id=arguments.get("board_id"),
+                        source_agent=str(arguments.get("source_agent") or client_name or "external_agent"),
+                    )
+
                 else:
                     raise McpNotFoundError(f"Unknown resource URI: {uri_str}")
 
@@ -250,6 +308,11 @@ def create_mcp_server() -> Server:
                             "type": ["boolean", "null"],
                             "description": "可選是否連同搜尋公共探索池（未指定時依使用者 MCP 設定決定）",
                         },
+                        "scope": {
+                            "type": ["string", "null"],
+                            "enum": ["auto", "active_board", "full_library", None],
+                            "description": "檢索範圍：auto（有活躍白板時優先鎖定白板切片）/ active_board / full_library",
+                        },
                     },
                     "required": ["problem_description"],
                 },
@@ -292,6 +355,11 @@ def create_mcp_server() -> Server:
                             "type": ["string", "null"],
                             "enum": ["retrieval_only", "deep_consult", None],
                             "description": "諮詢模式（未指定時使用使用者預設偏好）",
+                        },
+                        "scope": {
+                            "type": ["string", "null"],
+                            "enum": ["auto", "active_board", "full_library", None],
+                            "description": "文獻範圍：auto（有活躍白板時優先鎖定白板切片）/ active_board / full_library",
                         },
                     },
                     "required": ["project_context", "question"],
@@ -342,6 +410,55 @@ def create_mcp_server() -> Server:
                     "required": ["project_name"],
                 },
             ),
+            types.Tool(
+                name="request_librarian_supplement",
+                description="當目前活躍白板上的文獻不足以解決問題時，向待命中的 AI 圖書管理員請求從完整個人書庫搜尋補書候選，並可選擇先暫存進歸還收件匣待使用者確認。",
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "gap_description": {
+                            "type": "string",
+                            "description": "目前白板缺少哪方面的理論、方法或反方證據",
+                        },
+                        "top_k": {
+                            "type": "integer",
+                            "default": 3,
+                            "minimum": 1,
+                            "maximum": 8,
+                        },
+                        "save_to_inbox": {
+                            "type": "boolean",
+                            "default": True,
+                            "description": "是否將候選補書建議送入歸還收件匣待使用者拍板",
+                        },
+                    },
+                    "required": ["gap_description"],
+                },
+            ),
+            types.Tool(
+                name="submit_to_return_inbox",
+                description="將外部協作產出的新洞見草稿、延伸問題或筆記建議先送入「歸還待審收件匣」，經使用者審核確認後才正式寫入知識星圖或筆記。",
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "description": "待審項目名稱"},
+                        "content_md": {"type": "string", "description": "Markdown 格式內容"},
+                        "entry_type": {
+                            "type": "string",
+                            "enum": ["insight_draft", "paper_note", "supplement_suggestion", "open_question"],
+                            "default": "insight_draft",
+                        },
+                        "source_paper_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "default": [],
+                        },
+                        "board_id": {"type": ["string", "null"], "default": None},
+                        "source_agent": {"type": "string", "default": "external_agent"},
+                    },
+                    "required": ["title", "content_md"],
+                },
+            ),
         ]
 
     @server.call_tool()
@@ -373,6 +490,7 @@ def create_mcp_server() -> Server:
                         lifecycle_filter=arguments.get("lifecycle_filter"),
                         top_k=int(arguments.get("top_k", 5) or 5),
                         include_catalog=arguments.get("include_catalog"),
+                        scope=arguments.get("scope"),
                     )
                     ref_ids = [
                         r["paper_id"]
@@ -423,6 +541,7 @@ def create_mcp_server() -> Server:
                         question=q,
                         referenced_paper_ids=arguments.get("referenced_paper_ids"),
                         mode=eff_mode,
+                        scope=arguments.get("scope"),
                     )
                     ref_ids = list(res.get("referenced_paper_ids") or [])
                     tokens_used = int(res.get("tokens_used") or 0)
@@ -466,6 +585,44 @@ def create_mcp_server() -> Server:
                         "is_active": ctx.is_active,
                         "updated_at": ctx.updated_at.isoformat() if ctx.updated_at else None,
                     }
+
+                elif name == "request_librarian_supplement":
+                    require_scope(principal, "read:library")
+                    await check_rate_limit(db, principal, prefs, is_deep_consult=False)
+                    gap = str(arguments.get("gap_description") or "").strip()
+                    summary = f"librarian_supplement: {gap[:220]}"
+                    can_write = "write:insights" in set(principal.scopes or [])
+                    res = await request_librarian_supplement_via_mcp(
+                        db,
+                        principal.user_id,
+                        gap_description=gap,
+                        top_k=int(arguments.get("top_k", 3) or 3),
+                        save_to_inbox=bool(arguments.get("save_to_inbox", True)),
+                        can_write=can_write,
+                    )
+                    ref_ids = [
+                        str(c.get("paper_id"))
+                        for c in res.get("candidates", [])
+                        if c.get("paper_id")
+                    ]
+
+                elif name == "submit_to_return_inbox":
+                    require_scope(principal, "write:insights")
+                    await check_rate_limit(db, principal, prefs, is_deep_consult=False)
+                    title = str(arguments.get("title") or "").strip()
+                    src_ids = [str(x) for x in (arguments.get("source_paper_ids") or []) if x]
+                    ref_ids = src_ids
+                    summary = f"inbox_submit: {title[:220]}"
+                    res = await submit_to_return_inbox_via_mcp(
+                        db,
+                        principal.user_id,
+                        title=title,
+                        content_md=str(arguments.get("content_md") or ""),
+                        entry_type=str(arguments.get("entry_type") or "insight_draft"),
+                        source_paper_ids=src_ids,
+                        board_id=arguments.get("board_id"),
+                        source_agent=str(arguments.get("source_agent") or client_name or "external_agent"),
+                    )
 
                 else:
                     raise ValueError(f"Unknown tool: {name}")
@@ -539,6 +696,17 @@ def create_mcp_server() -> Server:
                     ),
                 ],
             ),
+            types.Prompt(
+                name="research_with_active_board",
+                description="引導外部助手先讀取活躍玻璃白板（nebula://board/active），依角色標籤嚴謹協作，不足時請管理員補書，最後將結論送入歸還收件匣。",
+                arguments=[
+                    types.PromptArgument(
+                        name="task_goal",
+                        description="本次研究／寫作／學習想達成的目標",
+                        required=True,
+                    ),
+                ],
+            ),
         ]
 
     @server.get_prompt()
@@ -578,6 +746,24 @@ def create_mcp_server() -> Server:
             )
             return types.GetPromptResult(
                 description="Translate paper mechanisms into an engineering implementation plan",
+                messages=[
+                    types.PromptMessage(
+                        role="user",
+                        content=types.TextContent(type="text", text=msg),
+                    )
+                ],
+            )
+        if name == "research_with_active_board":
+            goal = args.get("task_goal", "(未提供目標)")
+            msg = (
+                f"請以「整理知識」活躍玻璃白板為邊界協助完成以下任務：{goal}\n"
+                f"1. 先讀取 `nebula://board/active` 取得使用者精選的局部文獻清單、借閱角色標籤（核心基準／反方檢核／跨領域借鏡／僅用筆記）與交辦備註。\n"
+                f"2. 若需查閱某篇的細節原文，呼叫 `get_paper_details_and_notes` 按需鑽探，嚴禁自行捏造未記載的數據或假設。\n"
+                f"3. 若白板上的資料不足以回答某項關鍵缺口，請呼叫 `request_librarian_supplement` 向 AI 圖書管理員請求補書候選。\n"
+                f"4. 討論產出的新洞見或筆記草稿，請優先呼叫 `submit_to_return_inbox` 送入待審收件匣讓使用者確認。"
+            )
+            return types.GetPromptResult(
+                description="Collaborate strictly within the user's active Glass Whiteboard slice",
                 messages=[
                     types.PromptMessage(
                         role="user",

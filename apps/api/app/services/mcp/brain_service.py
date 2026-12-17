@@ -391,6 +391,61 @@ async def _embed_query_texts(
     return q_str_vec, str_model_key, q_dom_vec, dom_model_key
 
 
+async def _resolve_active_board_scope(
+    db: AsyncSession,
+    user_id: str,
+    scope: str | None,
+) -> tuple[str, str | None, str | None, list[str]]:
+    """Resolve active-board scoping cleanly without breaking full-library fallback."""
+    from app.services.boards.board_service import get_active_board, resolve_board_paper_ids
+
+    eff = scope if scope in ("auto", "active_board", "full_library") else "auto"
+    if eff == "full_library":
+        return "full_library", None, None, []
+
+    active = await get_active_board(db, user_id)
+    if active is None:
+        return "full_library", None, None, []
+
+    board_pids = await resolve_board_paper_ids(db, user_id, active.id, included_only=True)
+    if eff == "active_board":
+        return "active_board", active.id, active.title, board_pids
+    if board_pids:
+        return "active_board", active.id, active.title, board_pids
+    return "full_library", active.id, active.title, []
+
+
+async def get_active_board_guide(db: AsyncSession, user_id: str) -> dict[str, Any]:
+    from app.services.boards.board_service import compile_board_briefing, get_active_board
+
+    active = await get_active_board(db, user_id)
+    if active is None:
+        return {
+            "has_active_board": False,
+            "message": "No active knowledge board set. Currently operating in full_library mode.",
+        }
+    briefing = await compile_board_briefing(db, user_id, active.id)
+    return {
+        "has_active_board": True,
+        "board_id": briefing["board_id"],
+        "title": briefing["title"],
+        "briefing_lens": briefing["briefing_lens"],
+        "handoff_note": briefing["handoff_note"],
+        "included_count": briefing["included_count"],
+        "total_chars": briefing["total_chars"],
+        "estimated_tokens": briefing["estimated_tokens"],
+        "progressive_guide_map": briefing["progressive_guide_map"],
+        "briefing_md": briefing["briefing_md"],
+    }
+
+
+async def get_boards_list_for_mcp(db: AsyncSession, user_id: str) -> dict[str, Any]:
+    from app.services.boards.board_service import list_boards
+
+    boards = await list_boards(db, user_id)
+    return {"total": len(boards), "boards": boards}
+
+
 async def search_papers_by_problem_structure(
     db: AsyncSession,
     user_id: str,
@@ -400,6 +455,7 @@ async def search_papers_by_problem_structure(
     lifecycle_filter: list[str] | None = None,
     top_k: int = 5,
     include_catalog: bool | None = None,
+    scope: str | None = None,
 ) -> dict[str, Any]:
     profile = await _get_user_profile(db, user_id)
     mcp_prefs = get_effective_mcp_prefs(profile)
@@ -411,17 +467,32 @@ async def search_papers_by_problem_structure(
     else:
         effective_catalog = bool(include_catalog)
 
+    scope_used, active_board_id, active_board_title, board_pids = (
+        await _resolve_active_board_scope(db, user_id, scope)
+    )
+
     k = max(1, min(20, int(top_k or 5)))
     q_str_vec, str_model_key, q_dom_vec, dom_model_key = await _embed_query_texts(
         db, user_id, profile, problem_description
     )
 
     stmt = select(Paper).where(Paper.user_id == user_id)
-    if lifecycle_filter:
-        clean_stages = [str(s).strip() for s in lifecycle_filter if str(s).strip()]
-        if clean_stages:
-            stmt = stmt.where(Paper.lifecycle_stage.in_(clean_stages))
-    user_papers = list((await db.execute(stmt)).scalars().all())
+    if scope_used == "active_board":
+        if not board_pids:
+            user_papers = []
+        else:
+            stmt = stmt.where(Paper.id.in_(board_pids))
+            if lifecycle_filter:
+                clean_stages = [str(s).strip() for s in lifecycle_filter if str(s).strip()]
+                if clean_stages:
+                    stmt = stmt.where(Paper.lifecycle_stage.in_(clean_stages))
+            user_papers = list((await db.execute(stmt)).scalars().all())
+    else:
+        if lifecycle_filter:
+            clean_stages = [str(s).strip() for s in lifecycle_filter if str(s).strip()]
+            if clean_stages:
+                stmt = stmt.where(Paper.lifecycle_stage.in_(clean_stages))
+        user_papers = list((await db.execute(stmt)).scalars().all())
 
     paper_ids = [p.id for p in user_papers]
     skeletons_by_id: dict[str, PaperSkeleton] = {}
@@ -569,6 +640,9 @@ async def search_papers_by_problem_structure(
     results = candidates[:k]
     return {
         "query": problem_description,
+        "scope_used": scope_used,
+        "active_board_id": active_board_id,
+        "active_board_title": active_board_title,
         "include_catalog_used": effective_catalog,
         "allow_catalog_search": bool(mcp_prefs["allow_catalog_search"]),
         "cross_domain_only": cross_domain_only,
@@ -649,11 +723,16 @@ async def consult_academic_brain(
     question: str,
     referenced_paper_ids: list[str] | None = None,
     mode: str | None = None,
+    scope: str | None = None,
 ) -> dict[str, Any]:
     profile = await _get_user_profile(db, user_id)
     mcp_prefs = get_effective_mcp_prefs(profile)
     effective_mode = mode if mode in ("retrieval_only", "deep_consult") else mcp_prefs["default_consult_mode"]
     max_chars = int(mcp_prefs.get("max_context_chars", 24000))
+
+    scope_used, active_board_id, active_board_title, board_pids = (
+        await _resolve_active_board_scope(db, user_id, scope)
+    )
 
     target_paper_ids: list[str] = []
     if referenced_paper_ids:
@@ -672,8 +751,11 @@ async def consult_academic_brain(
             cross_domain_only=False,
             top_k=5,
             include_catalog=False,
+            scope=scope,
         )
         target_paper_ids = [r["paper_id"] for r in search_res["results"] if r.get("source") == "personal_library"]
+        if not target_paper_ids and scope_used == "active_board" and board_pids:
+            target_paper_ids = board_pids[:5]
 
     evidence_packs: list[dict[str, Any]] = []
     char_budget = max_chars
@@ -733,6 +815,9 @@ async def consult_academic_brain(
     if effective_mode == "retrieval_only":
         return {
             "mode": "retrieval_only",
+            "scope_used": scope_used,
+            "active_board_id": active_board_id,
+            "active_board_title": active_board_title,
             "tokens_used": 0,
             "model_used": None,
             "referenced_paper_ids": target_paper_ids,
@@ -821,6 +906,9 @@ async def consult_academic_brain(
     tokens_used = int(res.input_tokens or 0) + int(res.output_tokens or 0)
     return {
         "mode": "deep_consult",
+        "scope_used": scope_used,
+        "active_board_id": active_board_id,
+        "active_board_title": active_board_title,
         "tokens_used": tokens_used,
         "model_used": f"{res.provider}/{res.model}",
         "referenced_paper_ids": target_paper_ids,
@@ -867,3 +955,105 @@ async def save_insight_card_via_mcp(
         source_paper_ids=source_paper_ids or [],
     )
     return _json_safe(created)
+
+
+async def request_librarian_supplement_via_mcp(
+    db: AsyncSession,
+    user_id: str,
+    *,
+    gap_description: str,
+    top_k: int = 3,
+    save_to_inbox: bool = True,
+    can_write: bool = False,
+) -> dict[str, Any]:
+    """External agent asks the standby AI Librarian to search the full personal library beyond the active board."""
+    from app.services.boards.board_service import (
+        create_inbox_item,
+        get_active_board,
+        resolve_board_paper_ids,
+    )
+
+    active = await get_active_board(db, user_id)
+    exclude_ids: set[str] = set()
+    if active:
+        exclude_ids = set(
+            await resolve_board_paper_ids(db, user_id, active.id, included_only=False)
+        )
+
+    k = max(1, min(8, int(top_k or 3)))
+    search_res = await search_papers_by_problem_structure(
+        db,
+        user_id,
+        problem_description=gap_description,
+        cross_domain_only=False,
+        top_k=k + len(exclude_ids) + 3,
+        include_catalog=False,
+        scope="full_library",
+    )
+
+    candidates = []
+    for r in search_res.get("results", []):
+        pid = r.get("paper_id")
+        if not pid or pid in exclude_ids:
+            continue
+        candidates.append(r)
+        if len(candidates) >= k:
+            break
+
+    staged_inbox_ids: list[str] = []
+    if save_to_inbox and can_write and candidates:
+        for c in candidates:
+            entry = await create_inbox_item(
+                db,
+                user_id,
+                title=f"補書建議：《{c['title']}》",
+                content_md=(
+                    f"外部助手在針對問題「{gap_description[:200]}」討論時，請求管理員從書庫找出的延伸文獻。\n\n"
+                    f"- **領域**：{c.get('primary_discipline', '')}\n"
+                    f"- **核心問題**：{c.get('core_tension') or c.get('one_line_hook', '')}"
+                ),
+                entry_type="supplement_suggestion",
+                board_id=active.id if active else None,
+                source_paper_ids=[c["paper_id"]],
+                suggested_paper_id=c["paper_id"],
+                suggested_stance="analogy_only",
+                source_agent="librarian_mcp",
+            )
+            staged_inbox_ids.append(entry["id"])
+
+    return {
+        "active_board_id": active.id if active else None,
+        "active_board_title": active.title if active else None,
+        "gap_description": gap_description,
+        "candidates": candidates,
+        "staged_to_inbox_ids": staged_inbox_ids,
+        "guidance": (
+            "These candidates come from the user's wider library outside the current board. "
+            "Inform the user clearly which candidate papers were found and ask whether to pin them onto the board."
+        ),
+    }
+
+
+async def submit_to_return_inbox_via_mcp(
+    db: AsyncSession,
+    user_id: str,
+    *,
+    title: str,
+    content_md: str,
+    entry_type: str = "insight_draft",
+    source_paper_ids: list[str] | None = None,
+    board_id: str | None = None,
+    source_agent: str = "external_agent",
+) -> dict[str, Any]:
+    from app.services.boards.board_service import create_inbox_item
+
+    return await create_inbox_item(
+        db,
+        user_id,
+        title=title,
+        content_md=content_md,
+        entry_type=entry_type,
+        board_id=board_id,
+        source_paper_ids=source_paper_ids,
+        source_agent=source_agent,
+    )

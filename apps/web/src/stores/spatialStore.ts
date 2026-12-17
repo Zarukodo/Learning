@@ -99,6 +99,7 @@ interface SpatialState {
   shelvesLoaded: boolean
   shelfTaxonomy: ShelfTaxonomyConfig
   taxonomyOpen: boolean
+  librarianOpen: boolean
   savingTaxonomy: boolean
   exitDoorStep: ExitDoorStep
   nearLadderPrompt: 'up' | 'down' | null
@@ -112,6 +113,7 @@ interface SpatialState {
   toggleQualityMode: () => void
   setTutorialOpen: (v: boolean) => void
   setTaxonomyOpen: (v: boolean) => void
+  setLibrarianOpen: (v: boolean) => void
   setExitDoorStep: (step: ExitDoorStep) => void
   setNearLadderPrompt: (v: 'up' | 'down' | null) => void
   setPointerLocked: (v: boolean) => void
@@ -147,6 +149,7 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
   shelvesLoaded: false,
   shelfTaxonomy: readLocalTaxonomy(),
   taxonomyOpen: false,
+  librarianOpen: false,
   savingTaxonomy: false,
   exitDoorStep: null,
   nearLadderPrompt: null,
@@ -181,6 +184,7 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
     set((s) => ({ qualityMode: s.qualityMode === 'high' ? 'low' : 'high' })),
   setTutorialOpen: (v) => set({ tutorialOpen: v }),
   setTaxonomyOpen: (v) => set({ taxonomyOpen: v }),
+  setLibrarianOpen: (v) => set({ librarianOpen: v }),
   setExitDoorStep: (step) => set({ exitDoorStep: step }),
   setNearLadderPrompt: (v) => set({ nearLadderPrompt: v }),
   setPointerLocked: (v) => set({ pointerLocked: v }),
@@ -294,6 +298,7 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
       inspectedCatalogItem: null,
       savingCatalogId: null,
       saveToast: '',
+      librarianOpen: false,
       exitDoorStep: null,
       nearLadderPrompt: null,
       pointerLocked: false,

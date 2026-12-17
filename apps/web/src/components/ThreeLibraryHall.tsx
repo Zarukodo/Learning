@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js'
 import {
   BlendFunction,
@@ -57,6 +58,7 @@ export type LibrarySceneMode =
   | 'auth'
   | 'onboarding'
   | 'library'
+  | 'organize'
   | 'reader'
   | 'discovery'
   | 'nebula'
@@ -110,12 +112,13 @@ const CAMERA_PRESETS: Record<LibrarySceneMode, CameraTarget> = {
   auth: { pos: [0, 2.35, 11.4], lookAt: [0, 3.8, -14.0] },
   onboarding: { pos: [0.35, 2.2, 9.2], lookAt: [0, 3.6, -13.0] },
   library: { pos: [0.2, 2.3, 10.0], lookAt: [-0.4, 3.6, -13.0] },
-  reader: { pos: [-0.6, 1.72, -0.5], lookAt: [-3.5, 0.95, -2.8] },
+  organize: { pos: [0.4, 1.78, 6.2], lookAt: [3.6, 1.12, 3.0] },
+  reader: { pos: [-0.6, 1.72, 1.7], lookAt: [-3.6, 0.95, -0.6] },
   discovery: { pos: [0, 1.95, -10.2], lookAt: [0, 1.9, -16.4] },
   nebula: { pos: [0, 2.05, -9.8], lookAt: [0, 2.1, -16.0] },
-  collision: { pos: [-1.1, 1.82, -0.8], lookAt: [-3.5, 1.0, -2.8] },
-  taste: { pos: [0.6, 1.78, 2.2], lookAt: [3.2, 0.95, -1.6] },
-  settings: { pos: [-0.6, 1.78, 5.6], lookAt: [-3.2, 0.95, 2.6] },
+  collision: { pos: [-1.1, 1.82, 1.4], lookAt: [-3.6, 1.0, -0.6] },
+  taste: { pos: [0.4, 1.78, -9.2], lookAt: [2.8, 0.95, -12.6] },
+  settings: { pos: [-0.6, 1.78, 6.2], lookAt: [-3.5, 0.95, 3.2] },
 }
 
 interface StationDef {
@@ -168,6 +171,7 @@ interface ThreeLibraryHallProps {
   onOpenPaper?: (paperId: string) => void
   onInspectCatalogItem?: (item: CatalogPoolItem) => void
   onOpenTaxonomy?: () => void
+  onOpenLibrarian?: () => void
   onOpenExitDoor?: () => void
 }
 
@@ -178,6 +182,7 @@ export function ThreeLibraryHall({
   onOpenPaper,
   onInspectCatalogItem,
   onOpenTaxonomy,
+  onOpenLibrarian,
   onOpenExitDoor,
 }: ThreeLibraryHallProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -186,6 +191,7 @@ export function ThreeLibraryHall({
   const onOpenPaperRef = useRef(onOpenPaper)
   const onInspectCatalogRef = useRef(onInspectCatalogItem)
   const onOpenTaxonomyRef = useRef(onOpenTaxonomy)
+  const onOpenLibrarianRef = useRef(onOpenLibrarian)
   const onOpenExitDoorRef = useRef(onOpenExitDoor)
 
   useEffect(() => {
@@ -207,6 +213,10 @@ export function ThreeLibraryHall({
   useEffect(() => {
     onOpenTaxonomyRef.current = onOpenTaxonomy
   }, [onOpenTaxonomy])
+
+  useEffect(() => {
+    onOpenLibrarianRef.current = onOpenLibrarian
+  }, [onOpenLibrarian])
 
   useEffect(() => {
     onOpenExitDoorRef.current = onOpenExitDoor
@@ -292,7 +302,7 @@ export function ThreeLibraryHall({
     scene.add(moonWindowLight)
 
     const lampLeftLight = new THREE.PointLight('#ffd292', 1.35, 16, 1.55)
-    lampLeftLight.position.set(-5.2, 2.0, -2.8)
+    lampLeftLight.position.set(-5.2, 2.0, -0.6)
     scene.add(lampLeftLight)
 
     const lampRightLight = new THREE.PointLight('#ffd292', 1.35, 16, 1.55)
@@ -1925,22 +1935,22 @@ export function ThreeLibraryHall({
       }
     })
 
-    // 6. Five Interactive Manor Stations (Human-Scale Proportions)
+    // 6. Interactive Manor Stations (Open Center Aisle Layout, Human-Scale Proportions)
     const stationDefs: StationDef[] = [
       {
         id: 'taxonomy',
         route: '__TAXONOMY__',
         titleKey: 'nav.stationTaxonomyTitle',
         subtitleKey: 'nav.stationTaxonomySub',
-        pos: [0, 0.92, 4.6],
-        labelOffsetY: 1.1,
+        pos: [3.6, 1.15, -0.6],
+        labelOffsetY: 1.25,
       },
       {
         id: 'workbench',
         route: '/settings/models',
         titleKey: 'nav.stationWorkbenchTitle',
         subtitleKey: 'nav.stationWorkbenchSub',
-        pos: [-3.2, 0.95, 2.6],
+        pos: [-3.5, 0.95, 3.2],
         labelOffsetY: 1.1,
       },
       {
@@ -1948,7 +1958,7 @@ export function ThreeLibraryHall({
         route: '/taste',
         titleKey: 'nav.stationCompassTitle',
         subtitleKey: 'nav.stationCompassSub',
-        pos: [3.2, 0.92, -1.6],
+        pos: [2.8, 0.92, -12.6],
         labelOffsetY: 1.1,
       },
       {
@@ -1964,8 +1974,24 @@ export function ThreeLibraryHall({
         route: '__LATEST_PAPER__',
         titleKey: 'nav.stationDeskTitle',
         subtitleKey: 'nav.stationDeskSub',
-        pos: [-3.5, 0.92, -2.8],
+        pos: [-3.6, 0.92, -0.6],
         labelOffsetY: 1.15,
+      },
+      {
+        id: 'organize',
+        route: '/organize',
+        titleKey: 'nav.stationOrganizeTitle',
+        subtitleKey: 'nav.stationOrganizeSub',
+        pos: [3.5, 1.15, 3.2],
+        labelOffsetY: 1.18,
+      },
+      {
+        id: 'librarian',
+        route: '__LIBRARIAN__',
+        titleKey: 'nav.stationLibrarianTitle',
+        subtitleKey: 'nav.stationLibrarianSub',
+        pos: [0.4, 0.88, 1.8],
+        labelOffsetY: 0.82,
       },
       {
         id: 'exit_door',
@@ -1982,6 +2008,9 @@ export function ThreeLibraryHall({
       celestialGlobe?: THREE.Mesh
       celestialGlobeAssembly?: THREE.Group
       compassNeedle?: THREE.Object3D
+      sortingHat?: THREE.Group
+      whiteboardCards?: THREE.Group
+      librarian?: THREE.Group
       robot?: {
         group: THREE.Group
         head: THREE.Group
@@ -2104,11 +2133,20 @@ export function ThreeLibraryHall({
       }),
     )
     const taxonomyTrimMat = brassMat.clone()
-    const taxonomyBookMat = new THREE.MeshStandardMaterial({
-      color: '#6b252b',
-      roughness: 0.65,
-      metalness: 0.08,
-    })
+    const sortingHatMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#4a2f1d',
+        roughness: 0.78,
+        metalness: 0.06,
+      }),
+    )
+    const sortingHatBandMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#5c1d24',
+        roughness: 0.72,
+        metalness: 0.05,
+      }),
+    )
     const deskPageMat = new THREE.MeshStandardMaterial({
       color: '#f7efe0',
       roughness: 0.85,
@@ -2148,29 +2186,274 @@ export function ThreeLibraryHall({
       scene.add(trim)
     }
 
-    // Landmark 1: 藏書分類臺 (z = 4.6)
-    buildManorCabinetTable(0, 4.6, 1.65, 0.86, taxonomyTrimMat, 0.78)
-    for (const dx of [-0.46, 0, 0.46]) {
-      const pull = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.038, 0.04)), taxonomyTrimMat)
-      pull.position.set(dx, 0.48, 4.6 + 0.44)
-      scene.add(pull)
-    }
-    const indexFolio1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.25, 0.06, 0.34)), taxonomyBookMat)
-    indexFolio1.position.set(-0.28, 0.81, 4.6)
-    indexFolio1.rotation.y = 0.18
-    const indexFolio2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.23, 0.05, 0.31)), taxonomyBookMat)
-    indexFolio2.position.set(-0.26, 0.865, 4.58)
-    indexFolio2.rotation.y = -0.1
-    const indexCardBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.44, 0.14, 0.28)), walnutMat)
-    indexCardBox.position.set(0.36, 0.85, 4.6)
-    const indexBoxTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.025, 0.3)), taxonomyTrimMat)
-    indexBoxTrim.position.set(0.36, 0.92, 4.6)
-    scene.add(indexFolio1, indexFolio2, indexCardBox, indexBoxTrim)
+    // Landmark 1: 藏書分類臺 ([3.6, -0.6], East directly opposite Desk) — Vertical Wooden Coat Rack with Sorting Hat
+    const taxX = 3.6
+    const taxZ = -0.6
+    const coatRackGroup = new THREE.Group()
+    coatRackGroup.position.set(taxX, 0, taxZ)
 
-    // Landmark 2: 工作臺 ([-3.2, 2.6]) — Mini Robot perched atop cabinet table
-    buildManorCabinetTable(-3.2, 2.6, 1.45, 0.82, workbenchBrassMat, 0.78)
+    // 4 arched cabriole tripod-style wooden legs + brass foot ferrules
+    for (let i = 0; i < 4; i++) {
+      const legGrp = new THREE.Group()
+      legGrp.rotation.y = (i * Math.PI) / 2 + Math.PI / 4
+      const legCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.05, 0.34, 0),
+        new THREE.Vector3(0.18, 0.25, 0),
+        new THREE.Vector3(0.28, 0.12, 0),
+        new THREE.Vector3(0.34, 0.028, 0),
+      ])
+      const legMesh = new THREE.Mesh(
+        trackGeo(new THREE.TubeGeometry(legCurve, 16, 0.028, 8, false)),
+        espressoMat,
+      )
+      legMesh.castShadow = true
+      legMesh.receiveShadow = true
+      const footCap = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.028, 0.035, 0.045, 12)),
+        taxonomyTrimMat,
+      )
+      footCap.position.set(0.34, 0.0225, 0)
+      footCap.castShadow = true
+
+      const spoke = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.011, 0.011, 0.2, 8)),
+        taxonomyTrimMat,
+      )
+      spoke.rotation.z = Math.PI / 2
+      spoke.position.set(0.1, 0.28, 0)
+      legGrp.add(legMesh, footCap, spoke)
+      coatRackGroup.add(legGrp)
+    }
+
+    // Brass umbrella stretcher ring
+    const stretcherRing = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.2, 0.012, 8, 28)),
+      taxonomyTrimMat,
+    )
+    stretcherRing.rotation.x = Math.PI / 2
+    stretcherRing.position.y = 0.28
+    coatRackGroup.add(stretcherRing)
+
+    // Turned vertical walnut pole (y = 0.20 .. 1.66)
+    const poleProfile = [
+      new THREE.Vector2(0.0, 0.2),
+      new THREE.Vector2(0.068, 0.22),
+      new THREE.Vector2(0.078, 0.3),
+      new THREE.Vector2(0.062, 0.38),
+      new THREE.Vector2(0.046, 0.48),
+      new THREE.Vector2(0.04, 0.9),
+      new THREE.Vector2(0.054, 0.94),
+      new THREE.Vector2(0.04, 0.98),
+      new THREE.Vector2(0.034, 1.4),
+      new THREE.Vector2(0.048, 1.45),
+      new THREE.Vector2(0.036, 1.56),
+      new THREE.Vector2(0.052, 1.64),
+      new THREE.Vector2(0.0, 1.67),
+    ]
+    const rackColumn = new THREE.Mesh(
+      trackGeo(new THREE.LatheGeometry(poleProfile, 24)),
+      walnutMat,
+    )
+    rackColumn.castShadow = true
+    rackColumn.receiveShadow = true
+    coatRackGroup.add(rackColumn)
+
+    for (const [ry, rr] of [
+      [0.36, 0.064],
+      [0.94, 0.056],
+      [1.43, 0.048],
+    ] as const) {
+      const collarRing = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(rr, 0.009, 8, 24)),
+        taxonomyTrimMat,
+      )
+      collarRing.rotation.x = Math.PI / 2
+      collarRing.position.y = ry
+      coatRackGroup.add(collarRing)
+    }
+
+    // 4 curved S-shaped brass coat hooks around the upper crown
+    for (let i = 0; i < 4; i++) {
+      const hookGrp = new THREE.Group()
+      hookGrp.rotation.y = (i * Math.PI) / 2
+      const hookCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.036, 1.45, 0),
+        new THREE.Vector3(0.11, 1.44, 0),
+        new THREE.Vector3(0.17, 1.5, 0),
+        new THREE.Vector3(0.21, 1.58, 0),
+      ])
+      const hookArm = new THREE.Mesh(
+        trackGeo(new THREE.TubeGeometry(hookCurve, 14, 0.011, 8, false)),
+        taxonomyTrimMat,
+      )
+      hookArm.castShadow = true
+      const hookTip = new THREE.Mesh(
+        trackGeo(new THREE.SphereGeometry(0.019, 10, 10)),
+        taxonomyTrimMat,
+      )
+      hookTip.position.set(0.215, 1.59, 0)
+      hookGrp.add(hookArm, hookTip)
+      coatRackGroup.add(hookGrp)
+    }
+
+    // Top wooden finial knob
+    const topKnob = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.048, 14, 12)),
+      espressoMat,
+    )
+    topKnob.position.y = 1.67
+    coatRackGroup.add(topKnob)
+
+    // Sorting Hat perched atop the coat rack
+    const sortingHatGroup = new THREE.Group()
+    sortingHatGroup.position.set(0, 1.66, 0)
+    sortingHatGroup.rotation.set(0.06, -0.55, -0.05)
+
+    // Custom solid undulating droopy brim geometry
+    const buildHatBrimGeometry = () => {
+      const rInner = 0.155
+      const rOuter = 0.345
+      const segA = 48
+      const segR = 8
+      const positions: number[] = []
+      const indices: number[] = []
+
+      const evalBrim = (theta: number, rt: number, isTop: boolean) => {
+        const r = rInner + (rOuter - rInner) * rt
+        const wave =
+          (Math.sin(theta * 3 + 0.4) * 0.022 + Math.cos(theta * 5 - 0.3) * 0.01) * rt
+        const droop = -0.042 * Math.pow(rt, 1.55)
+        const halfThick = (1 - rt * 0.45) * 0.008
+        const y = wave + droop + (isTop ? halfThick : -halfThick)
+        return [Math.cos(theta) * r, y, Math.sin(theta) * r] as const
+      }
+
+      // Top vertices (0 .. (segR+1)*(segA+1)-1) & Bottom vertices
+      for (const isTop of [true, false]) {
+        for (let ri = 0; ri <= segR; ri++) {
+          const rt = ri / segR
+          for (let ai = 0; ai <= segA; ai++) {
+            const theta = (ai / segA) * Math.PI * 2
+            const [x, y, z] = evalBrim(theta, rt, isTop)
+            positions.push(x, y, z)
+          }
+        }
+      }
+
+      const stride = segA + 1
+      const layerVerts = (segR + 1) * stride
+      for (let ri = 0; ri < segR; ri++) {
+        for (let ai = 0; ai < segA; ai++) {
+          const a = ri * stride + ai
+          const b = a + 1
+          const c = a + stride
+          const d = c + 1
+          indices.push(a, c, b, b, c, d)
+
+          const ba = layerVerts + a
+          const bb = layerVerts + b
+          const bc = layerVerts + c
+          const bd = layerVerts + d
+          indices.push(ba, bb, bc, bb, bd, bc)
+        }
+      }
+
+      // Stitch outer rim edge
+      const topOuterStart = segR * stride
+      const botOuterStart = layerVerts + segR * stride
+      for (let ai = 0; ai < segA; ai++) {
+        const ta = topOuterStart + ai
+        const tb = ta + 1
+        const ba = botOuterStart + ai
+        const bb = ba + 1
+        indices.push(ta, ba, tb, tb, ba, bb)
+      }
+
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+      geo.setIndex(indices)
+      geo.computeVertexNormals()
+      return geo
+    }
+
+    // Custom crooked, creased Sorting Hat crown geometry
+    const buildHatCrownGeometry = () => {
+      const rings = 18
+      const segA = 32
+      const positions: number[] = []
+      const indices: number[] = []
+
+      for (let ri = 0; ri <= rings; ri++) {
+        const t = ri / rings
+        const baseRadius = 0.165 * Math.pow(1 - t * 0.94, 1.15)
+        // Crooked S-curve spine drooping gently to the right-back
+        const cx = Math.sin(t * Math.PI * 1.15) * 0.045 + Math.pow(t, 2.2) * 0.075
+        const cy = t * 0.56 - Math.pow(t, 3.0) * 0.06
+        const cz = -Math.pow(t, 2.0) * 0.055
+
+        for (let ai = 0; ai <= segA; ai++) {
+          const theta = (ai / segA) * Math.PI * 2
+          // Front face (+Z, theta near PI/2) gets subtle furrowed brow & mouth fold creases
+          const frontWeight = Math.max(0, Math.sin(theta))
+          const browPinch =
+            Math.exp(-Math.pow((t - 0.38) / 0.09, 2)) * frontWeight * -0.022
+          const mouthFold =
+            Math.exp(-Math.pow((t - 0.21) / 0.07, 2)) * frontWeight * -0.026
+          const wrinkle = Math.sin(theta * 4 + t * 5.0) * 0.006 * (1 - t * 0.5)
+          const r = Math.max(0.006, baseRadius + browPinch + mouthFold + wrinkle)
+
+          const x = cx + Math.cos(theta) * r
+          const z = cz + Math.sin(theta) * r
+          const y = cy + Math.sin(theta * 2) * 0.008 * t
+          positions.push(x, y, z)
+        }
+      }
+
+      const stride = segA + 1
+      for (let ri = 0; ri < rings; ri++) {
+        for (let ai = 0; ai < segA; ai++) {
+          const a = ri * stride + ai
+          const b = a + 1
+          const c = a + stride
+          const d = c + 1
+          indices.push(a, b, c, b, d, c)
+        }
+      }
+
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+      geo.setIndex(indices)
+      geo.computeVertexNormals()
+      return geo
+    }
+
+    const hatBrim = new THREE.Mesh(trackGeo(buildHatBrimGeometry()), sortingHatMat)
+    hatBrim.castShadow = true
+    hatBrim.receiveShadow = true
+    const hatCrown = new THREE.Mesh(trackGeo(buildHatCrownGeometry()), sortingHatMat)
+    hatCrown.castShadow = true
+    const hatBand = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.156, 0.168, 0.048, 28, 1, true)),
+      sortingHatBandMat,
+    )
+    hatBand.position.set(0.005, 0.032, -0.002)
+    const hatBuckle = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.048, 0.04, 0.016)),
+      taxonomyTrimMat,
+    )
+    hatBuckle.position.set(0.005, 0.032, 0.162)
+
+    sortingHatGroup.add(hatBrim, hatCrown, hatBand, hatBuckle)
+    coatRackGroup.add(sortingHatGroup)
+    scene.add(coatRackGroup)
+    animatedProps.sortingHat = sortingHatGroup
+
+    // Landmark 2: 工作臺 ([-3.5, 3.2]) — Mini Robot perched atop cabinet table
+    const wbX = -3.5
+    const wbZ = 3.2
+    buildManorCabinetTable(wbX, wbZ, 1.45, 0.82, workbenchBrassMat, 0.78)
     const miniRobot = new THREE.Group()
-    miniRobot.position.set(-3.2, 0.78, 2.6)
+    miniRobot.position.set(wbX, 0.78, wbZ)
     miniRobot.rotation.y = 0.58
 
     const robotPad = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.22, 0.23, 0.016, 24)), workbenchBrassMat)
@@ -2276,22 +2559,24 @@ export function ThreeLibraryHall({
     scene.add(miniRobot)
     animatedProps.robot = { group: miniRobot, head: robotHead, rightArm: robotRightArm, baseY: 0.78 }
 
-    // Landmark 3: 品味羅盤 ([3.2, -1.6]) — Traditional Chinese Golden Feng Shui Luopan on display stand
+    // Landmark 3: 品味羅盤 ([2.8, -12.6], Southeast of Taste Map) — Traditional Chinese Golden Feng Shui Luopan on display stand
+    const compassX = 2.8
+    const compassZ = -12.6
     const compassTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.62, 0.62, 0.06, 24)), walnutMat)
-    compassTop.position.set(3.2, 0.75, -1.6)
+    compassTop.position.set(compassX, 0.75, compassZ)
     compassTop.castShadow = true
     compassTop.receiveShadow = true
     const compassBand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.64, 0.64, 0.025, 24)), compassRimMat)
-    compassBand.position.set(3.2, 0.725, -1.6)
+    compassBand.position.set(compassX, 0.725, compassZ)
     const compassPedestal = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.09, 0.14, 0.64, 14)), espressoMat)
-    compassPedestal.position.set(3.2, 0.4, -1.6)
+    compassPedestal.position.set(compassX, 0.4, compassZ)
     const compassBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.38, 0.09, 18)), espressoMat)
-    compassBase.position.set(3.2, 0.045, -1.6)
+    compassBase.position.set(compassX, 0.045, compassZ)
     scene.add(compassTop, compassBand, compassPedestal, compassBase)
 
     const luopanStand = new THREE.Group()
-    luopanStand.position.set(3.2, 0.78, -1.6)
-    luopanStand.rotation.y = -0.82
+    luopanStand.position.set(compassX, 0.78, compassZ)
+    luopanStand.rotation.y = -0.55
 
     // Walnut & brass angled easel cradle supporting the golden Luopan plate
     const cradleBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.028, 0.34)), espressoMat)
@@ -2589,9 +2874,9 @@ export function ThreeLibraryHall({
     animatedProps.celestialGlobe = celestialGlobe
     animatedProps.celestialGlobeAssembly = celestialGlobeAssembly
 
-    // Landmark 5: 書桌 ([-3.5, -2.8], top y = 0.78m)
-    const deskX = -3.5
-    const deskZ = -2.8
+    // Landmark 5: 書桌 ([-3.6, -0.6], closer to entrance & away from ladder, top y = 0.78m)
+    const deskX = -3.6
+    const deskZ = -0.6
     const deskTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 0.055, 1.8)), walnutMat)
     deskTop.position.set(deskX, 0.755, deskZ)
     deskTop.castShadow = true
@@ -2658,17 +2943,450 @@ export function ThreeLibraryHall({
     buildWoodChair(deskX + 1.15, deskZ - 0.44, -Math.PI / 2 + 0.15, false)
     buildWoodChair(deskX + 1.15, deskZ + 0.44, -Math.PI / 2 - 0.15, false)
 
+    // Landmark 6: 整理知識 透明擬真玻璃白板 ([3.5, 3.2], wood frame + realistic clear glass + handwritten "Notes" + 3 small sticky notes)
+    const wbBoardGroup = new THREE.Group()
+    wbBoardGroup.position.set(3.5, 0, 3.2)
+    wbBoardGroup.rotation.y = -0.35
+
+    const whiteboardFrameBrassMat = trackMat(brassMat.clone())
+    const whiteboardGlassMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: '#d8f0f2',
+        transparent: true,
+        opacity: 0.14,
+        roughness: 0.04,
+        metalness: 0.05,
+        ior: 1.52,
+        reflectivity: 0.9,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.03,
+        envMapIntensity: 1.6,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    )
+    const glassEdgeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#88c4c8',
+        transparent: true,
+        opacity: 0.42,
+        roughness: 0.12,
+        metalness: 0.1,
+      }),
+    )
+
+    // Rolling floor easel feet & brass casters
+    for (const sx of [-0.78, 0.78] as const) {
+      const footBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.055, 0.66)), espressoMat)
+      footBar.position.set(sx, 0.065, 0)
+      footBar.castShadow = true
+      footBar.receiveShadow = true
+      const upright = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.065, 1.88, 0.065)), walnutMat)
+      upright.position.set(sx, 1.0, 0)
+      upright.castShadow = true
+      const cap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.042, 0.042, 0.04, 12)), whiteboardFrameBrassMat)
+      cap.position.set(sx, 1.96, 0)
+      wbBoardGroup.add(footBar, upright, cap)
+
+      for (const cz of [-0.26, 0.26] as const) {
+        const caster = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.028, 12)), whiteboardFrameBrassMat)
+        caster.rotation.z = Math.PI / 2
+        caster.position.set(sx, 0.028, cz)
+        wbBoardGroup.add(caster)
+      }
+    }
+
+    // Horizontal top/bottom wood rails, brass trim & marker tray
+    const topRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.62, 0.055, 0.065)), walnutMat)
+    topRail.position.set(0, 1.86, 0)
+    topRail.castShadow = true
+    const botRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.62, 0.055, 0.065)), walnutMat)
+    botRail.position.set(0, 0.78, 0)
+    botRail.castShadow = true
+    const botBrassTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.64, 0.02, 0.075)), whiteboardFrameBrassMat)
+    botBrassTrim.position.set(0, 0.81, 0)
+    const markerTray = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.86, 0.024, 0.11)), walnutMat)
+    markerTray.position.set(0, 0.78, 0.075)
+    const eraser = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.095, 0.028, 0.045)), espressoMat)
+    eraser.position.set(0.28, 0.806, 0.085)
+    wbBoardGroup.add(topRail, botRail, botBrassTrim, markerTray, eraser)
+
+    const markerColors = ['#1e293b', '#9d174d', '#0369a1']
+    markerColors.forEach((col, i) => {
+      const mMat = trackMat(new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.1 }))
+      const marker = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.12, 10)), mMat)
+      marker.rotation.z = Math.PI / 2
+      marker.position.set(-0.26 + i * 0.15, 0.802, 0.09)
+      wbBoardGroup.add(marker)
+    })
+
+    // Realistic Clear Transparent Tempered Glass Pane + Subtle Green-Tint Edge Bevel
+    const glassPanel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.48, 1.0, 0.016)), whiteboardGlassMat)
+    glassPanel.position.set(0, 1.32, 0)
+    wbBoardGroup.add(glassPanel)
+
+    for (const [ex, ey, ew, eh] of [
+      [0, 1.825, 1.49, 0.014],
+      [0, 0.815, 1.49, 0.014],
+      [-0.742, 1.32, 0.014, 1.02],
+      [0.742, 1.32, 0.014, 1.02],
+    ] as const) {
+      const bevel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(ew, eh, 0.022)), glassEdgeMat)
+      bevel.position.set(ex, ey, 0)
+      wbBoardGroup.add(bevel)
+    }
+
+    // Handwritten "Notes" Texture on Transparent Plane
+    const notesCanvas = document.createElement('canvas')
+    notesCanvas.width = 1024
+    notesCanvas.height = 680
+    const nCtx = notesCanvas.getContext('2d')
+    if (nCtx) {
+      nCtx.clearRect(0, 0, notesCanvas.width, notesCanvas.height)
+      nCtx.save()
+      nCtx.shadowColor = 'rgba(28, 16, 10, 0.55)'
+      nCtx.shadowBlur = 8
+      nCtx.shadowOffsetY = 3
+      nCtx.strokeStyle = 'rgba(255, 250, 238, 0.94)'
+      nCtx.fillStyle = 'rgba(255, 250, 238, 0.94)'
+      nCtx.font = 'italic 104px "Segoe Script", "Brush Script MT", "Apple Chancery", Georgia, serif'
+      nCtx.fillText('Notes', 92, 175)
+
+      // Handwritten underline swoop
+      nCtx.lineWidth = 4.5
+      nCtx.lineCap = 'round'
+      nCtx.beginPath()
+      nCtx.moveTo(88, 202)
+      nCtx.quadraticCurveTo(235, 190, 392, 204)
+      nCtx.stroke()
+
+      // Minimal faint handwritten bullets below "Notes"
+      nCtx.strokeStyle = 'rgba(255, 248, 232, 0.65)'
+      nCtx.lineWidth = 3.2
+      for (const [yLine, wLine] of [
+        [278, 240],
+        [326, 185],
+        [374, 215],
+      ] as const) {
+        nCtx.beginPath()
+        nCtx.moveTo(106, yLine)
+        nCtx.quadraticCurveTo(106 + wLine * 0.5, yLine - 5, 106 + wLine, yLine + 2)
+        nCtx.stroke()
+      }
+      nCtx.restore()
+    }
+    const whiteboardNotesTex = new THREE.CanvasTexture(notesCanvas)
+    whiteboardNotesTex.colorSpace = THREE.SRGBColorSpace
+    disposables.push(whiteboardNotesTex)
+    const whiteboardNotesMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        map: whiteboardNotesTex,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    )
+    const notesPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.44, 0.96)), whiteboardNotesMat)
+    notesPlane.position.set(0, 1.32, 0.011)
+    wbBoardGroup.add(notesPlane)
+
+    // Minimal Faint Horizontal-Lined Texture for Small Sticky Notes
+    const stickyCanvas = document.createElement('canvas')
+    stickyCanvas.width = 128
+    stickyCanvas.height = 128
+    const sCtx = stickyCanvas.getContext('2d')
+    if (sCtx) {
+      sCtx.fillStyle = '#ffffff'
+      sCtx.fillRect(0, 0, 128, 128)
+      sCtx.fillStyle = 'rgba(120, 95, 65, 0.22)'
+      sCtx.fillRect(14, 34, 88, 4)
+      sCtx.fillRect(14, 56, 72, 4)
+      sCtx.fillRect(14, 78, 82, 4)
+    }
+    const stickyNoteTex = new THREE.CanvasTexture(stickyCanvas)
+    stickyNoteTex.colorSpace = THREE.SRGBColorSpace
+    disposables.push(stickyNoteTex)
+
+    // Only 3 Small Realistic Sticky Notes Clustered Neatly on Upper-Right
+    const wbCardsGroup = new THREE.Group()
+    wbCardsGroup.position.set(0, 1.32, 0.012)
+    const cardSpecs: Array<{ x: number; y: number; color: string; rot: number }> = [
+      { x: 0.42, y: 0.28, color: '#fef08a', rot: -0.05 },
+      { x: 0.56, y: 0.24, color: '#fecdd3', rot: 0.06 },
+      { x: 0.47, y: 0.12, color: '#d9f99d', rot: -0.03 },
+    ]
+    const cardMats: THREE.MeshStandardMaterial[] = []
+    for (const cs of cardSpecs) {
+      const cm = trackMat(
+        new THREE.MeshStandardMaterial({
+          map: stickyNoteTex,
+          color: cs.color,
+          emissive: cs.color,
+          emissiveIntensity: 0.08,
+          transparent: true,
+          opacity: 0.94,
+          roughness: 0.65,
+          metalness: 0.02,
+        }),
+      )
+      cardMats.push(cm)
+      const cMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.11, 0.003)), cm)
+      cMesh.position.set(cs.x, cs.y, 0)
+      cMesh.rotation.z = cs.rot
+      wbCardsGroup.add(cMesh)
+    }
+    wbBoardGroup.add(wbCardsGroup)
+    scene.add(wbBoardGroup)
+    animatedProps.whiteboardCards = wbCardsGroup
+
+    // Landmark 7: AI 圖書管理員角色 (Floating holographic companion gliding autonomously in 1F central hall)
+    const librarianGroup = new THREE.Group()
+    librarianGroup.position.set(0.4, 0, 1.8)
+    librarianGroup.rotation.y = 0.25
+
+    // Seamless pastel holographic rainbow texture (mint, pastel pink, lavender, pearl, peach, sky)
+    const holoCanvas = document.createElement('canvas')
+    holoCanvas.width = 512
+    holoCanvas.height = 512
+    const hCtx = holoCanvas.getContext('2d')
+    if (hCtx) {
+      const grad = hCtx.createLinearGradient(0, 0, 512, 512)
+      grad.addColorStop(0.0, '#a7f3d0')
+      grad.addColorStop(0.18, '#93c5fd')
+      grad.addColorStop(0.35, '#d8b4fe')
+      grad.addColorStop(0.52, '#f9a8d4')
+      grad.addColorStop(0.68, '#fed7aa')
+      grad.addColorStop(0.84, '#f8fafc')
+      grad.addColorStop(1.0, '#a7f3d0')
+      hCtx.fillStyle = grad
+      hCtx.fillRect(0, 0, 512, 512)
+
+      // Soft vertical & diagonal iridescent silk streaks
+      const streakGrad = hCtx.createLinearGradient(0, 512, 512, 0)
+      streakGrad.addColorStop(0.0, 'rgba(249, 168, 212, 0.28)')
+      streakGrad.addColorStop(0.25, 'rgba(167, 243, 208, 0.26)')
+      streakGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.34)')
+      streakGrad.addColorStop(0.75, 'rgba(147, 197, 253, 0.28)')
+      streakGrad.addColorStop(1.0, 'rgba(249, 168, 212, 0.28)')
+      hCtx.fillStyle = streakGrad
+      hCtx.fillRect(0, 0, 512, 512)
+    }
+    const librarianHoloTex = new THREE.CanvasTexture(holoCanvas)
+    librarianHoloTex.colorSpace = THREE.SRGBColorSpace
+    librarianHoloTex.wrapS = THREE.RepeatWrapping
+    librarianHoloTex.wrapT = THREE.RepeatWrapping
+    librarianHoloTex.repeat.set(1.2, 1.2)
+    disposables.push(librarianHoloTex)
+
+    const librarianHoloBodyMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        map: librarianHoloTex,
+        color: '#ffffff',
+        emissive: '#f5d0fe',
+        emissiveIntensity: 0.16,
+        iridescence: 1.0,
+        iridescenceIOR: 1.38,
+        iridescenceThicknessRange: [180, 560],
+        metalness: 0.22,
+        roughness: 0.16,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 1.45,
+      }),
+    )
+    const librarianHoloTrimMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        map: librarianHoloTex,
+        color: '#fff8fb',
+        emissive: '#c4b5fd',
+        emissiveIntensity: 0.2,
+        iridescence: 1.0,
+        iridescenceIOR: 1.45,
+        iridescenceThicknessRange: [220, 620],
+        metalness: 0.52,
+        roughness: 0.15,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        envMapIntensity: 1.6,
+      }),
+    )
+    const librarianEyeDarkMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#1c141d',
+        roughness: 0.2,
+        metalness: 0.1,
+      }),
+    )
+    const librarianEyeWhiteMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        roughness: 0.25,
+        metalness: 0.02,
+      }),
+    )
+
+    const librarianModelAnchor = new THREE.Group()
+    librarianModelAnchor.position.y = 0.48
+    librarianGroup.add(librarianModelAnchor)
+    scene.add(librarianGroup)
+    animatedProps.librarian = librarianModelAnchor
+
+    const ensurePlanarUVs = (geometry: THREE.BufferGeometry) => {
+      if (geometry.attributes.uv) return
+      const posAttr = geometry.attributes.position
+      if (!posAttr) return
+      geometry.computeBoundingBox()
+      const bb = geometry.boundingBox
+      const spanX = Math.max(0.001, (bb?.max.x ?? 1) - (bb?.min.x ?? 0))
+      const spanY = Math.max(0.001, (bb?.max.y ?? 1) - (bb?.min.y ?? 0))
+      const spanZ = Math.max(0.001, (bb?.max.z ?? 1) - (bb?.min.z ?? 0))
+      const uvs = new Float32Array(posAttr.count * 2)
+      for (let i = 0; i < posAttr.count; i++) {
+        const vx = (posAttr.getX(i) - (bb?.min.x ?? 0)) / spanX
+        const vy = (posAttr.getY(i) - (bb?.min.y ?? 0)) / spanY
+        const vz = (posAttr.getZ(i) - (bb?.min.z ?? 0)) / spanZ
+        uvs[i * 2] = (vx + vz) * 0.5
+        uvs[i * 2 + 1] = vy
+      }
+      geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+    }
+
+    let isSceneUnmounted = false
+    const glbLoader = new GLTFLoader()
+    glbLoader.load(
+      '/models/librarian.glb',
+      (gltf) => {
+        if (isSceneUnmounted) return
+        const model = gltf.scene
+        const box = new THREE.Box3().setFromObject(model)
+        const size = new THREE.Vector3()
+        box.getSize(size)
+        const scale = 0.76 / Math.max(size.y, 0.01)
+        model.scale.setScalar(scale)
+
+        const scaledBox = new THREE.Box3().setFromObject(model)
+        const center = new THREE.Vector3()
+        scaledBox.getCenter(center)
+        model.position.x -= center.x
+        model.position.z -= center.z
+        model.position.y -= scaledBox.min.y
+
+        const finalBox = new THREE.Box3().setFromObject(model)
+        const bodyH = finalBox.max.y - finalBox.min.y
+
+        model.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) {
+            const m = child as THREE.Mesh
+            m.castShadow = true
+            m.receiveShadow = true
+            ensurePlanarUVs(m.geometry)
+
+            const n = (m.name || '').toLowerCase()
+            const matName =
+              (Array.isArray(m.material) ? m.material[0]?.name : m.material?.name) || ''
+            if (
+              n.includes('左眼') ||
+              n.includes('右眼') ||
+              n.includes('嘴') ||
+              n.includes('nurbs') ||
+              matName.includes('Ink')
+            ) {
+              m.material = librarianEyeDarkMat
+            } else if (n.includes('眼白') || matName.includes('Eye')) {
+              m.material = librarianEyeWhiteMat
+            } else if (
+              n.includes('眼鏡') ||
+              n.includes('髮箍') ||
+              matName.includes('Brass') ||
+              matName.includes('Burgundy')
+            ) {
+              m.material = librarianHoloTrimMat
+            } else {
+              m.material = librarianHoloBodyMat
+            }
+          }
+        })
+
+        // Iridescent Holographic Bowtie + Charm on floating librarian
+        const bowtieGrp = new THREE.Group()
+        bowtieGrp.position.set(0, finalBox.min.y + bodyH * 0.28, finalBox.max.z - 0.015)
+        const bowWingGeo = trackGeo(new THREE.ConeGeometry(0.042, 0.075, 4))
+        const leftWing = new THREE.Mesh(bowWingGeo, librarianHoloTrimMat)
+        leftWing.rotation.z = -Math.PI / 2
+        leftWing.position.x = -0.042
+        const rightWing = new THREE.Mesh(bowWingGeo, librarianHoloTrimMat)
+        rightWing.rotation.z = Math.PI / 2
+        rightWing.position.x = 0.042
+        const bowKnot = new THREE.Mesh(
+          trackGeo(new THREE.SphereGeometry(0.022, 10, 10)),
+          librarianHoloTrimMat,
+        )
+        bowtieGrp.add(leftWing, rightWing, bowKnot)
+
+        const charmChain = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.008, 0.008, 0.08, 6)),
+          librarianHoloTrimMat,
+        )
+        charmChain.position.set(finalBox.max.x - 0.04, finalBox.min.y + bodyH * 0.36, -0.04)
+        const charmLantern = new THREE.Mesh(
+          trackGeo(new THREE.OctahedronGeometry(0.036, 0)),
+          librarianHoloTrimMat,
+        )
+        charmLantern.position.set(finalBox.max.x - 0.04, finalBox.min.y + bodyH * 0.28, -0.04)
+        librarianModelAnchor.add(model, bowtieGrp, charmChain, charmLantern)
+      },
+      undefined,
+      () => {
+        if (isSceneUnmounted) return
+        const fallbackBody = new THREE.Mesh(
+          trackGeo(new THREE.SphereGeometry(0.26, 20, 16)),
+          librarianHoloBodyMat,
+        )
+        fallbackBody.position.y = 0.32
+        librarianModelAnchor.add(fallbackBody)
+      },
+    )
+
+    // 1F Central Atrium Floating Stroll State for AI Librarian
+    const LIBRARIAN_WAYPOINTS: Array<[number, number]> = [
+      [0.4, 1.8],
+      [-1.3, -2.2],
+      [1.2, -6.4],
+      [-0.9, -9.8],
+      [1.4, -1.6],
+      [-1.2, 4.4],
+      [0.8, 6.2],
+      [-0.5, 0.2],
+    ]
+    const librarianWander = {
+      waypointIdx: 1,
+      mode: 'walking' as 'walking' | 'pausing',
+      pauseTimer: 0,
+    }
+
     const hitGeo = new THREE.SphereGeometry(0.9, 12, 12)
+    const taxonomyHitGeo = trackGeo(new THREE.CylinderGeometry(0.56, 0.56, 2.35, 12))
     const mapHitGeo = new THREE.SphereGeometry(1.15, 12, 12)
     const deskHitGeo = new THREE.BoxGeometry(2.2, 1.35, 1.9)
+    const organizeHitGeo = trackGeo(new THREE.BoxGeometry(1.8, 2.1, 0.85))
+    const librarianHitGeo = trackGeo(new THREE.CylinderGeometry(0.52, 0.52, 1.15, 12))
     const doorHitGeo = new THREE.BoxGeometry(4.4, 4.9, 0.85)
     const hitMat = new THREE.MeshBasicMaterial({ visible: false })
+    let librarianHitMesh: THREE.Mesh | null = null
+    let librarianStationDef: StationDef | null = null
     for (const st of stationDefs) {
       const geo =
         st.id === 'map'
           ? mapHitGeo
+          : st.id === 'taxonomy'
+          ? taxonomyHitGeo
           : st.id === 'desk'
           ? deskHitGeo
+          : st.id === 'organize'
+          ? organizeHitGeo
+          : st.id === 'librarian'
+          ? librarianHitGeo
           : st.id === 'exit_door'
           ? doorHitGeo
           : hitGeo
@@ -2677,6 +3395,10 @@ export function ThreeLibraryHall({
       hit.userData = { kind: 'station', station: st }
       scene.add(hit)
       stationHitMeshes.push(hit)
+      if (st.id === 'librarian') {
+        librarianHitMesh = hit
+        librarianStationDef = st
+      }
     }
 
     // 7. Gentle Warm Golden Dust Motes
@@ -2829,6 +3551,7 @@ export function ThreeLibraryHall({
       !s.tutorialOpen &&
       !s.inspectedCatalogItem &&
       !s.taxonomyOpen &&
+      !s.librarianOpen &&
       s.exitDoorStep === null
 
     const onRequestLookLock = () => {
@@ -3102,6 +3825,11 @@ export function ThreeLibraryHall({
         if (st.route === '__TAXONOMY__') {
           releaseLookCursor()
           onOpenTaxonomyRef.current?.()
+          return
+        }
+        if (st.route === '__LIBRARIAN__') {
+          releaseLookCursor()
+          onOpenLibrarianRef.current?.()
           return
         }
         if (st.route === '__EXIT_DOOR__') {
@@ -3695,12 +4423,20 @@ export function ThreeLibraryHall({
         animatedProps.celestialGlobe.rotation.y += 0.022
       }
 
-      // 藏書分類臺
+      // 藏書分類臺（木衣帽架＋分類帽）
       const taxHot = hotStationId === 'taxonomy'
       taxonomyTrimMat.emissive.set(taxHot ? '#d49a32' : '#000000')
       taxonomyTrimMat.emissiveIntensity = taxHot ? 0.55 : 0
-      taxonomyBookMat.emissive.set(taxHot ? '#8c3b46' : '#000000')
-      taxonomyBookMat.emissiveIntensity = taxHot ? 0.35 : 0
+      sortingHatMat.emissive.set(taxHot ? '#8c5628' : '#000000')
+      sortingHatMat.emissiveIntensity = taxHot ? 0.35 : 0
+      sortingHatBandMat.emissive.set(taxHot ? '#8c2d38' : '#000000')
+      sortingHatBandMat.emissiveIntensity = taxHot ? 0.35 : 0
+      if (animatedProps.sortingHat) {
+        const targetZ = taxHot ? -0.05 + Math.sin(elapsed * 5.0) * 0.08 : -0.05
+        const targetX = taxHot ? 0.06 + Math.cos(elapsed * 3.8) * 0.05 : 0.06
+        animatedProps.sortingHat.rotation.z += (targetZ - animatedProps.sortingHat.rotation.z) * 0.16
+        animatedProps.sortingHat.rotation.x += (targetX - animatedProps.sortingHat.rotation.x) * 0.16
+      }
 
       // 品味羅盤 (Traditional Golden Luopan)
       const compassHot = hotStationId === 'compass'
@@ -3731,6 +4467,90 @@ export function ThreeLibraryHall({
       deskPageMat.emissive.set(deskHot ? '#f5e4be' : '#000000')
       deskPageMat.emissiveIntensity = deskHot ? 0.25 : 0
 
+      // 整理知識（透明擬真玻璃白板）
+      const orgHot = hotStationId === 'organize'
+      whiteboardFrameBrassMat.emissive.set(orgHot ? '#d49a32' : '#000000')
+      whiteboardFrameBrassMat.emissiveIntensity = orgHot ? 0.55 : 0
+      whiteboardNotesMat.opacity = orgHot ? 1.0 : 0.92
+      for (const cm of cardMats) {
+        cm.emissiveIntensity = orgHot ? 0.28 : 0.08
+      }
+      if (animatedProps.whiteboardCards) {
+        const targetZ = orgHot ? 0.024 : 0.012
+        animatedProps.whiteboardCards.position.z +=
+          (targetZ - animatedProps.whiteboardCards.position.z) * 0.18
+      }
+
+      // AI 圖書管理員（1F 中庭懸浮幻彩漫步、停步打招呼與懸停回饋）
+      const libHot = hotStationId === 'librarian'
+      librarianHoloBodyMat.emissiveIntensity = libHot ? 0.38 : 0.16
+      librarianHoloTrimMat.emissiveIntensity = libHot ? 0.44 : 0.2
+
+      const distToVisitor = Math.hypot(
+        camera.position.x - librarianGroup.position.x,
+        camera.position.z - librarianGroup.position.z,
+      )
+      const shouldGreet =
+        libHot ||
+        state.librarianOpen ||
+        (exploring && floorLevel === 1 && distToVisitor < 2.35)
+
+      if (!reducedMotion) {
+        librarianHoloTex.offset.x = (elapsed * 0.055) % 1
+        librarianHoloTex.offset.y = Math.sin(elapsed * 0.35) * 0.08
+        const baseFloatY = 0.48 + Math.sin(elapsed * 2.2) * 0.055
+
+        if (shouldGreet) {
+          const faceYaw = Math.atan2(
+            camera.position.x - librarianGroup.position.x,
+            camera.position.z - librarianGroup.position.z,
+          )
+          const dYaw = normalizeAngleDelta(librarianGroup.rotation.y, faceYaw)
+          librarianGroup.rotation.y += dYaw * 0.1
+          librarianModelAnchor.rotation.x += (0 - librarianModelAnchor.rotation.x) * 0.14
+          librarianModelAnchor.rotation.z *= 0.85
+          const hop = libHot ? Math.abs(Math.sin(elapsed * 5.0)) * 0.045 : 0
+          librarianModelAnchor.position.y += (baseFloatY + hop - librarianModelAnchor.position.y) * 0.16
+        } else if (librarianWander.mode === 'pausing') {
+          librarianWander.pauseTimer -= dt
+          librarianModelAnchor.rotation.x += (0 - librarianModelAnchor.rotation.x) * 0.14
+          librarianModelAnchor.rotation.z *= 0.88
+          librarianModelAnchor.position.y += (baseFloatY - librarianModelAnchor.position.y) * 0.14
+          librarianModelAnchor.rotation.y = Math.sin(elapsed * 1.1) * 0.24
+          if (librarianWander.pauseTimer <= 0) {
+            librarianWander.mode = 'walking'
+            librarianWander.waypointIdx =
+              (librarianWander.waypointIdx + 1) % LIBRARIAN_WAYPOINTS.length
+          }
+        } else {
+          const [wx, wz] = LIBRARIAN_WAYPOINTS[librarianWander.waypointIdx]
+          const dx = wx - librarianGroup.position.x
+          const dz = wz - librarianGroup.position.z
+          const dist = Math.hypot(dx, dz)
+          if (dist < 0.18) {
+            librarianWander.mode = 'pausing'
+            librarianWander.pauseTimer = 2.6 + ((librarianWander.waypointIdx * 7) % 3) * 0.7
+          } else {
+            const targetYaw = Math.atan2(dx, dz)
+            const dYaw = normalizeAngleDelta(librarianGroup.rotation.y, targetYaw)
+            librarianGroup.rotation.y += dYaw * Math.min(1, dt * 4.5)
+            const step = Math.min(dist, 0.86 * dt)
+            librarianGroup.position.x += (dx / dist) * step
+            librarianGroup.position.z += (dz / dist) * step
+
+            librarianModelAnchor.rotation.y *= 0.85
+            librarianModelAnchor.rotation.x += (0.1 - librarianModelAnchor.rotation.x) * 0.12
+            librarianModelAnchor.rotation.z = Math.sin(elapsed * 1.9) * 0.045
+            librarianModelAnchor.position.y += (baseFloatY - librarianModelAnchor.position.y) * 0.16
+          }
+        }
+      }
+
+      if (librarianHitMesh && librarianStationDef) {
+        librarianHitMesh.position.set(librarianGroup.position.x, 0.88, librarianGroup.position.z)
+        librarianStationDef.pos = [librarianGroup.position.x, 0.88, librarianGroup.position.z]
+      }
+
       // 圖書館大門
       const doorHot = hotStationId === 'exit_door'
       doorBrassMat.emissive.set(doorHot ? '#e0b044' : '#000000')
@@ -3745,6 +4565,7 @@ export function ThreeLibraryHall({
     animate()
 
     return () => {
+      isSceneUnmounted = true
       document.documentElement.style.cursor = ''
       document.body.style.cursor = ''
       renderer.domElement.style.cursor = ''
@@ -3809,10 +4630,17 @@ export function ThreeLibraryHall({
         ladderMatByTierSide[lKey].rung.dispose()
       }
       taxonomyTrimMat.dispose()
-      taxonomyBookMat.dispose()
       deskPageMat.dispose()
       deskTrimMat.dispose()
       doorBrassMat.dispose()
+      librarianModelAnchor.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (mesh.geometry) mesh.geometry.dispose()
+        if (mesh.material) {
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+          for (const m of mats) m?.dispose()
+        }
+      })
       moteGeo.dispose()
       moteMat.dispose()
 
