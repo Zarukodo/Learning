@@ -6,6 +6,7 @@ import { Reflector } from 'three/examples/jsm/objects/Reflector.js'
 import {
   BlendFunction,
   BloomEffect,
+  Effect,
   EffectComposer,
   EffectPass,
   NormalPass,
@@ -16,8 +17,22 @@ import {
   ToneMappingMode,
 } from 'postprocessing'
 import type { PaperListItem } from '../features/library/LibraryPage'
+import { useDisplaySettingsStore } from '../stores/displaySettingsStore'
 import { useI18nStore } from '../stores/i18nStore'
-import { CatalogPoolItem, SpatialQualityMode, useSpatialStore } from '../stores/spatialStore'
+import { CatalogPoolItem, HeldBookState, SpatialQualityMode, useSpatialStore } from '../stores/spatialStore'
+import {
+  playBookBounceSound,
+  playGlassShatterSound,
+  playHeavySmashSound,
+  playLibrarianDizzySound,
+  playLibrarianHitSound,
+  playPickupSound,
+  playPunchSound,
+  playRestoreAllSound,
+  playStoneBreakSound,
+  playWhooshSound,
+  playWoodBreakSound,
+} from '../utils/soundEffects'
 import {
   createInstancedBookGroup,
   InstancedBookGroupHandle,
@@ -168,6 +183,32 @@ function normalizeAngleDelta(from: number, to: number): number {
   if (diff > Math.PI) diff -= Math.PI * 2
   if (diff < -Math.PI) diff += Math.PI * 2
   return diff
+}
+
+const DISPLAY_GAMMA_FRAG = `
+uniform float uGamma;
+void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+  vec3 safeRgb = max(inputColor.rgb, vec3(0.0));
+  outputColor = vec4(pow(safeRgb, vec3(1.0 / max(uGamma, 0.1))), inputColor.a);
+}
+`
+
+class DisplayGammaEffect extends Effect {
+  constructor(gamma = 1.0) {
+    super('DisplayGammaEffect', DISPLAY_GAMMA_FRAG, {
+      blendFunction: BlendFunction.SRC,
+      uniforms: new Map([['uGamma', new THREE.Uniform(gamma)]]),
+    })
+  }
+
+  get gamma(): number {
+    return (this.uniforms.get('uGamma')?.value as number) ?? 1.0
+  }
+
+  set gamma(value: number) {
+    const u = this.uniforms.get('uGamma')
+    if (u) u.value = value
+  }
 }
 
 interface ThreeLibraryHallProps {
@@ -355,12 +396,27 @@ export function ThreeLibraryHall({
     const toneMappingEffect = new ToneMappingEffect({
       mode: ToneMappingMode.ACES_FILMIC,
     })
+    const displayGammaEffect = new DisplayGammaEffect(1.0)
     const smaaEffect = new SMAAEffect()
 
     composer.addPass(renderPass)
     composer.addPass(normalPass)
     composer.addPass(new EffectPass(camera, ssaoEffect))
-    composer.addPass(new EffectPass(camera, bloomEffect, toneMappingEffect, smaaEffect))
+    composer.addPass(new EffectPass(camera, bloomEffect, toneMappingEffect, displayGammaEffect, smaaEffect))
+
+    let displaySettings = useDisplaySettingsStore.getState()
+    const syncDisplayComfort = () => {
+      displaySettings = useDisplaySettingsStore.getState()
+      const exploringNow = useSpatialStore.getState().exploreMode
+      const effGamma = exploringNow
+        ? displaySettings.gamma
+        : Math.pow(displaySettings.gamma, 0.45)
+      displayGammaEffect.gamma = effGamma
+      renderer.toneMappingExposure = activeQuality.postprocessing
+        ? 1.08
+        : 1.08 * Math.pow(effGamma, 1.35)
+    }
+    syncDisplayComfort()
 
     // --- Procedural PBR Materials & Disposables ---
     const disposables: Array<{ dispose: () => void }> = []
@@ -608,6 +664,355 @@ export function ThreeLibraryHall({
       ior: 1.5,
     })
 
+    // --- Universal Pickable/Destructible Scene Objects, Destructible Architecture & Debris ---
+    type MaterialKind = 'wood' | 'glass' | 'metal' | 'fabric' | 'stone'
+
+    interface SceneObjectEntry {
+      id: string
+      titleZh: string
+      titleEn: string
+      colorHex: string
+      weight: 'light' | 'medium' | 'heavy'
+      material: MaterialKind
+      debrisColors: string[]
+      stationId?: string
+      group: THREE.Group
+      hitMesh: THREE.Mesh
+      origPos: THREE.Vector3
+      origQuat: THREE.Quaternion
+      origScale: THREE.Vector3
+      localCenter: THREE.Vector3
+      localMinY: number
+      handScale: number
+      radius: number
+      hp: number
+      maxHp: number
+      state: 'idle' | 'held' | 'thrown' | 'settled' | 'destroyed'
+      vel: THREE.Vector3
+      angVel: THREE.Vector3
+      hitCooldown: number
+      shakeTimer: number
+      popScaleProgress: number
+      linkedLight?: THREE.Light
+      origLightIntensity?: number
+    }
+
+    interface DestructibleArchEntry {
+      id: string
+      nameZh: string
+      nameEn: string
+      material: MaterialKind
+      debrisColors: string[]
+      objects: THREE.Object3D[]
+      hitMeshes: THREE.Mesh[]
+      hp: number
+      maxHp: number
+      destroyed: boolean
+      shakeTimer: number
+      origPositions: THREE.Vector3[]
+      linkedLight?: THREE.Light
+      origLightIntensity?: number
+    }
+
+    interface DebrisChunk {
+      mesh: THREE.Mesh
+      mat: THREE.MeshStandardMaterial
+      vel: THREE.Vector3
+      angVel: THREE.Vector3
+      settled: boolean
+    }
+
+    const sharedInteractHitMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }))
+    const sceneObjects: SceneObjectEntry[] = []
+    const sceneObjectHitMeshes: THREE.Mesh[] = []
+    const destructibleArch: DestructibleArchEntry[] = []
+    const archHitMeshes: THREE.Mesh[] = []
+    const instancedBackups: Array<{ mesh: THREE.InstancedMesh; origMatrices: Float32Array }> = []
+    const brokenRowKeys = new Set<string>()
+    const brokenLanternIndices = new Set<number>()
+    const debrisChunks: DebrisChunk[] = []
+    const crackDecals: THREE.Mesh[] = []
+    const chaosSet = new Set<string>()
+
+    const bumpChaos = (key: string) => {
+      if (!chaosSet.has(key)) {
+        chaosSet.add(key)
+        useSpatialStore.getState().setChaosCount(chaosSet.size)
+      }
+    }
+
+    const crackCanvas = document.createElement('canvas')
+    crackCanvas.width = 256
+    crackCanvas.height = 256
+    const cCtx = crackCanvas.getContext('2d')
+    if (cCtx) {
+      cCtx.clearRect(0, 0, 256, 256)
+      cCtx.strokeStyle = 'rgba(24, 14, 10, 0.85)'
+      cCtx.lineCap = 'round'
+      for (let i = 0; i < 11; i++) {
+        const ang = (i / 11) * Math.PI * 2 + ((i % 3) - 1) * 0.14
+        let cx = 128
+        let cy = 128
+        cCtx.beginPath()
+        cCtx.moveTo(cx, cy)
+        cCtx.lineWidth = 4 - (i % 2)
+        for (let seg = 1; seg <= 4; seg++) {
+          const r = seg * 25
+          const jitter = Math.sin(i * 3.1 + seg * 2.7) * 14
+          cx = 128 + Math.cos(ang) * r + Math.sin(ang) * jitter
+          cy = 128 + Math.sin(ang) * r - Math.cos(ang) * jitter
+          cCtx.lineTo(cx, cy)
+        }
+        cCtx.stroke()
+      }
+      cCtx.fillStyle = 'rgba(18, 10, 6, 0.55)'
+      cCtx.beginPath()
+      cCtx.arc(128, 128, 12, 0, Math.PI * 2)
+      cCtx.fill()
+    }
+    const crackDecalTex = new THREE.CanvasTexture(crackCanvas)
+    crackDecalTex.colorSpace = THREE.SRGBColorSpace
+    disposables.push(crackDecalTex)
+    const crackDecalMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        map: crackDecalTex,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      }),
+    )
+    const crackDecalGeo = trackGeo(new THREE.PlaneGeometry(0.75, 0.75))
+
+    const woodChunkGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.08, 0.24))
+    const glassShardGeo = trackGeo(new THREE.TetrahedronGeometry(0.12, 0))
+    const stoneChunkGeo = trackGeo(new THREE.DodecahedronGeometry(0.14, 0))
+    const metalChunkGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.1, 0.15))
+
+    const playMaterialBreakSound = (mat: MaterialKind) => {
+      if (mat === 'glass') playGlassShatterSound()
+      else if (mat === 'stone') playStoneBreakSound()
+      else if (mat === 'metal') playHeavySmashSound()
+      else playWoodBreakSound()
+    }
+
+    const spawnDebris = (
+      pos: THREE.Vector3,
+      material: MaterialKind,
+      colors: string[],
+      count = 14,
+    ) => {
+      const geo =
+        material === 'glass'
+          ? glassShardGeo
+          : material === 'stone'
+          ? stoneChunkGeo
+          : material === 'metal'
+          ? metalChunkGeo
+          : woodChunkGeo
+      for (let i = 0; i < count; i++) {
+        while (debrisChunks.length >= 140) {
+          const oldest = debrisChunks.shift()
+          if (oldest) {
+            scene.remove(oldest.mesh)
+            oldest.mat.dispose()
+          }
+        }
+        const c = colors[i % colors.length] ?? '#7a4b2a'
+        const mat = new THREE.MeshStandardMaterial({
+          color: c,
+          roughness: material === 'glass' ? 0.15 : material === 'metal' ? 0.35 : 0.78,
+          metalness: material === 'metal' ? 0.72 : 0.06,
+          transparent: material === 'glass',
+          opacity: material === 'glass' ? 0.8 : 1,
+        })
+        const mesh = new THREE.Mesh(geo, mat)
+        mesh.position.copy(pos)
+        const s = 0.55 + Math.random() * 0.9
+        mesh.scale.set(s, s, s)
+        mesh.castShadow = true
+        const ang = Math.random() * Math.PI * 2
+        const spd = 2.2 + Math.random() * 5.2
+        const vel = new THREE.Vector3(
+          Math.cos(ang) * spd,
+          2.0 + Math.random() * 4.5,
+          Math.sin(ang) * spd,
+        )
+        const angVel = new THREE.Vector3(
+          (Math.random() - 0.5) * 14,
+          (Math.random() - 0.5) * 14,
+          (Math.random() - 0.5) * 14,
+        )
+        scene.add(mesh)
+        debrisChunks.push({ mesh, mat, vel, angVel, settled: false })
+      }
+    }
+
+    const spawnCrackDecal = (point: THREE.Vector3, normal?: THREE.Vector3) => {
+      while (crackDecals.length >= 60) {
+        const oldest = crackDecals.shift()
+        if (oldest) scene.remove(oldest)
+      }
+      const decal = new THREE.Mesh(crackDecalGeo, crackDecalMat)
+      const n = normal ? normal.clone().normalize() : new THREE.Vector3(0, 1, 0)
+      decal.position.copy(point).addScaledVector(n, 0.014)
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n)
+      decal.quaternion.copy(q)
+      decal.rotateZ(Math.random() * Math.PI * 2)
+      const sc = 0.7 + Math.random() * 0.7
+      decal.scale.setScalar(sc)
+      scene.add(decal)
+      crackDecals.push(decal)
+    }
+
+    const registerSceneObject = (
+      group: THREE.Group,
+      opts: {
+        id: string
+        titleZh: string
+        titleEn: string
+        colorHex: string
+        weight: 'light' | 'medium' | 'heavy'
+        material: MaterialKind
+        debrisColors?: string[]
+        stationId?: string
+        hp?: number
+        linkedLight?: THREE.Light
+      },
+    ): SceneObjectEntry => {
+      const savedPos = group.position.clone()
+      const savedQuat = group.quaternion.clone()
+      const savedScale = group.scale.clone()
+      group.position.set(0, 0, 0)
+      group.quaternion.identity()
+      group.scale.set(1, 1, 1)
+      group.updateMatrixWorld(true)
+      const localBox = new THREE.Box3().setFromObject(group)
+      group.position.copy(savedPos)
+      group.quaternion.copy(savedQuat)
+      group.scale.copy(savedScale)
+      group.updateMatrixWorld(true)
+
+      const size = new THREE.Vector3()
+      const localCenter = new THREE.Vector3()
+      localBox.getSize(size)
+      localBox.getCenter(localCenter)
+      const maxDim = Math.max(size.x, size.y, size.z, 0.2)
+      const handScale = Math.min(1.0, 0.44 / maxDim)
+      const radius = Math.max(0.28, Math.min(1.2, Math.max(size.x, size.z) * 0.48))
+
+      const hitMesh = new THREE.Mesh(
+        trackGeo(
+          new THREE.BoxGeometry(
+            Math.max(0.28, size.x),
+            Math.max(0.28, size.y),
+            Math.max(0.28, size.z),
+          ),
+        ),
+        sharedInteractHitMat,
+      )
+      hitMesh.position.copy(localCenter)
+      group.add(hitMesh)
+
+      const maxHp =
+        opts.hp ?? (opts.weight === 'light' ? 2 : opts.weight === 'medium' ? 3 : 4)
+      const entry: SceneObjectEntry = {
+        id: opts.id,
+        titleZh: opts.titleZh,
+        titleEn: opts.titleEn,
+        colorHex: opts.colorHex,
+        weight: opts.weight,
+        material: opts.material,
+        debrisColors:
+          opts.debrisColors ??
+          (opts.material === 'glass'
+            ? ['#d8f0f2', '#93c5fd', '#ffffff']
+            : opts.material === 'metal'
+            ? ['#c59b48', '#fbbf24', '#4a3728']
+            : opts.material === 'fabric'
+            ? ['#f5ebd8', '#d6336c', '#6b252b']
+            : opts.material === 'stone'
+            ? ['#475569', '#334155', '#94a3b8']
+            : ['#6b3f1c', '#4a2a12', '#c59b48']),
+        stationId: opts.stationId,
+        group,
+        hitMesh,
+        origPos: savedPos,
+        origQuat: savedQuat,
+        origScale: savedScale,
+        localCenter,
+        localMinY: Number.isFinite(localBox.min.y) ? localBox.min.y : 0,
+        handScale,
+        radius,
+        hp: maxHp,
+        maxHp,
+        state: 'idle',
+        vel: new THREE.Vector3(),
+        angVel: new THREE.Vector3(),
+        hitCooldown: 0,
+        shakeTimer: 0,
+        popScaleProgress: 1,
+        linkedLight: opts.linkedLight,
+        origLightIntensity: opts.linkedLight?.intensity,
+      }
+      hitMesh.userData = { kind: 'scene_object', entry }
+      sceneObjects.push(entry)
+      sceneObjectHitMeshes.push(hitMesh)
+      return entry
+    }
+
+    const registerDestructibleArch = (
+      objects: THREE.Object3D[],
+      opts: {
+        id: string
+        nameZh: string
+        nameEn: string
+        material: MaterialKind
+        debrisColors?: string[]
+        hp?: number
+        linkedLight?: THREE.Light
+      },
+    ): DestructibleArchEntry => {
+      const hitMeshes: THREE.Mesh[] = []
+      const origPositions = objects.map((o) => o.position.clone())
+      const maxHp = opts.hp ?? (opts.material === 'glass' ? 2 : 4)
+      const entry: DestructibleArchEntry = {
+        id: opts.id,
+        nameZh: opts.nameZh,
+        nameEn: opts.nameEn,
+        material: opts.material,
+        debrisColors:
+          opts.debrisColors ??
+          (opts.material === 'glass'
+            ? ['#bae6fd', '#e0f2fe', '#c59b48']
+            : opts.material === 'stone'
+            ? ['#475569', '#334155', '#f97316']
+            : ['#5c3419', '#3b1f0e', '#c59b48']),
+        objects,
+        hitMeshes,
+        hp: maxHp,
+        maxHp,
+        destroyed: false,
+        shakeTimer: 0,
+        origPositions,
+        linkedLight: opts.linkedLight,
+        origLightIntensity: opts.linkedLight?.intensity,
+      }
+      for (const obj of objects) {
+        obj.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) {
+            const m = child as THREE.Mesh
+            m.userData.archEntry = entry
+            hitMeshes.push(m)
+            archHitMeshes.push(m)
+          }
+        })
+      }
+      destructibleArch.push(entry)
+      return entry
+    }
+
     // 1. Polished Wide-Plank Chestnut Hardwood Floor (spanning atrium, both wings & south entrance vestibule)
     const floorGeo = new THREE.PlaneGeometry(50, 56)
     const floor = new THREE.Mesh(floorGeo, polishedFloorMat)
@@ -702,6 +1107,7 @@ export function ThreeLibraryHall({
     const vaultGroup = new THREE.Group()
     const vaultShell = new THREE.Mesh(trackGeo(buildHippedGlassVaultGeometry()), glassDomeMat)
     vaultGroup.add(vaultShell)
+    const vaultRibMeshes: THREE.Object3D[] = []
 
     // 4 corner hip arch ribs from rectangular corners to ridge apexes
     for (const sx of [-1, 1]) {
@@ -728,6 +1134,7 @@ export function ThreeLibraryHall({
           espressoMat,
         )
         vaultGroup.add(hipRib)
+        vaultRibMeshes.push(hipRib)
       }
     }
 
@@ -738,6 +1145,7 @@ export function ThreeLibraryHall({
     )
     ridgeBeam.position.set(0, VAULT_Y_BASE + VAULT_H - 0.02, -4.6)
     vaultGroup.add(ridgeBeam)
+    vaultRibMeshes.push(ridgeBeam)
 
     const apexBossGeo = trackGeo(new THREE.SphereGeometry(0.28, 16, 12))
     const apexRingGeo = trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.12, 16))
@@ -747,6 +1155,7 @@ export function ThreeLibraryHall({
       const collar = new THREE.Mesh(apexRingGeo, brassMat)
       collar.position.set(0, VAULT_Y_BASE + VAULT_H - 0.14, zApex)
       vaultGroup.add(boss, collar)
+      vaultRibMeshes.push(boss, collar)
     }
 
     // 6 transverse barrel arch ribs along the central vault span
@@ -768,6 +1177,7 @@ export function ThreeLibraryHall({
         espressoMat,
       )
       vaultGroup.add(archRib)
+      vaultRibMeshes.push(archRib)
     }
 
     // Rear & front hip-end jack-ribs (center spine + ±4.8m flanking jack-ribs meeting diagonal hips)
@@ -795,6 +1205,7 @@ export function ThreeLibraryHall({
           espressoMat,
         )
         vaultGroup.add(jackRib)
+        vaultRibMeshes.push(jackRib)
       }
     }
 
@@ -813,14 +1224,31 @@ export function ThreeLibraryHall({
         const sidePurlin = new THREE.Mesh(sidePurlinGeo, espressoMat)
         sidePurlin.position.set(sx * rx, py, zMid)
         vaultGroup.add(sidePurlin)
+        vaultRibMeshes.push(sidePurlin)
       }
       for (const zEnd of [zMin, zMax]) {
         const endPurlin = new THREE.Mesh(endPurlinGeo, espressoMat)
         endPurlin.position.set(0, py, zEnd)
         vaultGroup.add(endPurlin)
+        vaultRibMeshes.push(endPurlin)
       }
     }
     scene.add(vaultGroup)
+    registerDestructibleArch([vaultShell], {
+      id: 'arch_glass_dome',
+      nameZh: '天頂玻璃穹頂',
+      nameEn: 'Skylight Glass Dome',
+      material: 'glass',
+      hp: 3,
+      linkedLight: sunLight,
+    })
+    registerDestructibleArch(vaultRibMeshes, {
+      id: 'arch_vault_ribs',
+      nameZh: '穹頂木質拱肋結構',
+      nameEn: 'Vault Timber Ribs',
+      material: 'wood',
+      hp: 5,
+    })
 
     // Clerestory wall band (y = 12.75..15.55) & continuous y = 15.4 load-bearing perimeter cornice frame
     const clerestoryGeo = trackGeo(new THREE.BoxGeometry(0.45, 2.8, 39.4))
@@ -831,6 +1259,13 @@ export function ThreeLibraryHall({
       const sideCornice = new THREE.Mesh(sideCorniceGeo, espressoMat)
       sideCornice.position.set(side * 9.55, VAULT_Y_BASE, -4.6)
       scene.add(clerestory, sideCornice)
+      registerDestructibleArch([clerestory, sideCornice], {
+        id: `arch_clerestory_${side}`,
+        nameZh: side === -1 ? '左側高窗牆帶' : '右側高窗牆帶',
+        nameEn: side === -1 ? 'Left Clerestory Wall' : 'Right Clerestory Wall',
+        material: 'wood',
+        hp: 4,
+      })
     }
 
     const endCorniceGeo = trackGeo(new THREE.BoxGeometry(19.6, 0.36, 0.55))
@@ -838,6 +1273,13 @@ export function ThreeLibraryHall({
       const endCornice = new THREE.Mesh(endCorniceGeo, espressoMat)
       endCornice.position.set(0, VAULT_Y_BASE, zCornice)
       scene.add(endCornice)
+      registerDestructibleArch([endCornice], {
+        id: `arch_end_cornice_${zCornice}`,
+        nameZh: '頂部簷口橫樑',
+        nameEn: 'Perimeter Cornice Beam',
+        material: 'wood',
+        hp: 4,
+      })
     }
 
     // South Wall Grand Entrance Archway Portal (z = 15.05) + Transition Vestibule (z = 14.8..22.6) + Grand Double Doors
@@ -847,10 +1289,24 @@ export function ThreeLibraryHall({
       pier.position.set(side * 7.3, 7.75, 15.05)
       pier.receiveShadow = true
       scene.add(pier)
+      registerDestructibleArch([pier], {
+        id: `arch_south_pier_${side}`,
+        nameZh: side === -1 ? '南側左牆柱' : '南側右牆柱',
+        nameEn: side === -1 ? 'South Left Wall Pier' : 'South Right Wall Pier',
+        material: 'wood',
+        hp: 5,
+      })
     }
     const portalSpandrel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.8, 7.9, 0.5)), espressoMat)
     portalSpandrel.position.set(0, 11.55, 15.05)
     scene.add(portalSpandrel)
+    registerDestructibleArch([portalSpandrel], {
+      id: 'arch_portal_spandrel',
+      nameZh: '南門拱頂上牆',
+      nameEn: 'South Portal Spandrel',
+      material: 'wood',
+      hp: 5,
+    })
 
     // Sculpted Portal Surround (x in [-4.4, +4.4], y in [0, 7.6])
     const portalPillarGeo = trackGeo(new THREE.BoxGeometry(0.46, 7.8, 0.68))
@@ -863,6 +1319,13 @@ export function ThreeLibraryHall({
       const pPlinth = new THREE.Mesh(portalPlinthGeo, espressoMat)
       pPlinth.position.set(side * 4.48, 0.21, 15.02)
       scene.add(pPillar, pPlinth)
+      registerDestructibleArch([pPillar, pPlinth], {
+        id: `arch_portal_pillar_${side}`,
+        nameZh: side === -1 ? '入口左門柱' : '入口右門柱',
+        nameEn: side === -1 ? 'Left Portal Pillar' : 'Right Portal Pillar',
+        material: 'wood',
+        hp: 4,
+      })
 
       // Clean carved walnut wainscot paneling & brass sconce on inner south flanking walls
       const southWainscot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 3.2, 0.12)), walnutMat)
@@ -874,6 +1337,13 @@ export function ThreeLibraryHall({
       const sBulb = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.07, 0.14, 10)), lampShadeMat)
       sBulb.position.set(side * 7.0, 2.34, 14.48)
       scene.add(southWainscot, southWainscotTrim, sPlate, sBulb)
+      registerDestructibleArch([southWainscot, southWainscotTrim, sPlate, sBulb], {
+        id: `arch_south_wainscot_${side}`,
+        nameZh: '南牆護牆板與壁燈',
+        nameEn: 'South Wainscot & Sconce',
+        material: 'wood',
+        hp: 3,
+      })
     }
 
     const portalLintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.9, 0.54, 0.74)), espressoMat)
@@ -881,6 +1351,13 @@ export function ThreeLibraryHall({
     const portalBrassTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.96, 0.08, 0.78)), brassMat)
     portalBrassTrim.position.set(0, 7.51, 15.02)
     scene.add(portalLintel, portalBrassTrim)
+    registerDestructibleArch([portalLintel, portalBrassTrim], {
+      id: 'arch_portal_lintel',
+      nameZh: '入口門楣橫樑',
+      nameEn: 'Entrance Portal Lintel',
+      material: 'wood',
+      hp: 4,
+    })
 
     // Sealed front/rear corner wainscot panels leaving z in [-21.0, +11.4] open into bookstack wings
     const frontSideSealGeo = trackGeo(new THREE.BoxGeometry(0.5, 12.9, 3.6))
@@ -893,6 +1370,20 @@ export function ThreeLibraryHall({
       rearSeal.position.set(side * 9.6, 6.45, -22.55)
       rearSeal.receiveShadow = true
       scene.add(frontSeal, rearSeal)
+      registerDestructibleArch([frontSeal], {
+        id: `arch_front_seal_${side}`,
+        nameZh: '前側護牆壁板',
+        nameEn: 'Front Wing Corner Wall',
+        material: 'wood',
+        hp: 4,
+      })
+      registerDestructibleArch([rearSeal], {
+        id: `arch_rear_seal_${side}`,
+        nameZh: '後側護牆壁板',
+        nameEn: 'Rear Wing Corner Wall',
+        material: 'wood',
+        hp: 4,
+      })
     }
 
     // Entrance Transition Vestibule (x in [-5.6, +5.6], z in [14.8, 22.6], y in [0, 8.0])
@@ -906,49 +1397,108 @@ export function ThreeLibraryHall({
       const vDado = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 1.3, 7.6)), espressoMat)
       vDado.position.set(side * 5.56, 0.65, 18.8)
       scene.add(vWall, vDado)
+      registerDestructibleArch([vWall, vDado], {
+        id: `arch_vestibule_wall_${side}`,
+        nameZh: side === -1 ? '門廳左側牆面' : '門廳右側牆面',
+        nameEn: side === -1 ? 'Vestibule Left Wall' : 'Vestibule Right Wall',
+        material: 'wood',
+        hp: 4,
+      })
 
       for (const pz of [16.8, 20.6]) {
         const vPil = new THREE.Mesh(vestibulePilasterGeo, espressoMat)
         vPil.position.set(side * 5.54, 3.9, pz)
         scene.add(vPil)
+        registerDestructibleArch([vPil], {
+          id: `arch_vestibule_pilaster_${side}_${pz}`,
+          nameZh: '門廳壁柱',
+          nameEn: 'Vestibule Pilaster',
+          material: 'wood',
+          hp: 3,
+        })
       }
 
-      // Flanking walnut console tables inside the vestibule (leaving |x| <= 4.1 wide open)
+      // Flanking walnut console tables inside the vestibule (pickable & destructible!)
+      const consoleGroup = new THREE.Group()
+      consoleGroup.position.set(side * 5.05, 0, 18.7)
       const consoleTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.7, 0.06, 1.8)), walnutMat)
-      consoleTop.position.set(side * 5.05, 0.85, 18.7)
+      consoleTop.position.set(0, 0.85, 0)
       const consoleBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.82, 1.6)), espressoMat)
-      consoleBody.position.set(side * 5.05, 0.41, 18.7)
+      consoleBody.position.set(0, 0.41, 0)
+      consoleGroup.add(consoleTop, consoleBody)
+      scene.add(consoleGroup)
+      registerSceneObject(consoleGroup, {
+        id: `obj_console_table_${side}`,
+        titleZh: side === -1 ? '門廳左玄關桌' : '門廳右玄關桌',
+        titleEn: side === -1 ? 'Left Vestibule Console Table' : 'Right Vestibule Console Table',
+        colorHex: '#6b3f1c',
+        weight: 'heavy',
+        material: 'wood',
+      })
+
+      const consoleLampGroup = new THREE.Group()
+      consoleLampGroup.position.set(side * 5.05, 0.88, 18.7)
       const cLampStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.055, 0.36, 10)), brassMat)
-      cLampStem.position.set(side * 5.05, 1.06, 18.7)
+      cLampStem.position.set(0, 0.18, 0)
       const cLampShade = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.18, 0.2, 14)), lampShadeMat)
-      cLampShade.position.set(side * 5.05, 1.3, 18.7)
-      scene.add(consoleTop, consoleBody, cLampStem, cLampShade)
+      cLampShade.position.set(0, 0.42, 0)
+      consoleLampGroup.add(cLampStem, cLampShade)
+      scene.add(consoleLampGroup)
+      registerSceneObject(consoleLampGroup, {
+        id: `obj_console_lamp_${side}`,
+        titleZh: side === -1 ? '門廳左玄關檯燈' : '門廳右玄關檯燈',
+        titleEn: side === -1 ? 'Left Vestibule Table Lamp' : 'Right Vestibule Table Lamp',
+        colorHex: '#f6d598',
+        weight: 'light',
+        material: 'glass',
+      })
     }
 
     const vestibuleCeiling = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.2, 0.35, 8.2)), espressoMat)
     vestibuleCeiling.position.set(0, 8.05, 18.8)
     scene.add(vestibuleCeiling)
+    const vestibuleBeams: THREE.Object3D[] = [vestibuleCeiling]
     for (const bz of [16.8, 18.8, 20.6]) {
       const beam = new THREE.Mesh(vestibuleBeamGeo, walnutMat)
       beam.position.set(0, 7.78, bz)
       scene.add(beam)
+      vestibuleBeams.push(beam)
     }
+    registerDestructibleArch(vestibuleBeams, {
+      id: 'arch_vestibule_ceiling',
+      nameZh: '門廳天花板與木樑',
+      nameEn: 'Vestibule Ceiling & Beams',
+      material: 'wood',
+      hp: 4,
+    })
 
-    // Hanging Brass Vestibule Chandelier Lantern & Warm Foyer PointLight
-    const vChain = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 1.3, 8)), brassMat)
-    vChain.position.set(0, 7.22, 18.6)
-    const vCap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.46, 0.18, 16)), espressoMat)
-    vCap.position.set(0, 6.56, 18.6)
-    const vLanternShade = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.34, 0.24, 0.5, 16)), lampShadeMat)
-    vLanternShade.position.set(0, 6.24, 18.6)
-    const vBottomFinial = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.16, 0.22, 12)), brassMat)
-    vBottomFinial.rotation.x = Math.PI
-    vBottomFinial.position.set(0, 5.9, 18.6)
-    scene.add(vChain, vCap, vLanternShade, vBottomFinial)
-
+    // Hanging Brass Vestibule Chandelier Lantern (pickable & destructible!)
     const foyerLight = new THREE.PointLight('#ffd699', 2.6, 20, 1.15)
     foyerLight.position.set(0, 5.8, 18.6)
     scene.add(foyerLight)
+
+    const vestibuleChandelierGroup = new THREE.Group()
+    vestibuleChandelierGroup.position.set(0, 6.56, 18.6)
+    const vChain = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 1.3, 8)), brassMat)
+    vChain.position.set(0, 0.66, 0)
+    const vCap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.46, 0.18, 16)), espressoMat)
+    vCap.position.set(0, 0, 0)
+    const vLanternShade = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.34, 0.24, 0.5, 16)), lampShadeMat)
+    vLanternShade.position.set(0, -0.32, 0)
+    const vBottomFinial = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.16, 0.22, 12)), brassMat)
+    vBottomFinial.rotation.x = Math.PI
+    vBottomFinial.position.set(0, -0.66, 0)
+    vestibuleChandelierGroup.add(vChain, vCap, vLanternShade, vBottomFinial)
+    scene.add(vestibuleChandelierGroup)
+    registerSceneObject(vestibuleChandelierGroup, {
+      id: 'obj_vestibule_chandelier',
+      titleZh: '門廳黃銅吊燈',
+      titleEn: 'Vestibule Brass Chandelier',
+      colorHex: '#f6d598',
+      weight: 'medium',
+      material: 'glass',
+      linkedLight: foyerLight,
+    })
 
     // Burgundy & Brass Entrance Runner Carpet guiding guests through the vestibule
     const runnerMat = trackMat(
@@ -958,21 +1508,38 @@ export function ThreeLibraryHall({
         metalness: 0.02,
       }),
     )
+    const runnerGroup = new THREE.Group()
+    runnerGroup.position.set(0, 0.01, 18.5)
     const runnerRug = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.4, 0.018, 7.6)), runnerMat)
-    runnerRug.position.set(0, 0.01, 18.5)
     runnerRug.receiveShadow = true
-    scene.add(runnerRug)
+    runnerGroup.add(runnerRug)
     for (const side of [-1, 1]) {
       const rBorder = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 0.02, 7.6)), brassMat)
-      rBorder.position.set(side * 1.62, 0.012, 18.5)
-      scene.add(rBorder)
+      rBorder.position.set(side * 1.62, 0.002, 0)
+      runnerGroup.add(rBorder)
     }
+    scene.add(runnerGroup)
+    registerSceneObject(runnerGroup, {
+      id: 'obj_entrance_runner',
+      titleZh: '門廳紅金迎賓長地毯',
+      titleEn: 'Entrance Runner Carpet',
+      colorHex: '#5c1d24',
+      weight: 'medium',
+      material: 'fabric',
+    })
 
     // Grand Double-Leaf Library Entrance Doors (z = 22.36) + Daylight Transom Fanlight
     const vestibuleEndWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.2, 8.2, 0.6)), espressoMat)
     vestibuleEndWall.position.set(0, 4.1, 22.75)
     vestibuleEndWall.receiveShadow = true
     scene.add(vestibuleEndWall)
+    registerDestructibleArch([vestibuleEndWall], {
+      id: 'arch_vestibule_end_wall',
+      nameZh: '大門外牆壁體',
+      nameEn: 'South Entrance End Wall',
+      material: 'wood',
+      hp: 5,
+    })
 
     const fanlightDaylightMat = trackMat(
       new THREE.MeshStandardMaterial({
@@ -992,6 +1559,9 @@ export function ThreeLibraryHall({
     const doorCrownTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.3, 0.08, 0.46)), brassMat)
     doorCrownTrim.position.set(0, 4.74, 22.34)
     scene.add(doorCrown, doorCrownTrim)
+    const doorArchFrameObjs: THREE.Object3D[] = [doorCrown, doorCrownTrim]
+    const doorSidelightObjs: THREE.Object3D[] = []
+    const doorLeavesObjs: THREE.Object3D[] = []
 
     for (const side of [-1, 1]) {
       const innerJamb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 5.0, 0.36)), espressoMat)
@@ -999,16 +1569,19 @@ export function ThreeLibraryHall({
       const outerJamb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 5.1, 0.4)), walnutMat)
       outerJamb.position.set(side * 3.0, 2.55, 22.34)
       scene.add(innerJamb, outerJamb)
+      doorArchFrameObjs.push(innerJamb, outerJamb)
 
       // Flanking frosted glass sidelight windows
       const sidelight = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.54, 4.2)), fanlightDaylightMat)
       sidelight.position.set(side * 2.58, 2.55, 22.34)
       sidelight.rotation.y = Math.PI
       scene.add(sidelight)
+      doorSidelightObjs.push(sidelight)
       for (const sy of [1.5, 2.55, 3.6]) {
         const sBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.58, 0.06, 0.06)), espressoMat)
         sBar.position.set(side * 2.58, sy, 22.31)
         scene.add(sBar)
+        doorSidelightObjs.push(sBar)
       }
 
       // Tall Mahogany Door Leaf + Carved Panels + Brass Inlay & Handles
@@ -1016,6 +1589,7 @@ export function ThreeLibraryHall({
       doorLeaf.position.set(side * 1.04, 2.4, 22.36)
       doorLeaf.castShadow = true
       scene.add(doorLeaf)
+      doorLeavesObjs.push(doorLeaf)
 
       for (const py of [1.05, 2.45, 3.85]) {
         const dPanel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.48, 1.05, 0.06)), walnutMat)
@@ -1023,6 +1597,7 @@ export function ThreeLibraryHall({
         const dBrass = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.56, 1.13, 0.03)), brassMat)
         dBrass.position.set(side * 1.04, py, 22.28)
         scene.add(dBrass, dPanel)
+        doorLeavesObjs.push(dBrass, dPanel)
       }
 
       const kickplate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.86, 0.36, 0.04)), brassMat)
@@ -1032,12 +1607,14 @@ export function ThreeLibraryHall({
       const handleBar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.56, 10)), doorBrassMat)
       handleBar.position.set(side * 0.24, 1.75, 22.19)
       scene.add(kickplate, handlePlate, handleBar)
+      doorLeavesObjs.push(kickplate, handlePlate, handleBar)
     }
 
     // Center Brass Astragal Seam
     const centerAstragal = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 4.78, 0.2)), doorBrassMat)
     centerAstragal.position.set(0, 2.39, 22.32)
     scene.add(centerAstragal)
+    doorLeavesObjs.push(centerAstragal)
 
     // Semi-Circular Daylight Fanlight Transom Window above the Double Doors
     const fanlightGlass = new THREE.Mesh(
@@ -1052,6 +1629,7 @@ export function ThreeLibraryHall({
     )
     fanlightRim.position.set(0, 4.95, 22.3)
     scene.add(fanlightGlass, fanlightRim)
+    const fanlightObjs: THREE.Object3D[] = [fanlightGlass, fanlightRim]
 
     const fanSpokeGeo = trackGeo(new THREE.BoxGeometry(0.06, 2.04, 0.06))
     for (const ang of [-0.95, -0.48, 0, 0.48, 0.95]) {
@@ -1059,7 +1637,37 @@ export function ThreeLibraryHall({
       spoke.position.set(-Math.sin(ang) * 1.02, 4.95 + Math.cos(ang) * 1.02, 22.32)
       spoke.rotation.z = ang
       scene.add(spoke)
+      fanlightObjs.push(spoke)
     }
+
+    registerDestructibleArch(doorArchFrameObjs, {
+      id: 'arch_door_frame',
+      nameZh: '大門雕花門框',
+      nameEn: 'Entrance Door Architrave',
+      material: 'wood',
+      hp: 4,
+    })
+    registerDestructibleArch(doorSidelightObjs, {
+      id: 'arch_door_sidelights',
+      nameZh: '大門兩側磨砂窗',
+      nameEn: 'Door Frosted Sidelights',
+      material: 'glass',
+      hp: 2,
+    })
+    registerDestructibleArch(doorLeavesObjs, {
+      id: 'arch_door_leaves',
+      nameZh: '紅木雙開大門',
+      nameEn: 'Grand Double Doors',
+      material: 'wood',
+      hp: 4,
+    })
+    registerDestructibleArch(fanlightObjs, {
+      id: 'arch_door_fanlight',
+      nameZh: '半圓採光氣窗',
+      nameEn: 'Entrance Fanlight Glass',
+      material: 'glass',
+      hp: 2,
+    })
 
     // 3. Three-Story Atrium Mezzanines, Deep Double-Sided Bookstack Wings (180 bays/wing) & Ladders
     const corniceGeo = trackGeo(new THREE.BoxGeometry(1.1, 0.26, 32.4))
@@ -1178,6 +1786,14 @@ export function ThreeLibraryHall({
       ladder.position.set(footX, footY, zPos)
       ladder.rotation.z = side * -theta
       scene.add(ladder)
+      registerSceneObject(ladder, {
+        id: `obj_ladder_${key}`,
+        titleZh: `${tier}F ${side === -1 ? '左側' : '右側'}滑輪木梯`,
+        titleEn: `${tier}F ${side === -1 ? 'Left' : 'Right'} Rolling Ladder`,
+        colorHex: '#8c5628',
+        weight: 'medium',
+        material: 'wood',
+      })
     }
 
     for (const side of [-1, 1] as const) {
@@ -1216,6 +1832,8 @@ export function ThreeLibraryHall({
         frontEndRail2F,
         frontEndPanel2F,
       )
+      const rail2FBackObjs: THREE.Object3D[] = [topRail2FBack, panel2FBack]
+      const rail2FFrontObjs: THREE.Object3D[] = [topRail2FFront, panel2FFront, frontEndTrim2F, frontEndRail2F, frontEndPanel2F]
       for (const [nx, nz] of [
         [5.4, -20.6],
         [5.4, -5.8],
@@ -1226,7 +1844,23 @@ export function ThreeLibraryHall({
         const post2F = new THREE.Mesh(newelPostGeo, espressoMat)
         post2F.position.set(side * nx, 4.78, nz)
         scene.add(post2F)
+        if (nz < -5) rail2FBackObjs.push(post2F)
+        else rail2FFrontObjs.push(post2F)
       }
+      registerDestructibleArch(rail2FBackObjs, {
+        id: `arch_rail_2f_back_${side}`,
+        nameZh: '2F 後段迴廊欄杆',
+        nameEn: '2F Rear Balustrade',
+        material: 'wood',
+        hp: 3,
+      })
+      registerDestructibleArch(rail2FFrontObjs, {
+        id: `arch_rail_2f_front_${side}`,
+        nameZh: '2F 前段迴廊欄杆',
+        nameEn: '2F Front Balustrade',
+        material: 'wood',
+        hp: 3,
+      })
 
       // 3F Atrium Stepped Mezzanine Gallery (|x| in [6.75, 9.6], y = 8.50 -> top 8.60)
       const balcony3F = new THREE.Mesh(balcony3FFloorGeo, walnutMat)
@@ -1263,6 +1897,8 @@ export function ThreeLibraryHall({
         frontEndRail3F,
         frontEndPanel3F,
       )
+      const rail3FBackObjs: THREE.Object3D[] = [topRail3FBack, panel3FBack]
+      const rail3FFrontObjs: THREE.Object3D[] = [topRail3FFront, panel3FFront, frontEndTrim3F, frontEndRail3F, frontEndPanel3F]
       for (const [nx, nz] of [
         [6.8, -21.8],
         [6.8, -0.4],
@@ -1273,7 +1909,23 @@ export function ThreeLibraryHall({
         const post3F = new THREE.Mesh(newelPostGeo, espressoMat)
         post3F.position.set(side * nx, 9.08, nz)
         scene.add(post3F)
+        if (nz < 0) rail3FBackObjs.push(post3F)
+        else rail3FFrontObjs.push(post3F)
       }
+      registerDestructibleArch(rail3FBackObjs, {
+        id: `arch_rail_3f_back_${side}`,
+        nameZh: '3F 後段迴廊欄杆',
+        nameEn: '3F Rear Balustrade',
+        material: 'wood',
+        hp: 3,
+      })
+      registerDestructibleArch(rail3FFrontObjs, {
+        id: `arch_rail_3f_front_${side}`,
+        nameZh: '3F 前段迴廊欄杆',
+        nameEn: '3F Front Balustrade',
+        material: 'wood',
+        hp: 3,
+      })
 
       // Deep 3-Story Bookstack Wing Slabs, Roof Ceiling & Outer Enclosure Walls (|x| in [9.6, 23.8])
       const wing2FFloor = new THREE.Mesh(wingSlabGeo, walnutMat)
@@ -1294,6 +1946,27 @@ export function ThreeLibraryHall({
       wingFront.position.set(side * 16.75, 6.5, 11.65)
       wingFront.receiveShadow = true
       scene.add(wing2FFloor, wing3FFloor, wingRoof, wingOuter, wingRear, wingFront)
+      registerDestructibleArch([wingOuter], {
+        id: `arch_wing_outer_${side}`,
+        nameZh: side === -1 ? '西翼外牆壁板' : '東翼外牆壁板',
+        nameEn: side === -1 ? 'West Wing Outer Wall' : 'East Wing Outer Wall',
+        material: 'wood',
+        hp: 5,
+      })
+      registerDestructibleArch([wingRear], {
+        id: `arch_wing_rear_${side}`,
+        nameZh: '書庫後端封牆',
+        nameEn: 'Wing Rear Enclosure Wall',
+        material: 'wood',
+        hp: 5,
+      })
+      registerDestructibleArch([wingFront], {
+        id: `arch_wing_front_${side}`,
+        nameZh: '書庫前端封牆',
+        nameEn: 'Wing Front Enclosure Wall',
+        material: 'wood',
+        hp: 5,
+      })
 
       // Continuous upper carved frieze & cornice framing the atrium-wing colonnade opening
       const frieze = new THREE.Mesh(friezeGeo, carvedFriezeMat)
@@ -1303,6 +1976,13 @@ export function ThreeLibraryHall({
       const goldTrim = new THREE.Mesh(goldTrimGeo, brassMat)
       goldTrim.position.set(side * 9.3, 12.68, -4.8)
       scene.add(frieze, cornice, goldTrim)
+      registerDestructibleArch([frieze, cornice, goldTrim], {
+        id: `arch_frieze_${side}`,
+        nameZh: '雕花楣飾與金線線板',
+        nameEn: 'Carved Frieze & Cornice',
+        material: 'wood',
+        hp: 4,
+      })
 
       // Full-height 3-story pilasters aligned with the 6 bookcase row ends + wing boundaries
       const colX = side * 9.55
@@ -1327,22 +2007,40 @@ export function ThreeLibraryHall({
         pFinialSpire.rotation.y = Math.PI / 4
 
         scene.add(pBase, pShaft, pCap, pFinialBase, pFinialSpire)
+        registerDestructibleArch([pBase, pShaft, pCap, pFinialBase, pFinialSpire], {
+          id: `arch_pilaster_${side}_${colZ}`,
+          nameZh: '三層通高木壁柱',
+          nameEn: '3-Story Colonnade Pilaster',
+          material: 'wood',
+          hp: 4,
+        })
       }
 
       // Atrium-facing warm sconces mounted along the bookcase pilasters on 1F, 2F & 3F
       for (const sz of [-16.9, -8.1, 2.7, 11.2]) {
         const sconceX = side * 9.32
         for (const sy of [2.15, 6.45, 10.75]) {
+          const sconceGroup = new THREE.Group()
+          sconceGroup.position.set(sconceX, sy, sz)
           const plate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.04, 0.22, 0.12)), brassMat)
-          plate.position.set(sconceX, sy, sz)
-          scene.add(plate)
+          sconceGroup.add(plate)
           for (const dz of [-0.12, 0.12]) {
             const arm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.028, 0.028)), brassMat)
-            arm.position.set(sconceX - side * 0.07, sy - 0.03, sz + dz)
+            arm.position.set(-side * 0.07, -0.03, dz)
             const bulb = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.036, 0.055, 0.11, 8)), lampShadeMat)
-            bulb.position.set(sconceX - side * 0.12, sy + 0.06, sz + dz)
-            scene.add(arm, bulb)
+            bulb.position.set(-side * 0.12, 0.06, dz)
+            sconceGroup.add(arm, bulb)
           }
+          scene.add(sconceGroup)
+          registerSceneObject(sconceGroup, {
+            id: `obj_wall_sconce_${side}_${sz}_${sy}`,
+            titleZh: '柱面雙臂黃銅壁燈',
+            titleEn: 'Colonnade Brass Sconce',
+            colorHex: '#f6d598',
+            weight: 'light',
+            material: 'glass',
+            hp: 1,
+          })
         }
       }
 
@@ -1414,6 +2112,10 @@ export function ThreeLibraryHall({
     for (const im of [rowPlinthInst, rowBackInst, rowShelfInst, rowDividerInst, rowCrownInst, rowGoldTrimInst, rowRiserInst, rowEndCapInst]) {
       im.instanceMatrix.needsUpdate = true
       scene.add(im)
+      instancedBackups.push({
+        mesh: im,
+        origMatrices: new Float32Array(im.instanceMatrix.array),
+      })
     }
 
     // Warm Aisle Ceiling Lanterns along all 7 aisles on every floor (84 fixtures)
@@ -1438,12 +2140,23 @@ export function ThreeLibraryHall({
     lanternStemInst.instanceMatrix.needsUpdate = true
     lanternShadeInst.instanceMatrix.needsUpdate = true
     scene.add(lanternStemInst, lanternShadeInst)
+    instancedBackups.push(
+      { mesh: lanternStemInst, origMatrices: new Float32Array(lanternStemInst.instanceMatrix.array) },
+      { mesh: lanternShadeInst, origMatrices: new Float32Array(lanternShadeInst.instanceMatrix.array) },
+    )
 
     // 4. Expanded Rear Wall (inner face z = -24.0, top flush into y = 15.4 cornice): 1F Fireplace + Upper Chinese Moon Window + Twin Vertical Scrolls
     const backWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(20.4, 15.5, 0.6)), espressoMat)
     backWall.position.set(0, 7.75, -24.3)
     backWall.receiveShadow = true
     scene.add(backWall)
+    registerDestructibleArch([backWall], {
+      id: 'arch_back_wall',
+      nameZh: '北側大牆面',
+      nameEn: 'North Rear Wall',
+      material: 'wood',
+      hp: 6,
+    })
 
     // Expanded Rear 2F connecting deck & balustrade (y = 4.20, z = -20.6)
     const rearBalcony2F = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(19.2, 0.2, 3.35)), walnutMat)
@@ -1454,6 +2167,13 @@ export function ThreeLibraryHall({
     const rearBalustrade2F = new THREE.Mesh(createBalustradePanelGeo(10.8), woodBalusterMat)
     rearBalustrade2F.position.set(0, 4.78, -20.6)
     scene.add(rearBalcony2F, rearTopRail2F, rearBalustrade2F)
+    registerDestructibleArch([rearTopRail2F, rearBalustrade2F], {
+      id: 'arch_rear_rail_2f',
+      nameZh: '2F 北側連廊欄杆',
+      nameEn: '2F Rear Balcony Balustrade',
+      material: 'wood',
+      hp: 3,
+    })
 
     // Expanded Rear 3F connecting deck & stepped-outward balustrade (y = 8.50, z = -21.8)
     const rearBalcony3F = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(19.2, 0.2, 2.15)), walnutMat)
@@ -1464,6 +2184,13 @@ export function ThreeLibraryHall({
     const rearBalustrade3F = new THREE.Mesh(createBalustradePanelGeo(13.6), woodBalusterMat)
     rearBalustrade3F.position.set(0, 9.08, -21.8)
     scene.add(rearBalcony3F, rearTopRail3F, rearBalustrade3F)
+    registerDestructibleArch([rearTopRail3F, rearBalustrade3F], {
+      id: 'arch_rear_rail_3f',
+      nameZh: '3F 北側連廊欄杆',
+      nameEn: '3F Rear Balcony Balustrade',
+      material: 'wood',
+      hp: 3,
+    })
 
     // Clean carved wood wainscoting panels flanking the 1F fireplace (zero fake books)
     for (const wx of [-5.4, 5.4]) {
@@ -1472,6 +2199,13 @@ export function ThreeLibraryHall({
       const wFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.1, 2.5, 0.08)), espressoMat)
       wFrame.position.set(wx, 1.6, -23.72)
       scene.add(wPanel, wFrame)
+      registerDestructibleArch([wPanel, wFrame], {
+        id: `arch_rear_wainscot_${wx}`,
+        nameZh: '壁爐旁雕花護牆板',
+        nameEn: 'Fireplace Flanking Wainscot',
+        material: 'wood',
+        hp: 3,
+      })
     }
 
     // Realistic Human-Scale Slate & Carved Walnut 1F Fireplace (Mantel height = 1.85m, flush against z = -24.2)
@@ -1491,6 +2225,7 @@ export function ThreeLibraryHall({
     fireboxDarkInterior.position.set(0, 0.72, -23.66)
     scene.add(fireboxDarkInterior)
 
+    const fireplaceStoneObjs: THREE.Object3D[] = [hearthSlab, fireplaceBack, fireboxDarkInterior]
     for (const side of [-1, 1]) {
       const jamb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 1.55, 0.44)), darkSlateMat)
       jamb.position.set(side * 1.06, 0.8, -23.52)
@@ -1500,6 +2235,7 @@ export function ThreeLibraryHall({
       outerCol.position.set(side * 1.47, 0.9, -23.48)
       outerCol.castShadow = true
       scene.add(jamb, outerCol)
+      fireplaceStoneObjs.push(jamb, outerCol)
     }
 
     const slateLintels = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.65, 0.4, 0.45)), darkSlateMat)
@@ -1508,6 +2244,14 @@ export function ThreeLibraryHall({
     mantelShelf.position.set(0, 1.85, -23.42)
     mantelShelf.castShadow = true
     scene.add(slateLintels, mantelShelf)
+    fireplaceStoneObjs.push(slateLintels, mantelShelf)
+    registerDestructibleArch(fireplaceStoneObjs, {
+      id: 'arch_fireplace_masonry',
+      nameZh: '石砌壁爐與胡桃木壁爐架',
+      nameEn: 'Slate Fireplace & Mantel',
+      material: 'stone',
+      hp: 4,
+    })
 
     const emberBed = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(1.15, 0.11, 0.36)),
@@ -1530,19 +2274,32 @@ export function ThreeLibraryHall({
       { pos: [-0.1, 0.29, -23.42], rot: [-0.2, -0.35, Math.PI / 2 + 0.18] },
       { pos: [0.14, 0.27, -23.48], rot: [0.15, 0.4, Math.PI / 2 - 0.22] },
     ]
-    for (const lg of logAngles) {
+    logAngles.forEach((lg, idx) => {
+      const logGroup = new THREE.Group()
+      logGroup.position.set(...lg.pos)
+      logGroup.rotation.set(...lg.rot)
       const log = new THREE.Mesh(logGeo, logMat)
-      log.position.set(...lg.pos)
-      log.rotation.set(...lg.rot)
-      scene.add(log)
-    }
+      logGroup.add(log)
+      scene.add(logGroup)
+      registerSceneObject(logGroup, {
+        id: `obj_fireplace_log_${idx}`,
+        titleZh: `壁爐燃燒木柴 #${idx + 1}`,
+        titleEn: `Fireplace Log #${idx + 1}`,
+        colorHex: '#3b1f0e',
+        weight: 'light',
+        material: 'wood',
+        hp: 2,
+      })
+    })
 
     const flamePlaneGeo = trackGeo(new THREE.PlaneGeometry(1.15, 1.05))
+    const flameObjs: THREE.Object3D[] = [emberBed]
     for (const rotY of [0, -0.42, 0.42]) {
       const flame = new THREE.Mesh(flamePlaneGeo, fireplaceFlameMat)
       flame.position.set(0, 0.68, -23.45)
       flame.rotation.y = rotY
       scene.add(flame)
+      flameObjs.push(flame)
     }
 
     const sparkCount = 24
@@ -1567,6 +2324,16 @@ export function ThreeLibraryHall({
     )
     const fireSparks = new THREE.Points(sparkGeo, sparkMat)
     scene.add(fireSparks)
+    flameObjs.push(fireSparks)
+    registerDestructibleArch(flameObjs, {
+      id: 'arch_fireplace_fire',
+      nameZh: '壁爐餘燼與火焰',
+      nameEn: 'Fireplace Embers & Flames',
+      material: 'stone',
+      debrisColors: ['#ff5210', '#fbbf24', '#26140a'],
+      hp: 2,
+      linkedLight: fireplaceLight,
+    })
 
     // Upper-Center Rear Wall: Grand Chinese Moon Window (y = 12.2, radius = 2.45, flush at z = -23.86)
     const moonGlass = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(2.45, 48)), moonWindowMat)
@@ -1574,22 +2341,39 @@ export function ThreeLibraryHall({
     const moonRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.48, 0.13, 14, 56)), espressoMat)
     moonRim.position.set(0, 12.2, -23.8)
     scene.add(moonGlass, moonRim)
+    const moonObjs: THREE.Object3D[] = [moonGlass, moonRim]
 
     const moonVertMullionGeo = trackGeo(new THREE.BoxGeometry(0.085, 4.35, 0.08))
     for (const mx of [-1.06, 1.06]) {
       const mv = new THREE.Mesh(moonVertMullionGeo, espressoMat)
       mv.position.set(mx, 12.2, -23.81)
       scene.add(mv)
+      moonObjs.push(mv)
     }
     const moonHorizMullion = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.2, 0.085, 0.08)), espressoMat)
     moonHorizMullion.position.set(0, 10.95, -23.81)
     scene.add(moonHorizMullion)
+    moonObjs.push(moonHorizMullion)
+    registerDestructibleArch(moonObjs, {
+      id: 'arch_moon_window',
+      nameZh: '北牆中式月洞窗',
+      nameEn: 'Grand Chinese Moon Window',
+      material: 'glass',
+      hp: 2,
+      linkedLight: moonWindowLight,
+    })
 
     // Flanking Vertical Chinese Hanging Scrolls (Left = Calligraphy, Right = Ink-Wash Landscape)
     const scrollPlaneGeo = trackGeo(new THREE.PlaneGeometry(1.65, 4.2))
     const scrollStaveGeo = trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 1.88, 12))
     const scrollCapGeo = trackGeo(new THREE.CylinderGeometry(0.048, 0.048, 0.08, 12))
-    const buildHangingScroll = (x: number, mat: THREE.Material) => {
+    const buildHangingScroll = (
+      x: number,
+      mat: THREE.Material,
+      id: string,
+      titleZh: string,
+      titleEn: string,
+    ) => {
       const sg = new THREE.Group()
       sg.position.set(x, 12.1, -23.82)
 
@@ -1621,12 +2405,21 @@ export function ThreeLibraryHall({
       hook.position.set(0, 2.66, 0.04)
       sg.add(cordL, cordR, hook)
       scene.add(sg)
+      registerSceneObject(sg, {
+        id,
+        titleZh,
+        titleEn,
+        colorHex: '#f5ecd8',
+        weight: 'light',
+        material: 'fabric',
+        hp: 2,
+      })
     }
-    buildHangingScroll(-4.75, calligraphyScrollMat)
-    buildHangingScroll(4.75, landscapeScrollMat)
+    buildHangingScroll(-4.75, calligraphyScrollMat, 'obj_scroll_left', '書法掛軸', 'Calligraphy Hanging Scroll')
+    buildHangingScroll(4.75, landscapeScrollMat, 'obj_scroll_right', '水墨山水掛軸', 'Landscape Hanging Scroll')
 
     // 4b. Four Realistic-Scale Standing Floor Lamps (Total height ~1.72m)
-    const buildFloorLamp = (lx: number, lz: number) => {
+    const buildFloorLamp = (lx: number, lz: number, idx: number) => {
       const lamp = new THREE.Group()
       lamp.position.set(lx, 0, lz)
       const base = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.16, 0.21, 0.06, 16)), ironBronzeMat)
@@ -1642,11 +2435,20 @@ export function ThreeLibraryHall({
       bulb.position.y = 1.52
       lamp.add(base, pole, shade, bulb)
       scene.add(lamp)
+      registerSceneObject(lamp, {
+        id: `obj_floor_lamp_${idx}`,
+        titleZh: `典雅黃銅落地燈 #${idx + 1}`,
+        titleEn: `Standing Floor Lamp #${idx + 1}`,
+        colorHex: '#c59b48',
+        weight: 'medium',
+        material: 'glass',
+        hp: 2,
+      })
     }
-    buildFloorLamp(-3.8, -20.4)
-    buildFloorLamp(3.8, -20.4)
-    buildFloorLamp(-5.8, -8.8)
-    buildFloorLamp(5.8, -10.4)
+    buildFloorLamp(-3.8, -20.4, 0)
+    buildFloorLamp(3.8, -20.4, 1)
+    buildFloorLamp(-5.8, -8.8, 2)
+    buildFloorLamp(5.8, -10.4, 3)
 
     // 4c. Fireside Lounge Ensemble (Realistic Human Proportions, shifted deeper to z = -15.8)
     const rug = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(3.1, 64)), aubussonRugMat)
@@ -1654,8 +2456,16 @@ export function ThreeLibraryHall({
     rug.position.set(0, 0.012, -15.8)
     rug.receiveShadow = true
     scene.add(rug)
+    registerDestructibleArch([rug], {
+      id: 'arch_aubusson_rug',
+      nameZh: '波斯圓形大地毯',
+      nameEn: 'Aubusson Lounge Rug',
+      material: 'fabric',
+      debrisColors: ['#5c1d24', '#c59b48', '#f5ecd8'],
+      hp: 2,
+    })
 
-    const buildWingbackChair = (x: number, z: number, rotY: number) => {
+    const buildWingbackChair = (x: number, z: number, rotY: number, idx: number) => {
       const chair = new THREE.Group()
       chair.position.set(x, 0, z)
       chair.rotation.y = rotY
@@ -1701,9 +2511,17 @@ export function ThreeLibraryHall({
 
       chair.add(seat, backrest, pillow)
       scene.add(chair)
+      registerSceneObject(chair, {
+        id: `obj_wingback_chair_${idx}`,
+        titleZh: idx === 0 ? '左側法式翼背沙發椅' : '右側法式翼背沙發椅',
+        titleEn: idx === 0 ? 'Left Wingback Armchair' : 'Right Wingback Armchair',
+        colorHex: '#efe5d6',
+        weight: 'heavy',
+        material: 'fabric',
+      })
     }
-    buildWingbackChair(-2.3, -16.0, 0.65)
-    buildWingbackChair(2.3, -16.0, -0.65)
+    buildWingbackChair(-2.3, -16.0, 0.65, 0)
+    buildWingbackChair(2.3, -16.0, -0.65, 1)
 
     // Cream Upholstered 2-Seat Loveseat Sofa & companion tea table
     const sofaGroup = new THREE.Group()
@@ -1738,15 +2556,35 @@ export function ThreeLibraryHall({
       sofaGroup.add(sArm, sPillow)
     }
     scene.add(sofaGroup)
+    registerSceneObject(sofaGroup, {
+      id: 'obj_loveseat_sofa',
+      titleZh: '奶油布藝雙人沙發',
+      titleEn: 'Cream Loveseat Sofa',
+      colorHex: '#efe5d6',
+      weight: 'heavy',
+      material: 'fabric',
+      hp: 5,
+    })
 
+    const teaTableGroup = new THREE.Group()
+    teaTableGroup.position.set(4.7, 0, -6.2)
     const teaTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.42, 0.42, 0.05, 20)), walnutMat)
-    teaTop.position.set(4.7, 0.62, -6.2)
+    teaTop.position.set(0, 0.62, 0)
     teaTop.castShadow = true
     const teaCol = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.07, 0.11, 0.54, 12)), espressoMat)
-    teaCol.position.set(4.7, 0.32, -6.2)
+    teaCol.position.set(0, 0.32, 0)
     const teaBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.3, 0.07, 16)), espressoMat)
-    teaBase.position.set(4.7, 0.035, -6.2)
-    scene.add(teaTop, teaCol, teaBase)
+    teaBase.position.set(0, 0.035, 0)
+    teaTableGroup.add(teaTop, teaCol, teaBase)
+    scene.add(teaTableGroup)
+    registerSceneObject(teaTableGroup, {
+      id: 'obj_tea_table',
+      titleZh: '胡桃木小圓茶几',
+      titleEn: 'Walnut Pedestal Tea Table',
+      colorHex: '#6b3f1c',
+      weight: 'medium',
+      material: 'wood',
+    })
 
     // 5. Dynamic 3-Story Auto-Classified Instanced Bookshelves (Realistic 0.34m Folio Books)
     const dynamicGroup = new THREE.Group()
@@ -1820,6 +2658,237 @@ export function ThreeLibraryHall({
     heldBookGroup.add(heldCoverMesh, heldPagesMesh, heldBandTop, heldBandBot)
     heldBookGroup.visible = false
     scene.add(heldBookGroup)
+
+    // First-person gloved fist prop (shown briefly when punching bare-handed)
+    const fistGroup = new THREE.Group()
+    const fistGloveMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#f3e7d9', roughness: 0.48, metalness: 0.05 }),
+    )
+    const fistKnuckleMesh = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.115, 0.095, 0.12)),
+      fistGloveMat,
+    )
+    const fistThumbMesh = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.052, 0.048, 0.072)),
+      fistGloveMat,
+    )
+    fistThumbMesh.position.set(-0.062, -0.012, -0.01)
+    const fistCuffMesh = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.054, 0.058, 0.045, 14)),
+      brassMat,
+    )
+    fistCuffMesh.rotation.x = Math.PI / 2
+    fistCuffMesh.position.set(0, -0.01, 0.078)
+    const fistArmMesh = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.048, 0.052, 0.18, 12)),
+      walnutMat,
+    )
+    fistArmMesh.rotation.x = Math.PI / 2
+    fistArmMesh.position.set(0, -0.014, 0.18)
+    fistGroup.add(fistKnuckleMesh, fistThumbMesh, fistCuffMesh, fistArmMesh)
+    fistGroup.visible = false
+    scene.add(fistGroup)
+
+    // Atrium Pickable Prop Book Stand ([-2.35, 0, 6.2]) — 5 hardcover tomes ready to grab & wield
+    const propStandX = -2.35
+    const propStandZ = 6.2
+    const propStandGroup = new THREE.Group()
+    propStandGroup.position.set(propStandX, 0, propStandZ)
+    const propPlinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.76, 0.06, 0.56)), espressoMat)
+    propPlinth.position.set(0, 0.03, 0)
+    propPlinth.castShadow = true
+    propPlinth.receiveShadow = true
+    const propPedestal = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.62, 0.42)), marquetryMat)
+    propPedestal.position.set(0, 0.37, 0)
+    propPedestal.castShadow = true
+    propPedestal.receiveShadow = true
+    const propTopSlab = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.05, 0.64)), walnutMat)
+    propTopSlab.position.set(0, 0.705, 0)
+    propTopSlab.castShadow = true
+    propTopSlab.receiveShadow = true
+    const propTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.86, 0.022, 0.66)), brassMat)
+    propTrim.position.set(0, 0.675, 0)
+    propStandGroup.add(propPlinth, propPedestal, propTopSlab, propTrim)
+    scene.add(propStandGroup)
+    registerSceneObject(propStandGroup, {
+      id: 'obj_prop_book_stand',
+      titleZh: '中庭硬殼書展示台',
+      titleEn: 'Atrium Display Table',
+      colorHex: '#6b3f1c',
+      weight: 'medium',
+      material: 'wood',
+    })
+
+    interface PropBookEntry {
+      id: string
+      titleZh: string
+      titleEn: string
+      coverHex: string
+      group: THREE.Group
+      hitMesh: THREE.Mesh
+      basePos: THREE.Vector3
+      baseRotY: number
+    }
+
+    const PROP_BOOK_SPECS = [
+      {
+        id: 'prop_principia',
+        titleZh: '自然哲學的數學原理（精裝磚頭版）',
+        titleEn: 'Principia Mathematica (Hardcover Brick)',
+        coverHex: '#7c2d12',
+        dx: -0.14,
+        dy: 0.752,
+        dz: 0.02,
+        rotY: 0.14,
+      },
+      {
+        id: 'prop_encyclopedia',
+        titleZh: '大百科全書合訂厚本',
+        titleEn: 'Grand Encyclopedia Omnibus',
+        coverHex: '#1e3a5f',
+        dx: -0.13,
+        dy: 0.802,
+        dz: 0.01,
+        rotY: -0.09,
+      },
+      {
+        id: 'prop_calculus',
+        titleZh: '高階微積分重裝本',
+        titleEn: 'Heavyweight Advanced Calculus',
+        coverHex: '#6b252b',
+        dx: 0.16,
+        dy: 0.752,
+        dz: -0.03,
+        rotY: -0.22,
+      },
+      {
+        id: 'prop_codex',
+        titleZh: '古典法典精裝本',
+        titleEn: 'Classical Leather Codex',
+        coverHex: '#2f4f3e',
+        dx: 0.15,
+        dy: 0.802,
+        dz: -0.02,
+        rotY: 0.18,
+      },
+      {
+        id: 'prop_history',
+        titleZh: '萬物結構通史',
+        titleEn: 'Universal History of Structures',
+        coverHex: '#4c1d95',
+        dx: 0.02,
+        dy: 0.852,
+        dz: 0.02,
+        rotY: 0.34,
+      },
+    ]
+
+    const propBookGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.044, 0.31))
+    const propPagesGeo = trackGeo(new THREE.BoxGeometry(0.224, 0.034, 0.294))
+    const propHitGeo = trackGeo(new THREE.BoxGeometry(0.3, 0.1, 0.36))
+    const propPagesMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#f4ebd6', roughness: 0.85, metalness: 0.02 }),
+    )
+    const propHitMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }))
+    const propBooks: PropBookEntry[] = []
+    const propBookMeshes: THREE.Mesh[] = []
+
+    const getPropBookTitle = (entry: PropBookEntry) =>
+      useI18nStore.getState().locale === 'en' ? entry.titleEn : entry.titleZh
+
+    for (const spec of PROP_BOOK_SPECS) {
+      const grp = new THREE.Group()
+      const cMat = trackMat(
+        new THREE.MeshStandardMaterial({ color: spec.coverHex, roughness: 0.52, metalness: 0.08 }),
+      )
+      const cover = new THREE.Mesh(propBookGeo, cMat)
+      cover.castShadow = true
+      const pages = new THREE.Mesh(propPagesGeo, propPagesMat)
+      pages.position.set(0.008, 0, 0)
+      const hitMesh = new THREE.Mesh(propHitGeo, propHitMat)
+      grp.add(cover, pages, hitMesh)
+      const basePos = new THREE.Vector3(propStandX + spec.dx, spec.dy, propStandZ + spec.dz)
+      grp.position.copy(basePos)
+      grp.rotation.y = spec.rotY
+      scene.add(grp)
+
+      const entry: PropBookEntry = {
+        id: spec.id,
+        titleZh: spec.titleZh,
+        titleEn: spec.titleEn,
+        coverHex: spec.coverHex,
+        group: grp,
+        hitMesh,
+        basePos,
+        baseRotY: spec.rotY,
+      }
+      hitMesh.userData = { kind: 'prop_book', entry }
+      propBooks.push(entry)
+      propBookMeshes.push(hitMesh)
+    }
+
+    interface ThrownBookEntry {
+      book: HeldBookState
+      group: THREE.Group
+      hitMesh: THREE.Mesh
+      vel: THREE.Vector3
+      angVel: THREE.Vector3
+      settled: boolean
+      settledAge: number
+      hitCooldown: number
+      disposeMats: THREE.Material[]
+    }
+
+    const thrownBooks: ThrownBookEntry[] = []
+    const thrownBookGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.25, 0.044))
+    const thrownPagesGeo = trackGeo(new THREE.BoxGeometry(0.168, 0.238, 0.036))
+    const thrownHitGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.34, 0.22))
+
+    interface ImpactParticle {
+      mesh: THREE.Mesh
+      mat: THREE.MeshBasicMaterial
+      vel: THREE.Vector3
+      age: number
+      maxAge: number
+      isRing?: boolean
+    }
+    const impactParticles: ImpactParticle[] = []
+    const impactShardGeo = trackGeo(new THREE.OctahedronGeometry(0.036, 0))
+    const impactRingGeo = trackGeo(new THREE.RingGeometry(0.12, 0.17, 24))
+
+    const getHeldBookId = (b: HeldBookState): string =>
+      b.kind === 'user_book'
+        ? `user:${b.paper.id}`
+        : b.kind === 'catalog_book'
+        ? `cat:${b.item.catalog_paper.id}`
+        : b.kind === 'scene_object'
+        ? `object:${b.objectId}`
+        : `prop:${b.propId}`
+
+    const getHeldBookTitle = (b: HeldBookState): string =>
+      b.kind === 'user_book'
+        ? b.paper.title
+        : b.kind === 'catalog_book'
+        ? b.item.catalog_paper.title
+        : b.title
+
+    const syncPropBooksVisibility = () => {
+      const held = useSpatialStore.getState().heldBook
+      for (const pb of propBooks) {
+        const isHeld = held?.kind === 'prop_book' && held.propId === pb.id
+        const isThrown = thrownBooks.some(
+          (tb) => tb.book.kind === 'prop_book' && tb.book.propId === pb.id,
+        )
+        const visible = !isHeld && !isThrown
+        pb.group.visible = visible
+        pb.hitMesh.visible = visible
+      }
+    }
+
+    const disposeThrownEntry = (entry: ThrownBookEntry) => {
+      scene.remove(entry.group)
+      for (const m of entry.disposeMats) m.dispose()
+    }
 
     const leftBayOwnerMap = new Map<number, ShelfCategory>()
     let leftBooksHandle: InstancedBookGroupHandle<LeftBookMeta> | null = null
@@ -1931,7 +3000,14 @@ export function ThreeLibraryHall({
         list.forEach((paper, pIdx) => {
           const slot = slots[pIdx]
           if (!slot) return
-          if (heldBook?.kind === 'user_book' && heldBook.paper.id === paper.id) {
+          const bayMeta = WING_SHELF_BAYS[slot.bayIdx]
+          if (bayMeta && brokenRowKeys.has(`left:${bayMeta.floor - 1}:${bayMeta.rowIdx}`)) {
+            return
+          }
+          if (
+            (heldBook?.kind === 'user_book' && heldBook.paper.id === paper.id) ||
+            thrownBooks.some((tb) => tb.book.kind === 'user_book' && tb.book.paper.id === paper.id)
+          ) {
             return
           }
           leftBayCounts.set(slot.bayIdx, (leftBayCounts.get(slot.bayIdx) ?? 0) + 1)
@@ -1975,7 +3051,19 @@ export function ThreeLibraryHall({
       catalogPool.forEach((item, idx) => {
         const slot = rightSlots[idx]
         if (!slot) return
-        if (heldBook?.kind === 'catalog_book' && heldBook.item.catalog_paper.id === item.catalog_paper.id) {
+        const bayMeta = WING_SHELF_BAYS[slot.bayIdx]
+        if (bayMeta && brokenRowKeys.has(`right:${bayMeta.floor - 1}:${bayMeta.rowIdx}`)) {
+          return
+        }
+        if (
+          (heldBook?.kind === 'catalog_book' &&
+            heldBook.item.catalog_paper.id === item.catalog_paper.id) ||
+          thrownBooks.some(
+            (tb) =>
+              tb.book.kind === 'catalog_book' &&
+              tb.book.item.catalog_paper.id === item.catalog_paper.id,
+          )
+        ) {
           return
         }
         rightBayCounts.set(slot.bayIdx, (rightBayCounts.get(slot.bayIdx) ?? 0) + 1)
@@ -2004,7 +3092,9 @@ export function ThreeLibraryHall({
       }
 
       // 360 Instanced Bookcase-Top Plaques (180 Left + 180 Right mounted atop each bay riser beam)
-      const leftPlaqueSpecs: InstancedPlaqueSpec[] = WING_SHELF_BAYS.map((bay) => {
+      const leftPlaqueSpecs: InstancedPlaqueSpec[] = WING_SHELF_BAYS.filter(
+        (bay) => !brokenRowKeys.has(`left:${bay.floor - 1}:${bay.rowIdx}`),
+      ).map((bay) => {
         const owner = leftBayOwnerMap.get(bay.index) ?? bayAssignments[0]?.category
         const bayCount = leftBayCounts.get(bay.index) ?? 0
         return {
@@ -2015,7 +3105,9 @@ export function ThreeLibraryHall({
         }
       })
 
-      const rightPlaqueSpecs: InstancedPlaqueSpec[] = WING_SHELF_BAYS.map((bay) => {
+      const rightPlaqueSpecs: InstancedPlaqueSpec[] = WING_SHELF_BAYS.filter(
+        (bay) => !brokenRowKeys.has(`right:${bay.floor - 1}:${bay.rowIdx}`),
+      ).map((bay) => {
         const bayCount = rightBayCounts.get(bay.index) ?? 0
         return {
           text: `${t('nav.shelfPoolZone', { count: bayCount })} · ${bay.code}`,
@@ -2035,6 +3127,17 @@ export function ThreeLibraryHall({
     rebuildRealShelves()
 
     const unsubSpatial = useSpatialStore.subscribe((state, prev) => {
+      if (prev.heldBook?.kind === 'scene_object' && state.heldBook?.kind !== 'scene_object') {
+        const prevObj = sceneObjects.find((o) => o.id === (prev.heldBook as { objectId: string }).objectId)
+        if (prevObj && prevObj.state === 'held') {
+          prevObj.state = 'idle'
+          prevObj.group.position.copy(prevObj.origPos)
+          prevObj.group.quaternion.copy(prevObj.origQuat)
+          prevObj.group.scale.copy(prevObj.origScale)
+          prevObj.group.visible = true
+          prevObj.hitMesh.visible = true
+        }
+      }
       if (
         state.libraryPapers !== prev.libraryPapers ||
         state.catalogPool !== prev.catalogPool ||
@@ -2042,8 +3145,12 @@ export function ThreeLibraryHall({
         state.heldBook !== prev.heldBook
       ) {
         rebuildRealShelves()
+        syncPropBooksVisibility()
       } else if (state.deskPaperIds !== prev.deskPaperIds) {
         rebuildDeskBooks()
+      }
+      if (state.exploreMode !== prev.exploreMode) {
+        syncDisplayComfort()
       }
       if (state.qualityMode !== prev.qualityMode) {
         activeQuality = LIBRARY_QUALITY_PRESETS[state.qualityMode]
@@ -2059,6 +3166,14 @@ export function ThreeLibraryHall({
         polishedFloorMat.transparent = activeQuality.reflector
         polishedFloorMat.opacity = activeQuality.reflector ? 0.78 : 1.0
         polishedFloorMat.needsUpdate = true
+        syncDisplayComfort()
+      }
+    })
+
+    const unsubDisplay = useDisplaySettingsStore.subscribe((next, prev) => {
+      syncDisplayComfort()
+      if (next.fov !== prev.fov && useSpatialStore.getState().exploreMode) {
+        camFov = next.fov
       }
     })
 
@@ -2287,7 +3402,7 @@ export function ThreeLibraryHall({
     })
     const deskTrimMat = brassMat.clone()
 
-    // Helper: Realistic-Scale Manor Mahogany Cabinet Table
+    // Helper: Realistic-Scale Manor Mahogany Cabinet Table (returns a pickable Group)
     const buildManorCabinetTable = (
       x: number,
       z: number,
@@ -2296,27 +3411,30 @@ export function ThreeLibraryHall({
       trimMaterial: THREE.Material,
       height = 0.78,
     ) => {
+      const tblGroup = new THREE.Group()
+      tblGroup.position.set(x, 0, z)
+
       const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.1, 0.1, d + 0.1)), espressoMat)
-      plinth.position.set(x, 0.05, z)
+      plinth.position.set(0, 0.05, 0)
       plinth.castShadow = true
       plinth.receiveShadow = true
-      scene.add(plinth)
 
       const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, height - 0.18, d)), marquetryMat)
-      body.position.set(x, 0.1 + (height - 0.18) / 2, z)
+      body.position.set(0, 0.1 + (height - 0.18) / 2, 0)
       body.castShadow = true
       body.receiveShadow = true
-      scene.add(body)
 
       const topSlab = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.14, 0.06, d + 0.14)), walnutMat)
-      topSlab.position.set(x, height - 0.03, z)
+      topSlab.position.set(0, height - 0.03, 0)
       topSlab.castShadow = true
       topSlab.receiveShadow = true
-      scene.add(topSlab)
 
       const trim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.16, 0.03, d + 0.16)), trimMaterial)
-      trim.position.set(x, height - 0.065, z)
-      scene.add(trim)
+      trim.position.set(0, height - 0.065, 0)
+
+      tblGroup.add(plinth, body, topSlab, trim)
+      scene.add(tblGroup)
+      return tblGroup
     }
 
     // Landmark 1: 藏書分類臺 ([3.6, -0.6], East directly opposite Desk) — Vertical Wooden Coat Rack with Sorting Hat
@@ -2580,11 +3698,28 @@ export function ThreeLibraryHall({
     coatRackGroup.add(sortingHatGroup)
     scene.add(coatRackGroup)
     animatedProps.sortingHat = sortingHatGroup
+    const taxonomyObj = registerSceneObject(coatRackGroup, {
+      id: 'obj_station_taxonomy',
+      titleZh: '藏書分類帽與木衣帽架',
+      titleEn: 'Sorting Hat & Coat Rack',
+      colorHex: '#5c3a21',
+      weight: 'medium',
+      material: 'wood',
+      stationId: 'taxonomy',
+    })
 
     // Landmark 2: 工作臺 ([-3.5, 3.2]) — Mini Robot perched atop cabinet table
     const wbX = -3.5
     const wbZ = 3.2
-    buildManorCabinetTable(wbX, wbZ, 1.45, 0.82, workbenchBrassMat, 0.78)
+    const workbenchTableGroup = buildManorCabinetTable(wbX, wbZ, 1.45, 0.82, workbenchBrassMat, 0.78)
+    registerSceneObject(workbenchTableGroup, {
+      id: 'obj_workbench_table',
+      titleZh: 'AI 工作臺桃花心木櫃桌',
+      titleEn: 'Workbench Mahogany Cabinet',
+      colorHex: '#6b3f1c',
+      weight: 'heavy',
+      material: 'wood',
+    })
     const miniRobot = new THREE.Group()
     miniRobot.position.set(wbX, 0.78, wbZ)
     miniRobot.rotation.y = 0.58
@@ -2691,24 +3826,35 @@ export function ThreeLibraryHall({
 
     scene.add(miniRobot)
     animatedProps.robot = { group: miniRobot, head: robotHead, rightArm: robotRightArm, baseY: 0.78 }
+    const workbenchRobotObj = registerSceneObject(miniRobot, {
+      id: 'obj_station_workbench',
+      titleZh: '工作臺迷你機器人',
+      titleEn: 'Workbench Mini Robot',
+      colorHex: '#c59b48',
+      weight: 'light',
+      material: 'metal',
+      stationId: 'workbench',
+    })
 
     // Landmark 3: 品味羅盤 ([2.8, -12.6], Southeast of Taste Map) — Traditional Chinese Golden Feng Shui Luopan on display stand
     const compassX = 2.8
     const compassZ = -12.6
+    const compassGroup = new THREE.Group()
+    compassGroup.position.set(compassX, 0, compassZ)
     const compassTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.62, 0.62, 0.06, 24)), walnutMat)
-    compassTop.position.set(compassX, 0.75, compassZ)
+    compassTop.position.set(0, 0.75, 0)
     compassTop.castShadow = true
     compassTop.receiveShadow = true
     const compassBand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.64, 0.64, 0.025, 24)), compassRimMat)
-    compassBand.position.set(compassX, 0.725, compassZ)
+    compassBand.position.set(0, 0.725, 0)
     const compassPedestal = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.09, 0.14, 0.64, 14)), espressoMat)
-    compassPedestal.position.set(compassX, 0.4, compassZ)
+    compassPedestal.position.set(0, 0.4, 0)
     const compassBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.38, 0.09, 18)), espressoMat)
-    compassBase.position.set(compassX, 0.045, compassZ)
-    scene.add(compassTop, compassBand, compassPedestal, compassBase)
+    compassBase.position.set(0, 0.045, 0)
+    compassGroup.add(compassTop, compassBand, compassPedestal, compassBase)
 
     const luopanStand = new THREE.Group()
-    luopanStand.position.set(compassX, 0.78, compassZ)
+    luopanStand.position.set(0, 0.78, 0)
     luopanStand.rotation.y = -0.55
 
     // Walnut & brass angled easel cradle supporting the golden Luopan plate
@@ -2779,8 +3925,18 @@ export function ThreeLibraryHall({
     luopanPlateGroup.add(heavenPoolGlass)
 
     luopanStand.add(luopanPlateGroup)
-    scene.add(luopanStand)
+    compassGroup.add(luopanStand)
+    scene.add(compassGroup)
     animatedProps.compassNeedle = compassNeedle
+    const compassObj = registerSceneObject(compassGroup, {
+      id: 'obj_station_compass',
+      titleZh: '中式金雕品味羅盤',
+      titleEn: 'Golden Taste Compass Stand',
+      colorHex: '#c59b48',
+      weight: 'medium',
+      material: 'metal',
+      stationId: 'compass',
+    })
 
     // Landmark 4: 品味地圖 ([0, 1.62, -15.8]) — Gilded Celestial Globe on Baroque Sculpted Stand & Blue Enamel Pedestal
     const celestialMapStand = new THREE.Group()
@@ -3006,50 +4162,124 @@ export function ThreeLibraryHall({
 
     animatedProps.celestialGlobe = celestialGlobe
     animatedProps.celestialGlobeAssembly = celestialGlobeAssembly
+    const mapGlobeObj = registerSceneObject(celestialMapStand, {
+      id: 'obj_station_map',
+      titleZh: '巴洛克鍍金品味天球儀',
+      titleEn: 'Baroque Celestial Globe',
+      colorHex: '#d4af57',
+      weight: 'heavy',
+      material: 'metal',
+      stationId: 'map',
+    })
 
     // Landmark 5: 書桌 ([-3.6, -0.6], closer to entrance & away from ladder, top y = 0.78m)
     const deskX = -3.6
     const deskZ = -0.6
+    const deskGroup = new THREE.Group()
+    deskGroup.position.set(deskX, 0, deskZ)
     const deskTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 0.055, 1.8)), walnutMat)
-    deskTop.position.set(deskX, 0.755, deskZ)
+    deskTop.position.set(0, 0.755, 0)
     deskTop.castShadow = true
     deskTop.receiveShadow = true
     const deskBlotter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.64, 0.012, 0.96)), darkLeatherMat)
-    deskBlotter.position.set(deskX + 0.05, 0.786, deskZ)
+    deskBlotter.position.set(0.05, 0.786, 0)
     const deskTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.98, 0.024, 1.83)), deskTrimMat)
-    deskTrim.position.set(deskX, 0.72, deskZ)
-    scene.add(deskTop, deskBlotter, deskTrim)
+    deskTrim.position.set(0, 0.72, 0)
+    deskGroup.add(deskTop, deskBlotter, deskTrim)
 
     for (const dz of [-0.56, 0.56]) {
       const ped = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.82, 0.74, 0.48)), espressoMat)
-      ped.position.set(deskX, 0.37, deskZ + dz)
+      ped.position.set(0, 0.37, dz)
       ped.castShadow = true
       ped.receiveShadow = true
       const dPull = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.035, 0.035, 0.12)), deskTrimMat)
-      dPull.position.set(deskX + 0.42, 0.48, deskZ + dz)
-      scene.add(ped, dPull)
+      dPull.position.set(0.42, 0.48, dz)
+      deskGroup.add(ped, dPull)
     }
+    scene.add(deskGroup)
+    const deskObj = registerSceneObject(deskGroup, {
+      id: 'obj_station_desk',
+      titleZh: '胡桃木古典閱讀書桌',
+      titleEn: 'Walnut Reading Desk',
+      colorHex: '#6b3f1c',
+      weight: 'heavy',
+      material: 'wood',
+      stationId: 'desk',
+      hp: 5,
+    })
 
+    const deskOpenBookGroup = new THREE.Group()
+    deskOpenBookGroup.position.set(deskX + 0.05, 0.81, deskZ)
     const openBookLeft = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.025, 0.34)), deskPageMat)
-    openBookLeft.position.set(deskX + 0.05, 0.81, deskZ - 0.14)
+    openBookLeft.position.set(0, 0, -0.14)
     openBookLeft.rotation.z = 0.08
     const openBookRight = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.025, 0.34)), deskPageMat)
-    openBookRight.position.set(deskX + 0.05, 0.81, deskZ + 0.14)
+    openBookRight.position.set(0, 0, 0.14)
     openBookRight.rotation.z = -0.08
+    deskOpenBookGroup.add(openBookLeft, openBookRight)
+    scene.add(deskOpenBookGroup)
+    registerSceneObject(deskOpenBookGroup, {
+      id: 'obj_desk_open_book',
+      titleZh: '桌面上攤開的精裝筆記',
+      titleEn: 'Open Reading Ledger',
+      colorHex: '#f5ecd8',
+      weight: 'light',
+      material: 'fabric',
+      hp: 2,
+    })
+
+    const inkwellGroup = new THREE.Group()
+    inkwellGroup.position.set(deskX - 0.2, 0.82, deskZ + 0.36)
     const inkwell = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.06, 0.08, 12)), deskTrimMat)
-    inkwell.position.set(deskX - 0.2, 0.82, deskZ + 0.36)
+    inkwellGroup.add(inkwell)
+    scene.add(inkwellGroup)
+    registerSceneObject(inkwellGroup, {
+      id: 'obj_desk_inkwell',
+      titleZh: '黃銅墨水瓶',
+      titleEn: 'Brass Inkwell',
+      colorHex: '#c59b48',
+      weight: 'light',
+      material: 'glass',
+      hp: 1,
+    })
+
+    const deskPhoneGroup = new THREE.Group()
+    deskPhoneGroup.position.set(deskX - 0.2, 0.83, deskZ - 0.58)
     const phoneBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.1, 0.16)), ironBronzeMat)
-    phoneBase.position.set(deskX - 0.2, 0.83, deskZ - 0.58)
     const phoneHandset = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.2, 8)), ironBronzeMat)
     phoneHandset.rotation.x = Math.PI / 2
-    phoneHandset.position.set(deskX - 0.2, 0.9, deskZ - 0.58)
-    const deskLampStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.042, 0.3, 10)), deskTrimMat)
-    deskLampStem.position.set(deskX - 0.26, 0.93, deskZ + 0.66)
-    const deskLampShade = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.085, 0.13, 0.15, 12)), lampShadeMat)
-    deskLampShade.position.set(deskX - 0.26, 1.09, deskZ + 0.66)
-    scene.add(openBookLeft, openBookRight, inkwell, phoneBase, phoneHandset, deskLampStem, deskLampShade)
+    phoneHandset.position.set(0, 0.07, 0)
+    deskPhoneGroup.add(phoneBase, phoneHandset)
+    scene.add(deskPhoneGroup)
+    registerSceneObject(deskPhoneGroup, {
+      id: 'obj_desk_phone',
+      titleZh: '復古青銅電話機',
+      titleEn: 'Vintage Bronze Telephone',
+      colorHex: '#3e2d1e',
+      weight: 'light',
+      material: 'metal',
+      hp: 2,
+    })
 
-    const buildWoodChair = (cx: number, cz: number, rotY: number, leather = false) => {
+    const deskLampGroup = new THREE.Group()
+    deskLampGroup.position.set(deskX - 0.26, 0.78, deskZ + 0.66)
+    const deskLampStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.042, 0.3, 10)), deskTrimMat)
+    deskLampStem.position.set(0, 0.15, 0)
+    const deskLampShade = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.085, 0.13, 0.15, 12)), lampShadeMat)
+    deskLampShade.position.set(0, 0.31, 0)
+    deskLampGroup.add(deskLampStem, deskLampShade)
+    scene.add(deskLampGroup)
+    registerSceneObject(deskLampGroup, {
+      id: 'obj_desk_lamp',
+      titleZh: '書桌黃銅閱讀檯燈',
+      titleEn: 'Brass Desk Lamp',
+      colorHex: '#f6d598',
+      weight: 'light',
+      material: 'glass',
+      hp: 1,
+    })
+
+    const buildWoodChair = (cx: number, cz: number, rotY: number, leather = false, idx = 0) => {
       const ch = new THREE.Group()
       ch.position.set(cx, 0, cz)
       ch.rotation.y = rotY
@@ -3071,10 +4301,18 @@ export function ThreeLibraryHall({
       back.position.set(0, 0.7, -0.2)
       ch.add(seat, back)
       scene.add(ch)
+      registerSceneObject(ch, {
+        id: `obj_desk_chair_${idx}`,
+        titleZh: leather ? '書桌皮質扶手椅' : `書桌木椅 #${idx}`,
+        titleEn: leather ? 'Leather Reading Chair' : `Wooden Chair #${idx}`,
+        colorHex: leather ? '#251710' : '#efe5d6',
+        weight: 'medium',
+        material: 'wood',
+      })
     }
-    buildWoodChair(deskX - 0.98, deskZ, Math.PI / 2, true)
-    buildWoodChair(deskX + 1.15, deskZ - 0.44, -Math.PI / 2 + 0.15, false)
-    buildWoodChair(deskX + 1.15, deskZ + 0.44, -Math.PI / 2 - 0.15, false)
+    buildWoodChair(deskX - 0.98, deskZ, Math.PI / 2, true, 0)
+    buildWoodChair(deskX + 1.15, deskZ - 0.44, -Math.PI / 2 + 0.15, false, 1)
+    buildWoodChair(deskX + 1.15, deskZ + 0.44, -Math.PI / 2 - 0.15, false, 2)
 
     // Landmark 6: 整理知識 透明擬真玻璃白板 ([3.5, 3.2], wood frame + realistic clear glass + handwritten "Notes" + 3 small sticky notes)
     const wbBoardGroup = new THREE.Group()
@@ -3272,6 +4510,24 @@ export function ThreeLibraryHall({
     wbBoardGroup.add(wbCardsGroup)
     scene.add(wbBoardGroup)
     animatedProps.whiteboardCards = wbCardsGroup
+    const organizeBoardObj = registerSceneObject(wbBoardGroup, {
+      id: 'obj_station_organize',
+      titleZh: '知識整理玻璃白板',
+      titleEn: 'Glass Whiteboard Easel',
+      colorHex: '#88c4c8',
+      weight: 'heavy',
+      material: 'glass',
+      stationId: 'organize',
+    })
+
+    const stationToObjectMap = new Map<string, SceneObjectEntry>([
+      ['taxonomy', taxonomyObj],
+      ['workbench', workbenchRobotObj],
+      ['compass', compassObj],
+      ['map', mapGlobeObj],
+      ['desk', deskObj],
+      ['organize', organizeBoardObj],
+    ])
 
     // Landmark 7: AI 圖書管理員角色 (Floating holographic companion gliding autonomously in 1F central hall)
     const librarianGroup = new THREE.Group()
@@ -3481,6 +4737,29 @@ export function ThreeLibraryHall({
       },
     )
 
+    // Orbiting dizzy stars above Librarian when stunned or KO'd
+    const dizzyStarsGroup = new THREE.Group()
+    dizzyStarsGroup.position.set(0, 1.06, 0)
+    const dizzyStarMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#fde047',
+        emissive: '#f59e0b',
+        emissiveIntensity: 0.95,
+        roughness: 0.25,
+        metalness: 0.35,
+      }),
+    )
+    const dizzyStarGeo = trackGeo(new THREE.OctahedronGeometry(0.052, 0))
+    for (let i = 0; i < 4; i++) {
+      const angle = (i / 4) * Math.PI * 2
+      const star = new THREE.Mesh(dizzyStarGeo, dizzyStarMat)
+      star.position.set(Math.cos(angle) * 0.28, Math.sin(angle * 2) * 0.03, Math.sin(angle) * 0.28)
+      star.scale.set(1, 1.25, 0.55)
+      dizzyStarsGroup.add(star)
+    }
+    dizzyStarsGroup.visible = false
+    librarianModelAnchor.add(dizzyStarsGroup)
+
     // 1F Central Atrium Floating Stroll State for AI Librarian
     const LIBRARIAN_WAYPOINTS: Array<[number, number]> = [
       [0.4, 1.8],
@@ -3496,6 +4775,30 @@ export function ThreeLibraryHall({
       waypointIdx: 1,
       mode: 'walking' as 'walking' | 'pausing',
       pauseTimer: 0,
+    }
+
+    const librarianCombat = {
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      hitFlash: 0,
+      tiltX: 0,
+      tiltZ: 0,
+      spinVel: 0,
+      combo: 0,
+      comboResetTimer: 0,
+      dizzyTimer: 0,
+      koTimer: 0,
+      fleeTimer: 0,
+      bubbleTimer: 0,
+      bubbleText: '',
+      hitWord: '',
+      hitId: 0,
+      mood: 'hurt' as 'hurt' | 'dizzy' | 'fleeing' | 'ko' | 'recovered',
+      lastSyncedX: -999,
+      lastSyncedY: -999,
+      lastSyncedHitId: 0,
+      lastSyncedMood: '',
     }
 
     const hitGeo = new THREE.SphereGeometry(0.9, 12, 12)
@@ -3581,7 +4884,7 @@ export function ThreeLibraryHall({
     let { yaw: camYaw, pitch: camPitch } = computeInitialAngles(initPreset.pos, initPreset.lookAt)
     let smoothYaw = camYaw
     let smoothPitch = camPitch
-    let camFov = 48
+    let camFov = displaySettings.fov
     let lastMouseX = window.innerWidth / 2
     let lastMouseY = window.innerHeight / 2
     let rawCursorX = window.innerWidth / 2
@@ -3613,6 +4916,9 @@ export function ThreeLibraryHall({
     type HoveredRef =
       | { kind: 'left_book'; instanceId: number }
       | { kind: 'right_book'; instanceId: number }
+      | { kind: 'prop_book'; entry: PropBookEntry }
+      | { kind: 'thrown_book'; entry: ThrownBookEntry }
+      | { kind: 'scene_object'; entry: SceneObjectEntry }
       | { kind: 'station'; mesh: THREE.Mesh }
       | { kind: 'shelf_bay'; side: 'left' | 'right'; bayIdx: number }
       | null
@@ -3715,6 +5021,580 @@ export function ThreeLibraryHall({
       }
     }
 
+    const bookSwing = {
+      active: false,
+      progress: 0,
+      duration: 0.36,
+      hitChecked: false,
+    }
+    const fistPunch = {
+      active: false,
+      side: 1 as 1 | -1,
+      progress: 0,
+      duration: 0.26,
+      hitChecked: false,
+    }
+    let throwChargeActive = false
+    let throwChargeStart = 0
+    const camShake = { intensity: 0, pitchKick: 0, rollKick: 0 }
+
+    const spawnImpactVfx = (pos: THREE.Vector3, colors: string[], count = 12, withRing = true) => {
+      if (impactParticles.length > 96) return
+      for (let i = 0; i < count; i++) {
+        const c = colors[i % colors.length]
+        const mat = new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.95 })
+        const mesh = new THREE.Mesh(impactShardGeo, mat)
+        mesh.position.copy(pos)
+        const angle = Math.random() * Math.PI * 2
+        const elev = (Math.random() - 0.15) * 3.8
+        const spd = 2.0 + Math.random() * 4.0
+        const vel = new THREE.Vector3(Math.cos(angle) * spd, elev, Math.sin(angle) * spd)
+        scene.add(mesh)
+        impactParticles.push({ mesh, mat, vel, age: 0, maxAge: 0.38 + Math.random() * 0.18 })
+      }
+      if (withRing) {
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: colors[0] ?? '#fbbf24',
+          transparent: true,
+          opacity: 0.85,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+        const ringMesh = new THREE.Mesh(impactRingGeo, ringMat)
+        ringMesh.position.copy(pos)
+        ringMesh.lookAt(camera.position)
+        scene.add(ringMesh)
+        impactParticles.push({
+          mesh: ringMesh,
+          mat: ringMat,
+          vel: new THREE.Vector3(),
+          age: 0,
+          maxAge: 0.28,
+          isRing: true,
+        })
+      }
+    }
+
+    const pickLibrarianQuip = (
+      kind: 'punch' | 'brick_smash' | 'book_throw',
+      combo: number,
+      isKo: boolean,
+    ) => {
+      const isEn = useI18nStore.getState().locale === 'en'
+      if (isKo) {
+        return {
+          text: isEn
+            ? 'System rebooting... please treat library staff gently! 💫'
+            : '系統當機重開機中…請勿把精裝書當板磚使！💫',
+          hitWord: 'K.O.!!',
+          mood: 'ko' as const,
+        }
+      }
+      if (combo >= 4 && combo % 2 === 0) {
+        return {
+          text: isEn
+            ? "Help! I'm just a research assistant, not a punching bag!"
+            : '救命啊！我是圖書管理員不是沙包！',
+          hitWord: isEn ? 'FLEE!' : '快逃!',
+          mood: 'fleeing' as const,
+        }
+      }
+      if (kind === 'brick_smash') {
+        const lines = isEn
+          ? [
+              'Ow! That hits like a literal brick!',
+              'Knowledge (and furniture) is heavy!!',
+              'Hey! Stop smashing things into me!',
+            ]
+          : [
+              '哎呀！這下砸得太沉了吧！',
+              '知識就是力量…但不是這樣砸的啊！',
+              '住手！別拿東西當板磚揮啊！',
+            ]
+        return {
+          text: lines[combo % lines.length],
+          hitWord: isEn ? 'BONK!' : '板磚暴擊!',
+          mood: combo >= 3 ? ('dizzy' as const) : ('hurt' as const),
+        }
+      }
+      if (kind === 'book_throw') {
+        const lines = isEn
+          ? [
+              'Bullseye?! Who throws a peer-reviewed tome!',
+              'Oof! Flying literature incoming!',
+              'Catching knowledge the hard way!',
+            ]
+          : [
+              '正中紅心？！誰這樣丟文獻的！',
+              '嗚哇！這本書的動能超標了！',
+              '接書接得好痛啊！',
+            ]
+        return {
+          text: lines[combo % lines.length],
+          hitWord: isEn ? 'THWACK!' : '正中紅心!',
+          mood: combo >= 3 ? ('dizzy' as const) : ('hurt' as const),
+        }
+      }
+      const lines = isEn
+        ? [
+            'Hey! Stop punching the hologram!',
+            'Ow! My iridescent aura is flickering!',
+            'Library rules: no brawling in the atrium!',
+          ]
+        : [
+            '喂！別打我的全息投影啊！',
+            '痛痛痛！幻彩塗層要掉了啦！',
+            '館內禁止毆打管理員！',
+          ]
+      return {
+        text: lines[combo % lines.length],
+        hitWord: isEn ? 'POW!' : '啪!',
+        mood: combo >= 3 ? ('dizzy' as const) : ('hurt' as const),
+      }
+    }
+
+    const applyLibrarianHit = (
+      kind: 'punch' | 'brick_smash' | 'book_throw',
+      dir: THREE.Vector3,
+      impactPos: THREE.Vector3,
+      power = 0.6,
+    ) => {
+      playLibrarianHitSound(kind)
+      const isReduced = reducedMotion || displaySettings.reduceMotion
+      if (!isReduced) {
+        camShake.intensity = Math.max(
+          camShake.intensity,
+          kind === 'brick_smash' ? 0.045 : kind === 'punch' ? 0.032 : 0.018,
+        )
+      }
+
+      const vfxColors =
+        kind === 'brick_smash'
+          ? ['#fbbf24', '#f43f5e', '#c4b5fd']
+          : kind === 'book_throw'
+          ? ['#38bdf8', '#fbbf24', '#f9a8d4']
+          : ['#f9a8d4', '#a7f3d0', '#fde047']
+      spawnImpactVfx(impactPos, vfxColors, kind === 'brick_smash' ? 16 : 12, true)
+
+      librarianCombat.combo += 1
+      librarianCombat.comboResetTimer = 6.5
+      librarianCombat.hitFlash = 1.0
+
+      const kbStrength =
+        kind === 'brick_smash' ? 6.4 : kind === 'book_throw' ? 4.4 + power * 4.2 : 3.8
+      const horizDir = new THREE.Vector3(dir.x, 0, dir.z)
+      if (horizDir.lengthSq() < 0.001) {
+        horizDir.set(
+          librarianGroup.position.x - camera.position.x,
+          0,
+          librarianGroup.position.z - camera.position.z,
+        )
+      }
+      horizDir.normalize()
+      librarianCombat.vx += horizDir.x * kbStrength
+      librarianCombat.vz += horizDir.z * kbStrength
+      librarianCombat.vy = Math.max(librarianCombat.vy, kind === 'brick_smash' ? 3.2 : 2.1)
+      librarianCombat.tiltX += (Math.random() - 0.5) * 0.7 + 0.35
+      librarianCombat.tiltZ += (Math.random() - 0.5) * 0.9
+      librarianCombat.spinVel = (Math.random() > 0.5 ? 1 : -1) * (kind === 'brick_smash' ? 13 : 8.5)
+
+      const triggerKo = librarianCombat.combo >= 10 && librarianCombat.koTimer <= 0
+      if (triggerKo) {
+        librarianCombat.koTimer = 3.5
+        librarianCombat.dizzyTimer = 3.5
+        playLibrarianDizzySound()
+      } else {
+        if (librarianCombat.combo >= 3) {
+          librarianCombat.dizzyTimer = Math.max(librarianCombat.dizzyTimer, 3.2)
+        }
+        if (librarianCombat.combo >= 4) {
+          librarianCombat.fleeTimer = Math.max(librarianCombat.fleeTimer, 4.2)
+        }
+      }
+
+      const quip = pickLibrarianQuip(kind, librarianCombat.combo, triggerKo)
+      librarianCombat.bubbleText = quip.text
+      librarianCombat.hitWord = quip.hitWord
+      librarianCombat.mood = quip.mood
+      librarianCombat.bubbleTimer = triggerKo ? 3.5 : 2.5
+      librarianCombat.hitId += 1
+    }
+
+    const zeroInstMatrix = new THREE.Matrix4().makeScale(0, 0, 0)
+
+    const damageSceneObject = (
+      entry: SceneObjectEntry,
+      dmg: number,
+      impactPos: THREE.Vector3,
+      knockDir?: THREE.Vector3,
+    ) => {
+      if (entry.state === 'destroyed' || entry.state === 'held') return
+      entry.hp -= dmg
+      entry.shakeTimer = 0.25
+      bumpChaos(entry.id)
+      if (knockDir && (entry.state === 'thrown' || entry.state === 'settled')) {
+        const push = entry.weight === 'heavy' ? 3.0 : entry.weight === 'medium' ? 5.2 : 7.5
+        entry.vel.addScaledVector(knockDir, push)
+        entry.vel.y = Math.max(entry.vel.y, 2.5)
+        entry.state = 'thrown'
+      }
+      if (entry.hp <= 0) {
+        entry.state = 'destroyed'
+        entry.group.visible = false
+        entry.hitMesh.visible = false
+        if (entry.linkedLight) entry.linkedLight.intensity = 0
+        playMaterialBreakSound(entry.material)
+        spawnDebris(impactPos, entry.material, entry.debrisColors, entry.weight === 'heavy' ? 20 : 14)
+        spawnImpactVfx(impactPos, entry.debrisColors, 12, true)
+      } else {
+        if (entry.material === 'glass') playGlassShatterSound()
+        else if (entry.weight === 'heavy') playHeavySmashSound()
+        else playBookBounceSound(0.95)
+        spawnDebris(impactPos, entry.material, entry.debrisColors, 5)
+        spawnImpactVfx(impactPos, entry.debrisColors, 8, false)
+      }
+    }
+
+    const damageArch = (entry: DestructibleArchEntry, dmg: number, impactPos: THREE.Vector3) => {
+      if (entry.destroyed) return
+      entry.hp -= dmg
+      entry.shakeTimer = 0.24
+      bumpChaos(entry.id)
+      if (entry.hp <= 0) {
+        entry.destroyed = true
+        for (const obj of entry.objects) obj.visible = false
+        if (entry.linkedLight) entry.linkedLight.intensity = 0
+        playMaterialBreakSound(entry.material)
+        spawnDebris(impactPos, entry.material, entry.debrisColors, 22)
+        spawnImpactVfx(impactPos, entry.debrisColors, 14, true)
+      } else {
+        if (entry.material === 'glass') playGlassShatterSound()
+        else if (entry.material === 'stone') playStoneBreakSound()
+        else playWoodBreakSound()
+        spawnDebris(impactPos, entry.material, entry.debrisColors, 6)
+        spawnImpactVfx(impactPos, entry.debrisColors, 7, false)
+      }
+    }
+
+    const damageBookcaseBay = (side: 'left' | 'right', bayIdx: number, impactPos: THREE.Vector3) => {
+      const bay = WING_SHELF_BAYS[bayIdx]
+      if (!bay) return
+      const floorIdx = bay.floor - 1
+      const rowKey = `${side}:${floorIdx}:${bay.rowIdx}`
+      if (brokenRowKeys.has(rowKey)) return
+      brokenRowKeys.add(rowKey)
+      bumpChaos(`row:${rowKey}`)
+
+      const wingIdx = side === 'left' ? 0 : 1
+      const rowGlobalIdx = wingIdx * 18 + floorIdx * 6 + bay.rowIdx
+      for (const im of [rowPlinthInst, rowBackInst, rowCrownInst, rowGoldTrimInst, rowRiserInst]) {
+        im.setMatrixAt(rowGlobalIdx, zeroInstMatrix)
+        im.instanceMatrix.needsUpdate = true
+      }
+      for (let k = 0; k < 6; k++) {
+        rowShelfInst.setMatrixAt(rowGlobalIdx * 6 + k, zeroInstMatrix)
+        rowDividerInst.setMatrixAt(rowGlobalIdx * 6 + k, zeroInstMatrix)
+      }
+      rowShelfInst.instanceMatrix.needsUpdate = true
+      rowDividerInst.instanceMatrix.needsUpdate = true
+      for (let k = 0; k < 2; k++) {
+        rowEndCapInst.setMatrixAt(rowGlobalIdx * 2 + k, zeroInstMatrix)
+      }
+      rowEndCapInst.instanceMatrix.needsUpdate = true
+
+      playWoodBreakSound()
+      spawnDebris(
+        impactPos,
+        'wood',
+        ['#6b3f1c', '#3b1f0e', '#c59b48', '#8b1e24', '#1f4a38'],
+        24,
+      )
+      spawnImpactVfx(impactPos, ['#fbbf24', '#8b1e24', '#6b3f1c'], 16, true)
+      rebuildRealShelves()
+    }
+
+    const damageLantern = (lanternIdx: number, impactPos: THREE.Vector3) => {
+      if (brokenLanternIndices.has(lanternIdx)) return
+      brokenLanternIndices.add(lanternIdx)
+      bumpChaos(`lantern:${lanternIdx}`)
+      lanternStemInst.setMatrixAt(lanternIdx, zeroInstMatrix)
+      lanternShadeInst.setMatrixAt(lanternIdx, zeroInstMatrix)
+      lanternStemInst.instanceMatrix.needsUpdate = true
+      lanternShadeInst.instanceMatrix.needsUpdate = true
+      playGlassShatterSound()
+      spawnDebris(impactPos, 'glass', ['#fde68a', '#f6d598', '#c59b48'], 10)
+      spawnImpactVfx(impactPos, ['#fbbf24', '#fffbeb'], 10, true)
+    }
+
+    const getHeldWeaponMeta = () => {
+      const held = useSpatialStore.getState().heldBook
+      if (!held) return { dmg: 1, isHeavy: false, knockMult: 1 }
+      if (held.kind === 'scene_object') {
+        const w = held.weight
+        return {
+          dmg: w === 'heavy' ? 3 : w === 'medium' ? 2 : 1.5,
+          isHeavy: w === 'heavy',
+          knockMult: w === 'heavy' ? 1.55 : w === 'medium' ? 1.2 : 1.0,
+        }
+      }
+      return { dmg: 1.5, isHeavy: false, knockMult: 1.0 }
+    }
+
+    const resolveMeleeHit = (kind: 'punch' | 'brick_smash') => {
+      const weapon = getHeldWeaponMeta()
+      const range = kind === 'brick_smash' ? (weapon.isHeavy ? 4.1 : 3.55) : 3.0
+      const dmg = kind === 'brick_smash' ? weapon.dmg : 1
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize()
+      const libCenter = new THREE.Vector3(
+        librarianGroup.position.x,
+        librarianGroup.position.y + 0.88,
+        librarianGroup.position.z,
+      )
+      const toLib = libCenter.clone().sub(camera.position)
+      const dist = toLib.length()
+      if (dist <= range) {
+        const align = dist < 0.01 ? 1 : forward.dot(toLib.clone().normalize())
+        if (align > 0.6) {
+          const hitPoint = camera.position.clone().addScaledVector(forward, Math.min(dist, range * 0.72))
+          if (weapon.isHeavy) playHeavySmashSound()
+          applyLibrarianHit(kind, forward, hitPoint, 0.8 * weapon.knockMult)
+          return true
+        }
+      }
+
+      const heldState = useSpatialStore.getState().heldBook
+      const heldObjId = heldState?.kind === 'scene_object' ? heldState.objectId : null
+
+      raycaster.set(camera.position, forward)
+      raycaster.far = range
+      const objTargets = sceneObjectHitMeshes.filter((m) => {
+        const e = m.userData?.entry as SceneObjectEntry | undefined
+        return m.visible && e && e.id !== heldObjId && e.state !== 'held' && e.state !== 'destroyed'
+      })
+      const objHits = raycaster.intersectObjects(objTargets, false)
+      if (objHits.length > 0) {
+        raycaster.far = Infinity
+        const entry = objHits[0].object.userData.entry as SceneObjectEntry
+        if (weapon.isHeavy) playHeavySmashSound()
+        damageSceneObject(entry, dmg, objHits[0].point, forward)
+        return true
+      }
+
+      const lanternHits = raycaster.intersectObject(lanternShadeInst, false)
+      if (lanternHits.length > 0 && lanternHits[0].instanceId !== undefined && !brokenLanternIndices.has(lanternHits[0].instanceId)) {
+        raycaster.far = Infinity
+        damageLantern(lanternHits[0].instanceId, lanternHits[0].point)
+        return true
+      }
+
+      const bayHits = raycaster.intersectObjects([leftBayHitInst, rightBayHitInst], false)
+      if (bayHits.length > 0 && bayHits[0].instanceId !== undefined) {
+        const side: 'left' | 'right' = bayHits[0].object === leftBayHitInst ? 'left' : 'right'
+        const b = WING_SHELF_BAYS[bayHits[0].instanceId]
+        if (b && !brokenRowKeys.has(`${side}:${b.floor - 1}:${b.rowIdx}`)) {
+          raycaster.far = Infinity
+          damageBookcaseBay(side, bayHits[0].instanceId, bayHits[0].point)
+          return true
+        }
+      }
+
+      const activeArchMeshes = archHitMeshes.filter((m) => {
+        const e = m.userData?.archEntry as DestructibleArchEntry | undefined
+        return m.visible && e && !e.destroyed
+      })
+      const archHits = raycaster.intersectObjects(activeArchMeshes, false)
+      if (archHits.length > 0) {
+        raycaster.far = Infinity
+        const archEntry = archHits[0].object.userData.archEntry as DestructibleArchEntry
+        if (weapon.isHeavy) playHeavySmashSound()
+        damageArch(archEntry, dmg, archHits[0].point)
+        if (archHits[0].face?.normal) {
+          const n = archHits[0].face.normal.clone().transformDirection(archHits[0].object.matrixWorld)
+          spawnCrackDecal(archHits[0].point, n)
+        }
+        return true
+      }
+
+      const floorHits = raycaster.intersectObject(floor, false)
+      raycaster.far = Infinity
+      if (floorHits.length > 0) {
+        if (kind === 'brick_smash') {
+          if (weapon.isHeavy) playHeavySmashSound()
+          else playBookBounceSound(0.95)
+          spawnImpactVfx(floorHits[0].point, ['#fbbf24', '#fffbeb'], 10, false)
+          spawnCrackDecal(floorHits[0].point, new THREE.Vector3(0, 1, 0))
+          bumpChaos(`crack:${crackDecals.length}`)
+        } else {
+          playPunchSound()
+          spawnImpactVfx(floorHits[0].point, ['#f8fafc', '#fde68a'], 6, false)
+        }
+        return true
+      }
+      return false
+    }
+
+    const triggerBookBrickSmash = () => {
+      if (bookSwing.active) return
+      bookSwing.active = true
+      bookSwing.progress = 0
+      bookSwing.hitChecked = false
+      playWhooshSound(true)
+      if (!reducedMotion && !displaySettings.reduceMotion) {
+        camShake.pitchKick = -0.025
+      }
+    }
+
+    const triggerBareHandPunch = () => {
+      if (fistPunch.active) return
+      fistPunch.active = true
+      fistPunch.side = fistPunch.side === 1 ? -1 : 1
+      fistPunch.progress = 0
+      fistPunch.hitChecked = false
+      playWhooshSound(false)
+    }
+
+    const releaseThrownSceneObject = (entry: SceneObjectEntry, power: number) => {
+      const clampedPower = Math.min(1, Math.max(0.12, power))
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize()
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).normalize()
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion).normalize()
+
+      const speedBase =
+        entry.weight === 'light' ? 14 : entry.weight === 'medium' ? 11.5 : 9.2
+      const speedSpan =
+        entry.weight === 'light' ? 12 : entry.weight === 'medium' ? 9.5 : 7.8
+      const speed = speedBase + clampedPower * speedSpan
+
+      const spawnCenter = camera.position
+        .clone()
+        .addScaledVector(forward, 0.85)
+        .addScaledVector(right, 0.25)
+        .addScaledVector(up, -0.05)
+
+      entry.state = 'thrown'
+      entry.popScaleProgress = 0
+      entry.hitCooldown = 0
+      entry.group.visible = true
+      entry.hitMesh.visible = true
+      entry.group.quaternion.copy(camera.quaternion)
+      const centerOffset = entry.localCenter.clone().multiplyScalar(entry.handScale).applyQuaternion(entry.group.quaternion)
+      entry.group.position.copy(spawnCenter).sub(centerOffset)
+
+      entry.vel.copy(forward).multiplyScalar(speed)
+      entry.vel.y += 2.2 + clampedPower * 1.5
+      const spinScale = entry.weight === 'heavy' ? 4.5 : entry.weight === 'medium' ? 7 : 10
+      entry.angVel.set(
+        (Math.random() * 0.6 + 0.5) * spinScale,
+        (Math.random() - 0.5) * spinScale * 1.4,
+        (Math.random() - 0.5) * spinScale,
+      )
+      bumpChaos(entry.id)
+
+      playWhooshSound(true)
+      if (!reducedMotion && !displaySettings.reduceMotion) {
+        camShake.pitchKick = entry.weight === 'heavy' ? 0.036 : 0.022
+      }
+      const state = useSpatialStore.getState()
+      state.setHeldBook(null)
+      state.setThrowCharge(0)
+    }
+
+    const releaseThrownBook = (power: number) => {
+      const state = useSpatialStore.getState()
+      const held = state.heldBook
+      if (!held) return
+      if (held.kind === 'scene_object') {
+        const entry = sceneObjects.find((o) => o.id === held.objectId)
+        if (entry) {
+          releaseThrownSceneObject(entry, power)
+          return
+        }
+      }
+      const clampedPower = Math.min(1, Math.max(0.1, power))
+
+      // Prevent duplicate IDs in thrownBooks
+      const heldId = getHeldBookId(held)
+      for (let i = thrownBooks.length - 1; i >= 0; i--) {
+        if (getHeldBookId(thrownBooks[i].book) === heldId) {
+          disposeThrownEntry(thrownBooks[i])
+          thrownBooks.splice(i, 1)
+        }
+      }
+      while (thrownBooks.length >= 16) {
+        const oldest = thrownBooks.shift()
+        if (oldest) disposeThrownEntry(oldest)
+      }
+
+      const grp = new THREE.Group()
+      const cMat = new THREE.MeshStandardMaterial({
+        color: held.coverHex,
+        roughness: 0.52,
+        metalness: 0.08,
+      })
+      const pMat = new THREE.MeshStandardMaterial({
+        color: '#f5ecd8',
+        roughness: 0.85,
+        metalness: 0.02,
+      })
+      const cover = new THREE.Mesh(thrownBookGeo, cMat)
+      cover.castShadow = true
+      const pages = new THREE.Mesh(thrownPagesGeo, pMat)
+      pages.position.set(0.009, 0, 0)
+      const hitMesh = new THREE.Mesh(thrownHitGeo, propHitMat)
+      grp.add(cover, pages, hitMesh)
+
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize()
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).normalize()
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion).normalize()
+
+      const spawnPos = camera.position
+        .clone()
+        .addScaledVector(forward, 0.52)
+        .addScaledVector(right, 0.22)
+        .addScaledVector(up, -0.1)
+      grp.position.copy(spawnPos)
+      grp.quaternion.copy(camera.quaternion)
+      scene.add(grp)
+
+      const speed = 13.5 + clampedPower * 12.5
+      const vel = forward.clone().multiplyScalar(speed)
+      vel.y += 2.2 + clampedPower * 1.4
+      const angVel = new THREE.Vector3(
+        9 + clampedPower * 9,
+        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 10,
+      )
+
+      const entry: ThrownBookEntry = {
+        book: held,
+        group: grp,
+        hitMesh,
+        vel,
+        angVel,
+        settled: false,
+        settledAge: 0,
+        hitCooldown: 0,
+        disposeMats: [cMat, pMat],
+      }
+      hitMesh.userData = { kind: 'thrown_book', entry }
+      thrownBooks.push(entry)
+
+      playWhooshSound(true)
+      if (!reducedMotion && !displaySettings.reduceMotion) {
+        camShake.pitchKick = 0.022
+      }
+      state.setHeldBook(null)
+      state.setThrowCharge(0)
+      syncPropBooksVisibility()
+    }
+
+    const cancelThrowCharge = () => {
+      if (throwChargeActive) {
+        throwChargeActive = false
+        useSpatialStore.getState().setThrowCharge(0)
+      }
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
       const state = useSpatialStore.getState()
       if (isTypingFocused() || !isHallInteractive(state)) {
@@ -3723,6 +5603,7 @@ export function ThreeLibraryHall({
 
       if (e.code === 'Tab') {
         e.preventDefault()
+        cancelThrowCharge()
         const nextMode = state.mouseMode === 'look' ? 'interact' : 'look'
         state.setMouseMode(nextMode)
         if (nextMode === 'look') {
@@ -3742,6 +5623,7 @@ export function ThreeLibraryHall({
 
       if (e.code === 'Escape' && state.exploreMode) {
         if (performance.now() - lastPointerLockExitAt < 150) return
+        cancelThrowCharge()
         if (state.mouseMode === 'look' || document.pointerLockElement === renderer.domElement) {
           e.preventDefault()
           hasLastMouse = false
@@ -3753,11 +5635,41 @@ export function ThreeLibraryHall({
         return
       }
 
+      if (e.code === 'KeyF' && state.exploreMode) {
+        e.preventDefault()
+        if (state.heldBook) {
+          triggerBookBrickSmash()
+        } else {
+          triggerBareHandPunch()
+        }
+        return
+      }
+
+      if (e.code === 'KeyG' && state.exploreMode && state.heldBook) {
+        e.preventDefault()
+        cancelThrowCharge()
+        releaseThrownBook(0.6)
+        return
+      }
+
+      if (e.code === 'KeyR' && state.exploreMode) {
+        e.preventDefault()
+        restoreAllScene()
+        return
+      }
+
       if (e.code === 'KeyE' && state.exploreMode) {
         e.preventDefault()
         const activeNdc = state.mouseMode === 'look' ? ZERO_NDC : mouseNdc
         if (state.heldBook) {
-          void tryPlaceHeldBook(activeNdc)
+          if (state.heldBook.kind === 'prop_book' || state.heldBook.kind === 'scene_object') {
+            state.setSaveToast(useI18nStore.getState().t('nav.propBookWeaponHint'))
+            window.setTimeout(() => {
+              if (useSpatialStore.getState().saveToast) useSpatialStore.getState().setSaveToast('')
+            }, 2600)
+          } else {
+            void tryPlaceHeldBook(activeNdc)
+          }
         } else {
           pickupHoveredBook(activeNdc)
         }
@@ -3766,6 +5678,7 @@ export function ThreeLibraryHall({
 
       if (e.code === 'KeyQ' && state.exploreMode && state.heldBook) {
         e.preventDefault()
+        cancelThrowCharge()
         state.setHeldBook(null)
         state.setSaveToast(useI18nStore.getState().t('nav.bookReturnedOriginToast'))
         window.setTimeout(() => {
@@ -3814,6 +5727,7 @@ export function ThreeLibraryHall({
       shiftHoldTimer = 0
       hasLastMouse = false
       mouseDownStartedInHall = false
+      cancelThrowCharge()
     }
 
     const onMouseDown = (e: MouseEvent) => {
@@ -3833,6 +5747,11 @@ export function ThreeLibraryHall({
         suppressNextMouseUp = true
         tryAcquirePointerLock()
         return
+      }
+
+      if (e.button === 2 && state.heldBook) {
+        throwChargeActive = true
+        throwChargeStart = performance.now()
       }
 
       if (e.button === 0 || e.button === 2) {
@@ -3952,34 +5871,244 @@ export function ThreeLibraryHall({
       return null
     }
 
+    const raycastLooseBooks = (ndc: THREE.Vector2) => {
+      const targets: THREE.Object3D[] = [
+        ...propBookMeshes.filter((m) => m.visible),
+        ...thrownBooks.map((tb) => tb.hitMesh),
+      ]
+      if (targets.length === 0) return null
+      raycaster.setFromCamera(ndc, camera)
+      const hits = raycaster.intersectObjects(targets, false)
+      for (const hit of hits) {
+        const ud = hit.object.userData as
+          | { kind: 'prop_book'; entry: PropBookEntry }
+          | { kind: 'thrown_book'; entry: ThrownBookEntry }
+          | undefined
+        if (!ud) continue
+        if (ud.kind === 'prop_book') {
+          return {
+            kind: 'prop_book' as const,
+            entry: ud.entry,
+            pos: ud.entry.group.position,
+          }
+        }
+        if (ud.kind === 'thrown_book') {
+          return {
+            kind: 'thrown_book' as const,
+            entry: ud.entry,
+            pos: ud.entry.group.position,
+          }
+        }
+      }
+      return null
+    }
+
+    const raycastSceneObject = (ndc: THREE.Vector2) => {
+      const targets = sceneObjectHitMeshes.filter((m) => {
+        const e = m.userData?.entry as SceneObjectEntry | undefined
+        return m.visible && e && e.state !== 'held' && e.state !== 'destroyed'
+      })
+      if (targets.length === 0) return null
+      raycaster.setFromCamera(ndc, camera)
+      const hits = raycaster.intersectObjects(targets, false)
+      for (const hit of hits) {
+        const e = hit.object.userData?.entry as SceneObjectEntry | undefined
+        if (e && hit.distance <= 14) {
+          return { entry: e, point: hit.point }
+        }
+      }
+      return null
+    }
+
+    const pickupSceneObject = (entry: SceneObjectEntry) => {
+      const state = useSpatialStore.getState()
+      const isEn = useI18nStore.getState().locale === 'en'
+      entry.state = 'held'
+      entry.vel.set(0, 0, 0)
+      entry.angVel.set(0, 0, 0)
+      entry.popScaleProgress = 1
+      entry.hitMesh.visible = false
+      bumpChaos(entry.id)
+      state.setHeldBook({
+        kind: 'scene_object',
+        objectId: entry.id,
+        title: isEn ? entry.titleEn : entry.titleZh,
+        coverHex: entry.colorHex,
+        weight: entry.weight,
+      })
+      playPickupSound()
+      return true
+    }
+
+    const restoreAllScene = () => {
+      cancelThrowCharge()
+      const state = useSpatialStore.getState()
+      if (state.heldBook) state.setHeldBook(null)
+      state.setThrowCharge(0)
+
+      for (const tb of thrownBooks) disposeThrownEntry(tb)
+      thrownBooks.length = 0
+
+      for (const dc of debrisChunks) {
+        scene.remove(dc.mesh)
+        dc.mat.dispose()
+      }
+      debrisChunks.length = 0
+
+      for (const decal of crackDecals) {
+        scene.remove(decal)
+      }
+      crackDecals.length = 0
+
+      for (const ip of impactParticles) {
+        scene.remove(ip.mesh)
+        ip.mat.dispose()
+      }
+      impactParticles.length = 0
+
+      for (const obj of sceneObjects) {
+        obj.state = 'idle'
+        obj.hp = obj.maxHp
+        obj.vel.set(0, 0, 0)
+        obj.angVel.set(0, 0, 0)
+        obj.shakeTimer = 0
+        obj.hitCooldown = 0
+        obj.popScaleProgress = 1
+        obj.group.position.copy(obj.origPos)
+        obj.group.quaternion.copy(obj.origQuat)
+        obj.group.scale.copy(obj.origScale)
+        obj.group.visible = true
+        obj.hitMesh.visible = true
+        if (obj.linkedLight && obj.origLightIntensity !== undefined) {
+          obj.linkedLight.intensity = obj.origLightIntensity
+        }
+      }
+
+      for (const arch of destructibleArch) {
+        arch.destroyed = false
+        arch.hp = arch.maxHp
+        arch.shakeTimer = 0
+        arch.objects.forEach((o, idx) => {
+          o.visible = true
+          if (arch.origPositions[idx]) o.position.copy(arch.origPositions[idx])
+        })
+        if (arch.linkedLight && arch.origLightIntensity !== undefined) {
+          arch.linkedLight.intensity = arch.origLightIntensity
+        }
+      }
+
+      for (const b of instancedBackups) {
+        ;(b.mesh.instanceMatrix.array as Float32Array).set(b.origMatrices)
+        b.mesh.instanceMatrix.needsUpdate = true
+      }
+      brokenRowKeys.clear()
+      brokenLanternIndices.clear()
+      chaosSet.clear()
+      state.setChaosCount(0)
+
+      librarianGroup.position.set(0.4, 0, 1.8)
+      librarianCombat.vx = 0
+      librarianCombat.vy = 0
+      librarianCombat.vz = 0
+      librarianCombat.hitFlash = 0
+      librarianCombat.tiltX = 0
+      librarianCombat.tiltZ = 0
+      librarianCombat.spinVel = 0
+      librarianCombat.combo = 0
+      librarianCombat.comboResetTimer = 0
+      librarianCombat.dizzyTimer = 0
+      librarianCombat.koTimer = 0
+      librarianCombat.fleeTimer = 0
+      librarianModelAnchor.rotation.set(0, 0, 0)
+      const isEn = useI18nStore.getState().locale === 'en'
+      librarianCombat.bubbleText = isEn
+        ? 'Everything magically restored! ✨'
+        : '全館物件與建築已一鍵魔法復原！✨'
+      librarianCombat.hitWord = isEn ? 'RESTORED!' : '復原完成!'
+      librarianCombat.mood = 'recovered'
+      librarianCombat.bubbleTimer = 2.6
+      librarianCombat.hitId += 1
+
+      rebuildRealShelves()
+      syncPropBooksVisibility()
+      playRestoreAllSound()
+      state.setSaveToast(useI18nStore.getState().t('nav.restoredAllToast'))
+      window.setTimeout(() => {
+        if (useSpatialStore.getState().saveToast) useSpatialStore.getState().setSaveToast('')
+      }, 3000)
+    }
+
     const pickupHoveredBook = (ndc: THREE.Vector2) => {
       const state = useSpatialStore.getState()
-      const hit = raycastBooks(ndc)
-      if (!hit) return false
-      if (hit.side === 'left') {
-        const meta = hit.spec.meta as LeftBookMeta
-        state.setHeldBook({
-          kind: 'user_book',
-          paper: meta.paper,
-          sourceCategoryId: meta.categoryId,
-          sourceCategoryName: meta.categoryName,
-          coverHex: meta.coverHex,
-        })
-      } else {
-        const meta = hit.spec.meta as RightBookMeta
-        state.setHeldBook({
-          kind: 'catalog_book',
-          item: meta.item,
-          coverHex: meta.coverHex,
-        })
+      const looseHit = raycastLooseBooks(ndc)
+      if (looseHit) {
+        if (looseHit.kind === 'prop_book') {
+          const e = looseHit.entry
+          state.setHeldBook({
+            kind: 'prop_book',
+            propId: e.id,
+            title: getPropBookTitle(e),
+            coverHex: e.coverHex,
+          })
+          playPickupSound()
+          return true
+        }
+        const tb = looseHit.entry
+        const idx = thrownBooks.indexOf(tb)
+        if (idx !== -1) thrownBooks.splice(idx, 1)
+        const grabbedBook = tb.book
+        disposeThrownEntry(tb)
+        state.setHeldBook(grabbedBook)
+        playPickupSound()
+        syncPropBooksVisibility()
+        return true
       }
-      return true
+
+      const hit = raycastBooks(ndc)
+      if (hit) {
+        if (hit.side === 'left') {
+          const meta = hit.spec.meta as LeftBookMeta
+          state.setHeldBook({
+            kind: 'user_book',
+            paper: meta.paper,
+            sourceCategoryId: meta.categoryId,
+            sourceCategoryName: meta.categoryName,
+            coverHex: meta.coverHex,
+          })
+        } else {
+          const meta = hit.spec.meta as RightBookMeta
+          state.setHeldBook({
+            kind: 'catalog_book',
+            item: meta.item,
+            coverHex: meta.coverHex,
+          })
+        }
+        playPickupSound()
+        return true
+      }
+
+      const objHit = raycastSceneObject(ndc)
+      if (objHit) {
+        return pickupSceneObject(objHit.entry)
+      }
+
+      // Allow picking up a station via its station hitbox if not blocked
+      raycaster.setFromCamera(ndc, camera)
+      const stHits = raycaster.intersectObjects(stationHitMeshes, false)
+      for (const h of stHits) {
+        const st = h.object.userData.station as StationDef
+        const obj = stationToObjectMap.get(st.id)
+        if (obj && obj.state !== 'held' && obj.state !== 'destroyed') {
+          return pickupSceneObject(obj)
+        }
+      }
+      return false
     }
 
     const tryPlaceHeldBook = async (ndc: THREE.Vector2) => {
       const state = useSpatialStore.getState()
       const held = state.heldBook
-      if (!held) return false
+      if (!held || held.kind === 'prop_book' || held.kind === 'scene_object') return false
       const { t } = useI18nStore.getState()
 
       if (deskHitMesh) {
@@ -4066,6 +6195,18 @@ export function ThreeLibraryHall({
       const startedInHall = mouseDownStartedInHall
       mouseDownStartedInHall = false
       const state = useSpatialStore.getState()
+
+      if (e.button === 2 && throwChargeActive) {
+        const heldNow = state.heldBook
+        const chargeSec = (performance.now() - throwChargeStart) / 1000
+        cancelThrowCharge()
+        if (startedInHall && isHallInteractive(state) && heldNow && !suppressNextMouseUp) {
+          releaseThrownBook(Math.min(1, chargeSec / 0.85))
+        }
+        suppressNextMouseUp = false
+        return
+      }
+
       if (
         (e.button !== 0 && e.button !== 2) ||
         !startedInHall ||
@@ -4084,19 +6225,46 @@ export function ThreeLibraryHall({
 
       if (e.button === 2) {
         if (state.heldBook) {
-          state.setHeldBook(null)
-          state.setSaveToast(useI18nStore.getState().t('nav.bookReturnedOriginToast'))
-          window.setTimeout(() => {
-            if (useSpatialStore.getState().saveToast) useSpatialStore.getState().setSaveToast('')
-          }, 2600)
+          releaseThrownBook(0.55)
         } else {
-          pickupHoveredBook(activeNdc)
+          const picked = pickupHoveredBook(activeNdc)
+          if (!picked) {
+            if (librarianHitMesh) {
+              raycaster.setFromCamera(activeNdc, camera)
+              const libHits = raycaster.intersectObject(librarianHitMesh, false)
+              if (libHits.length > 0 && libHits[0].distance <= 4.2) {
+                triggerBareHandPunch()
+              }
+            }
+          }
         }
         return
       }
 
       if (state.heldBook) {
-        void tryPlaceHeldBook(activeNdc)
+        // Aiming directly at Librarian while holding a book/object -> smash like a brick!
+        if (librarianHitMesh) {
+          raycaster.setFromCamera(activeNdc, camera)
+          if (raycaster.intersectObject(librarianHitMesh, false).length > 0) {
+            triggerBookBrickSmash()
+            return
+          }
+        }
+        if (state.heldBook.kind !== 'prop_book' && state.heldBook.kind !== 'scene_object') {
+          void tryPlaceHeldBook(activeNdc).then((placed) => {
+            if (!placed) {
+              triggerBookBrickSmash()
+            }
+          })
+          return
+        }
+        triggerBookBrickSmash()
+        return
+      }
+
+      const looseHit = raycastLooseBooks(activeNdc)
+      if (looseHit) {
+        pickupHoveredBook(activeNdc)
         return
       }
 
@@ -4115,10 +6283,19 @@ export function ThreeLibraryHall({
         return
       }
 
+      // Check intact interactive stations BEFORE generic non-station scene objects
+      const directObjHit = raycastSceneObject(activeNdc)
+      if (directObjHit && !directObjHit.entry.stationId) {
+        pickupSceneObject(directObjHit.entry)
+        return
+      }
+
       raycaster.setFromCamera(activeNdc, camera)
       const stHits = raycaster.intersectObjects(stationHitMeshes, false)
       const validStHit = stHits.find((h) => {
         const st = h.object.userData.station as StationDef
+        const linkedObj = stationToObjectMap.get(st.id)
+        if (linkedObj && linkedObj.state !== 'idle') return false
         return st.id !== 'exit_door' || playerPos.distanceTo(h.object.position) <= 6.5
       })
       if (validStHit) {
@@ -4144,6 +6321,11 @@ export function ThreeLibraryHall({
         onSelectStationRef.current?.(targetRoute)
         return
       }
+
+      if (directObjHit) {
+        pickupSceneObject(directObjHit.entry)
+        return
+      }
     }
 
     window.addEventListener('keydown', onKeyDown)
@@ -4155,6 +6337,7 @@ export function ThreeLibraryHall({
     window.addEventListener('mouseup', onMouseUp)
     window.addEventListener('contextmenu', onContextMenu)
     window.addEventListener('spatial:request-look-lock', onRequestLookLock)
+    window.addEventListener('spatial:restore-all', restoreAllScene)
     document.addEventListener('pointerlockchange', onPointerLockChange)
 
     const handleResize = () => {
@@ -4180,6 +6363,9 @@ export function ThreeLibraryHall({
     const heldOffsetVec = new THREE.Vector3()
     const heldEuler = new THREE.Euler(0.28, -0.42, 0.14)
     const heldTiltQuat = new THREE.Quaternion().setFromEuler(heldEuler)
+    const animEuler = new THREE.Euler()
+    const animQuat = new THREE.Quaternion()
+    const fistOffsetVec = new THREE.Vector3()
     let rafId = 0
     const clock = new THREE.Clock()
 
@@ -4190,10 +6376,11 @@ export function ThreeLibraryHall({
 
       const state = useSpatialStore.getState()
       const exploring = state.exploreMode
+      const isMotionReduced = reducedMotion || displaySettings.reduceMotion
 
-      fireplaceFlameMat.uniforms.uTime.value = reducedMotion ? 0 : elapsed
+      fireplaceFlameMat.uniforms.uTime.value = isMotionReduced ? 0 : elapsed
 
-      if (!reducedMotion) {
+      if (!isMotionReduced) {
         fireplaceLight.intensity =
           2.25 +
           Math.sin(elapsed * 7.3) * 0.22 +
@@ -4221,7 +6408,7 @@ export function ThreeLibraryHall({
         camPitch = ang.pitch
         smoothYaw = camYaw
         smoothPitch = camPitch
-        camFov = 48
+        camFov = displaySettings.fov
         playerPos.set(...p.pos)
         playerFeetY = Math.max(0, p.pos[1] - EYE_HEIGHT)
         climbAnim.active = false
@@ -4234,6 +6421,7 @@ export function ThreeLibraryHall({
           playerPos.copy(camera.position)
           smoothYaw = camYaw
           smoothPitch = camPitch
+          camFov = displaySettings.fov
           if (playerPos.y < 4.3) floorLevel = 1
           else if (playerPos.y < 8.6) floorLevel = 2
           else floorLevel = 3
@@ -4247,9 +6435,11 @@ export function ThreeLibraryHall({
           verticalVel = 0
           shiftHoldTimer = 0
           nearLadderTarget = null
+          cancelThrowCharge()
           if (state.nearLadderPrompt !== null) state.setNearLadderPrompt(null)
           if (state.pointerLocked) state.setPointerLocked(false)
-          camFov = 48
+          if (state.librarianReaction !== null) state.setLibrarianReaction(null)
+          camFov = displaySettings.fov
           hasLastMouse = false
           if (document.pointerLockElement === renderer.domElement) {
             document.exitPointerLock?.()
@@ -4261,6 +6451,7 @@ export function ThreeLibraryHall({
       if (!hallInteractive) {
         keysHeld.clear()
         mouseDownStartedInHall = false
+        cancelThrowCharge()
         pointer.x = 0
         pointer.y = 0
       }
@@ -4530,7 +6721,20 @@ export function ThreeLibraryHall({
         smoothYaw += (camYaw - smoothYaw) * rotAlpha
         smoothPitch += (camPitch - smoothPitch) * rotAlpha
         camera.position.lerp(playerPos, climbAnim.active ? 0.48 : 0.28)
-        camera.rotation.set(smoothPitch, smoothYaw, 0)
+
+        if (!isMotionReduced && (camShake.intensity > 0.001 || Math.abs(camShake.pitchKick) > 0.0005)) {
+          camera.position.x += (Math.random() - 0.5) * camShake.intensity
+          camera.position.y += (Math.random() - 0.5) * camShake.intensity * 0.7
+          camera.rotation.set(
+            smoothPitch + camShake.pitchKick,
+            smoothYaw,
+            (Math.random() - 0.5) * camShake.intensity * 0.35,
+          )
+          camShake.intensity = Math.max(0, camShake.intensity - dt * 0.24)
+          camShake.pitchKick *= Math.exp(-dt * 12)
+        } else {
+          camera.rotation.set(smoothPitch, smoothYaw, 0)
+        }
 
         const dirX = -Math.sin(smoothYaw) * Math.cos(smoothPitch)
         const dirY = Math.sin(smoothPitch)
@@ -4541,38 +6745,39 @@ export function ThreeLibraryHall({
           camera.position.z + dirZ * 10,
         )
 
-        const desiredFov = isSprinting ? Math.min(68, camFov + 4.5) : camFov
+        const desiredFov =
+          isSprinting && !isMotionReduced ? Math.min(72, camFov + 4.5) : camFov
         if (Math.abs(camera.fov - desiredFov) > 0.05) {
           camera.fov += (desiredFov - camera.fov) * 0.14
           camera.updateProjectionMatrix()
         }
       } else {
         const preset = CAMERA_PRESETS[targetModeRef.current]
-        const px = reducedMotion ? 0 : pointer.x * 0.35
-        const py = reducedMotion ? 0 : -pointer.y * 0.16
+        const px = isMotionReduced ? 0 : pointer.x * 0.35
+        const py = isMotionReduced ? 0 : -pointer.y * 0.16
 
         targetPosVec.set(preset.pos[0] + px * 0.45, preset.pos[1] + py * 0.22, preset.pos[2])
         targetLookVec.set(preset.lookAt[0] + px * 1.25, preset.lookAt[1] + py * 0.85, preset.lookAt[2])
 
-        const lerpAlpha = reducedMotion ? 1 : 0.055
+        const lerpAlpha = isMotionReduced ? 1 : 0.055
         camera.position.lerp(targetPosVec, lerpAlpha)
         lookTarget.lerp(targetLookVec, lerpAlpha)
         camera.lookAt(lookTarget)
-        if (Math.abs(camera.fov - 48) > 0.05) {
-          camera.fov += (48 - camera.fov) * 0.12
+        if (Math.abs(camera.fov - displaySettings.fov) > 0.05) {
+          camera.fov += (displaySettings.fov - camera.fov) * 0.12
           camera.updateProjectionMatrix()
         }
       }
 
-      if (!reducedMotion) {
-        if (animatedProps.celestialGlobe) {
+      if (!isMotionReduced) {
+        if (animatedProps.celestialGlobe && mapGlobeObj.state === 'idle') {
           animatedProps.celestialGlobe.rotation.y = elapsed * 0.24
         }
-        if (animatedProps.compassNeedle) {
+        if (animatedProps.compassNeedle && compassObj.state === 'idle') {
           animatedProps.compassNeedle.rotation.y =
             Math.sin(elapsed * 1.15) * 0.28 + Math.sin(elapsed * 2.5) * 0.08
         }
-        if (animatedProps.robot) {
+        if (animatedProps.robot && workbenchRobotObj.state === 'idle') {
           animatedProps.robot.group.position.y =
             animatedProps.robot.baseY + Math.sin(elapsed * 2.0) * 0.004
           animatedProps.robot.head.rotation.y = Math.sin(elapsed * 1.05) * 0.24
@@ -4582,16 +6787,554 @@ export function ThreeLibraryHall({
         motes.position.y = Math.sin(elapsed * 0.35) * 0.08
       }
 
-      // Update first-person held book prop in lower-right foreground
+      // Update throw charge HUD & first-person held book / scene object / brick-smash / bare-handed punch animations
+      let chargePower = 0
+      if (throwChargeActive && exploring && state.heldBook && hallInteractive) {
+        chargePower = Math.min(1, (performance.now() - throwChargeStart) / 850)
+        const quantized = Math.round(chargePower * 50) / 50
+        if (Math.abs(state.throwCharge - quantized) >= 0.02) {
+          state.setThrowCharge(quantized)
+        }
+      } else if (state.throwCharge !== 0) {
+        state.setThrowCharge(0)
+      }
+
       if (exploring && state.heldBook && hallInteractive) {
-        heldBookGroup.visible = true
-        heldCoverMat.color.set(state.heldBook.coverHex)
-        const bob = reducedMotion ? 0 : Math.sin(elapsed * 4.2) * 0.008
-        heldOffsetVec.set(0.30, -0.22 + bob, -0.56).applyQuaternion(camera.quaternion)
-        heldBookGroup.position.copy(camera.position).add(heldOffsetVec)
-        heldBookGroup.quaternion.copy(camera.quaternion).multiply(heldTiltQuat)
+        const heldObjEntry =
+          state.heldBook.kind === 'scene_object'
+            ? sceneObjects.find((o) => o.id === (state.heldBook as { objectId: string }).objectId)
+            : undefined
+        if (heldObjEntry) {
+          heldBookGroup.visible = false
+        } else {
+          heldBookGroup.visible = true
+          heldCoverMat.color.set(state.heldBook.coverHex)
+        }
+        const bob = isMotionReduced ? 0 : Math.sin(elapsed * 4.2) * 0.008
+
+        let ox = heldObjEntry ? 0.34 : 0.3
+        let oy = heldObjEntry ? -0.24 + bob : -0.22 + bob
+        let oz = heldObjEntry ? -0.68 : -0.56
+        let targetQuat = heldTiltQuat
+
+        if (bookSwing.active) {
+          bookSwing.progress = Math.min(1, bookSwing.progress + dt / bookSwing.duration)
+          const p = bookSwing.progress
+          if (p >= 0.36 && !bookSwing.hitChecked) {
+            bookSwing.hitChecked = true
+            resolveMeleeHit('brick_smash')
+          }
+
+          let rx = 0.28
+          let ry = -0.42
+          let rz = 0.14
+          if (p < 0.24) {
+            const k = p / 0.24
+            const sk = k * k * (3 - 2 * k)
+            ox = 0.3 + 0.08 * sk
+            oy = -0.22 + 0.34 * sk
+            oz = -0.56 + 0.12 * sk
+            rx = 0.28 + 1.05 * sk
+            ry = -0.42 + 0.25 * sk
+            rz = 0.14 - 0.55 * sk
+          } else if (p < 0.52) {
+            const k = (p - 0.24) / 0.28
+            const sk = k * k
+            ox = 0.38 - 0.34 * sk
+            oy = 0.12 - 0.32 * sk
+            oz = -0.44 - 0.28 * sk
+            rx = 1.33 - 2.15 * sk
+            ry = -0.17 - 0.65 * sk
+            rz = -0.41 + 0.85 * sk
+          } else {
+            const k = (p - 0.52) / 0.48
+            const sk = 1 - (1 - k) * (1 - k)
+            ox = 0.04 + 0.26 * sk
+            oy = -0.2 - 0.02 * sk
+            oz = -0.72 + 0.16 * sk
+            rx = -0.82 + 1.1 * sk
+            ry = -0.82 + 0.4 * sk
+            rz = 0.44 - 0.3 * sk
+          }
+
+          animEuler.set(rx, ry, rz)
+          animQuat.setFromEuler(animEuler)
+          targetQuat = animQuat
+
+          if (p >= 1) {
+            bookSwing.active = false
+          }
+        } else if (throwChargeActive) {
+          const jitter = isMotionReduced ? 0 : Math.sin(elapsed * 52) * 0.004 * chargePower
+          ox = 0.3 + chargePower * 0.09 + jitter
+          oy = -0.22 + chargePower * 0.15
+          oz = -0.56 + chargePower * 0.16
+          animEuler.set(
+            0.28 + chargePower * 0.55,
+            -0.42 - chargePower * 0.25,
+            0.14 - chargePower * 0.35,
+          )
+          animQuat.setFromEuler(animEuler)
+          targetQuat = animQuat
+        }
+
+        if (heldObjEntry) {
+          heldObjEntry.group.visible = true
+          heldObjEntry.group.scale.copy(heldObjEntry.origScale).multiplyScalar(heldObjEntry.handScale)
+          heldOffsetVec.set(ox, oy, oz - (heldObjEntry.weight === 'heavy' ? 0.12 : 0)).applyQuaternion(camera.quaternion)
+          const handWorldPos = camera.position.clone().add(heldOffsetVec)
+          const handWorldQuat = camera.quaternion.clone().multiply(targetQuat)
+          const centerOffset = heldObjEntry.localCenter
+            .clone()
+            .multiplyScalar(heldObjEntry.handScale)
+            .applyQuaternion(handWorldQuat)
+          heldObjEntry.group.position.copy(handWorldPos).sub(centerOffset)
+          heldObjEntry.group.quaternion.copy(handWorldQuat)
+        } else {
+          heldOffsetVec.set(ox, oy, oz).applyQuaternion(camera.quaternion)
+          heldBookGroup.position.copy(camera.position).add(heldOffsetVec)
+          heldBookGroup.quaternion.copy(camera.quaternion).multiply(targetQuat)
+        }
       } else {
         heldBookGroup.visible = false
+        bookSwing.active = false
+      }
+
+      if (exploring && !state.heldBook && fistPunch.active && hallInteractive) {
+        fistGroup.visible = true
+        fistPunch.progress = Math.min(1, fistPunch.progress + dt / fistPunch.duration)
+        const p = fistPunch.progress
+        if (p >= 0.35 && !fistPunch.hitChecked) {
+          fistPunch.hitChecked = true
+          resolveMeleeHit('punch')
+        }
+        const thrust = Math.sin(p * Math.PI)
+        const side = fistPunch.side
+        fistOffsetVec
+          .set(side * (0.24 - thrust * 0.16), -0.22 + thrust * 0.14, -0.28 - thrust * 0.42)
+          .applyQuaternion(camera.quaternion)
+        fistGroup.position.copy(camera.position).add(fistOffsetVec)
+        animEuler.set(thrust * 0.15, side * -thrust * 0.28, side * 0.22)
+        animQuat.setFromEuler(animEuler)
+        fistGroup.quaternion.copy(camera.quaternion).multiply(animQuat)
+        if (p >= 1) {
+          fistPunch.active = false
+        }
+      } else {
+        fistGroup.visible = false
+        fistPunch.active = false
+      }
+
+      // Physics update for thrown flying / bouncing books
+      for (let i = thrownBooks.length - 1; i >= 0; i--) {
+        const tb = thrownBooks[i]
+        if (tb.hitCooldown > 0) tb.hitCooldown -= dt
+
+        if (!tb.settled) {
+          tb.vel.y -= 18.5 * dt
+          tb.group.position.addScaledVector(tb.vel, dt)
+          tb.group.rotation.x += tb.angVel.x * dt
+          tb.group.rotation.y += tb.angVel.y * dt
+          tb.group.rotation.z += tb.angVel.z * dt
+
+          const pos = tb.group.position
+          const floorY = getSupportFloorY(pos.x, pos.z, pos.y + 0.15) + 0.032
+          if (pos.y <= floorY) {
+            pos.y = floorY
+            if (Math.abs(tb.vel.y) > 1.8) {
+              playBookBounceSound(Math.min(1, Math.abs(tb.vel.y) / 10))
+            }
+            tb.vel.y = -tb.vel.y * 0.42
+            tb.vel.x *= 0.68
+            tb.vel.z *= 0.68
+            tb.angVel.multiplyScalar(0.55)
+            if (Math.abs(tb.vel.y) < 0.75 && Math.hypot(tb.vel.x, tb.vel.z) < 0.65) {
+              tb.settled = true
+              tb.vel.set(0, 0, 0)
+              tb.angVel.set(0, 0, 0)
+              tb.group.rotation.set(Math.PI / 2, tb.group.rotation.y, 0)
+            }
+          }
+
+          // Hall walls bounce
+          if (Math.abs(pos.x) > 23.1) {
+            pos.x = Math.sign(pos.x) * 23.1
+            tb.vel.x = -tb.vel.x * 0.45
+            playBookBounceSound(0.55)
+            spawnImpactVfx(pos, ['#fbbf24', '#fffbeb'], 6, false)
+          }
+          if (pos.z < -22.2) {
+            pos.z = -22.2
+            tb.vel.z = -tb.vel.z * 0.45
+            playBookBounceSound(0.55)
+            spawnImpactVfx(pos, ['#fbbf24', '#fffbeb'], 6, false)
+          } else if (pos.z > 21.0) {
+            pos.z = 21.0
+            tb.vel.z = -tb.vel.z * 0.45
+            playBookBounceSound(0.55)
+          }
+
+          // Bookcase rows AABB bounce
+          const absBX = Math.abs(pos.x)
+          if (absBX > 9.45 && absBX < 22.35 && pos.y < 12.2) {
+            for (const rowZ of STACK_ROW_ZS) {
+              const zMin = rowZ - 0.76
+              const zMax = rowZ + 0.76
+              if (pos.z > zMin && pos.z < zMax) {
+                if (Math.abs(pos.z - zMin) < Math.abs(pos.z - zMax)) {
+                  pos.z = zMin
+                } else {
+                  pos.z = zMax
+                }
+                tb.vel.z = -tb.vel.z * 0.45
+                playBookBounceSound(0.5)
+                spawnImpactVfx(pos, ['#fde68a', '#f59e0b'], 6, false)
+                break
+              }
+            }
+          }
+
+          // Direct hit check against the AI Librarian
+          const spd = tb.vel.length()
+          if (spd > 2.2 && tb.hitCooldown <= 0) {
+            const dx = pos.x - librarianGroup.position.x
+            const dy = pos.y - (librarianGroup.position.y + 0.88)
+            const dz = pos.z - librarianGroup.position.z
+            if (dx * dx + dy * dy + dz * dz < 0.72 * 0.72) {
+              const impactDir = tb.vel.clone().normalize()
+              const powerEst = Math.min(1, spd / 22)
+              applyLibrarianHit('book_throw', impactDir, pos.clone(), powerEst)
+              tb.vel.x = -tb.vel.x * 0.35 + (Math.random() - 0.5) * 2.2
+              tb.vel.z = -tb.vel.z * 0.35 + (Math.random() - 0.5) * 2.2
+              tb.vel.y = Math.max(2.0, Math.abs(tb.vel.y) * 0.45)
+              tb.hitCooldown = 0.35
+            } else if (spd > 3.5) {
+              const projDir = tb.vel.clone().normalize()
+              raycaster.set(pos, projDir)
+              raycaster.far = Math.max(0.75, spd * dt * 2.4)
+              let hitWorld = false
+
+              const objTargets = sceneObjectHitMeshes.filter((m) => {
+                const e = m.userData?.entry as SceneObjectEntry | undefined
+                return m.visible && e && e.state !== 'held' && e.state !== 'destroyed'
+              })
+              const objHits = raycaster.intersectObjects(objTargets, false)
+              if (objHits.length > 0) {
+                const entry = objHits[0].object.userData.entry as SceneObjectEntry
+                damageSceneObject(entry, 1.5, objHits[0].point, projDir)
+                hitWorld = true
+              } else {
+                const lanternHits = raycaster.intersectObject(lanternShadeInst, false)
+                if (
+                  lanternHits.length > 0 &&
+                  lanternHits[0].instanceId !== undefined &&
+                  !brokenLanternIndices.has(lanternHits[0].instanceId)
+                ) {
+                  damageLantern(lanternHits[0].instanceId, lanternHits[0].point)
+                  hitWorld = true
+                } else {
+                  const bayHits = raycaster.intersectObjects([leftBayHitInst, rightBayHitInst], false)
+                  if (bayHits.length > 0 && bayHits[0].instanceId !== undefined) {
+                    const side: 'left' | 'right' = bayHits[0].object === leftBayHitInst ? 'left' : 'right'
+                    const b = WING_SHELF_BAYS[bayHits[0].instanceId]
+                    if (b && !brokenRowKeys.has(`${side}:${b.floor - 1}:${b.rowIdx}`)) {
+                      damageBookcaseBay(side, bayHits[0].instanceId, bayHits[0].point)
+                      hitWorld = true
+                    }
+                  }
+                  if (!hitWorld) {
+                    const activeArchMeshes = archHitMeshes.filter((m) => {
+                      const e = m.userData?.archEntry as DestructibleArchEntry | undefined
+                      return m.visible && e && !e.destroyed
+                    })
+                    const archHits = raycaster.intersectObjects(activeArchMeshes, false)
+                    if (archHits.length > 0) {
+                      const archEntry = archHits[0].object.userData.archEntry as DestructibleArchEntry
+                      damageArch(archEntry, 1.25, archHits[0].point)
+                      if (archHits[0].face?.normal) {
+                        const n = archHits[0].face.normal
+                          .clone()
+                          .transformDirection(archHits[0].object.matrixWorld)
+                        spawnCrackDecal(archHits[0].point, n)
+                      }
+                      hitWorld = true
+                    }
+                  }
+                }
+              }
+              raycaster.far = Infinity
+              if (hitWorld) {
+                tb.vel.x = -tb.vel.x * 0.35 + (Math.random() - 0.5) * 1.8
+                tb.vel.z = -tb.vel.z * 0.35 + (Math.random() - 0.5) * 1.8
+                tb.vel.y = Math.max(1.5, Math.abs(tb.vel.y) * 0.4)
+                tb.hitCooldown = 0.25
+              }
+            }
+          }
+        } else {
+          tb.settledAge += dt
+          if (tb.settledAge > 25) {
+            const wasRealShelfBook = tb.book.kind !== 'prop_book'
+            disposeThrownEntry(tb)
+            thrownBooks.splice(i, 1)
+            syncPropBooksVisibility()
+            if (wasRealShelfBook) {
+              rebuildRealShelves()
+            }
+          }
+        }
+      }
+
+      // Physics update for thrown scene objects (full-size bounce, Librarian slam, object/arch destruction)
+      for (const obj of sceneObjects) {
+        if (obj.hitCooldown > 0) obj.hitCooldown -= dt
+        if (obj.shakeTimer > 0) {
+          obj.shakeTimer = Math.max(0, obj.shakeTimer - dt)
+          if (obj.state === 'idle') {
+            if (obj.shakeTimer > 0) {
+              obj.group.position.set(
+                obj.origPos.x + (Math.random() - 0.5) * 0.045,
+                obj.origPos.y,
+                obj.origPos.z + (Math.random() - 0.5) * 0.045,
+              )
+            } else {
+              obj.group.position.copy(obj.origPos)
+            }
+          }
+        }
+
+        if (obj.state === 'thrown') {
+          if (obj.popScaleProgress < 1) {
+            obj.popScaleProgress = Math.min(1, obj.popScaleProgress + dt / 0.14)
+            const k = 1 - Math.pow(1 - obj.popScaleProgress, 3)
+            const sc = obj.handScale + (1 - obj.handScale) * k
+            obj.group.scale.copy(obj.origScale).multiplyScalar(sc)
+          }
+
+          obj.vel.y -= 18.0 * dt
+          obj.group.position.addScaledVector(obj.vel, dt)
+          obj.group.rotation.x += obj.angVel.x * dt
+          obj.group.rotation.y += obj.angVel.y * dt
+          obj.group.rotation.z += obj.angVel.z * dt
+
+          const centerWorld = obj.localCenter
+            .clone()
+            .applyQuaternion(obj.group.quaternion)
+            .add(obj.group.position)
+          const floorY =
+            getSupportFloorY(centerWorld.x, centerWorld.z, centerWorld.y + 0.25) +
+            Math.max(0.08, obj.radius * 0.38)
+          if (centerWorld.y <= floorY) {
+            obj.group.position.y += floorY - centerWorld.y
+            if (Math.abs(obj.vel.y) > 2.0) {
+              if (obj.weight === 'heavy') playHeavySmashSound()
+              else playBookBounceSound(Math.min(1, Math.abs(obj.vel.y) / 10))
+            }
+            obj.vel.y = -obj.vel.y * 0.38
+            obj.vel.x *= 0.64
+            obj.vel.z *= 0.64
+            obj.angVel.multiplyScalar(0.5)
+            if (Math.abs(obj.vel.y) < 0.85 && Math.hypot(obj.vel.x, obj.vel.z) < 0.75) {
+              obj.state = 'settled'
+              obj.vel.set(0, 0, 0)
+              obj.angVel.set(0, 0, 0)
+              obj.group.scale.copy(obj.origScale)
+            }
+          }
+
+          // Hall walls bounce + crack decals
+          if (Math.abs(centerWorld.x) > 22.8) {
+            const signX = Math.sign(centerWorld.x)
+            obj.group.position.x -= centerWorld.x - signX * 22.8
+            obj.vel.x = -obj.vel.x * 0.45
+            spawnDebris(centerWorld, obj.material, obj.debrisColors, 6)
+            spawnCrackDecal(
+              new THREE.Vector3(signX * 23.5, Math.max(0.6, centerWorld.y), centerWorld.z),
+              new THREE.Vector3(-signX, 0, 0),
+            )
+            playBookBounceSound(0.75)
+          }
+          if (centerWorld.z < -22.2) {
+            obj.group.position.z += -22.2 - centerWorld.z
+            obj.vel.z = -obj.vel.z * 0.45
+            spawnDebris(centerWorld, obj.material, obj.debrisColors, 6)
+            spawnCrackDecal(
+              new THREE.Vector3(centerWorld.x, Math.max(0.6, centerWorld.y), -23.7),
+              new THREE.Vector3(0, 0, 1),
+            )
+            playBookBounceSound(0.75)
+          } else if (centerWorld.z > 21.4) {
+            obj.group.position.z -= centerWorld.z - 21.4
+            obj.vel.z = -obj.vel.z * 0.45
+          }
+
+          const spd = obj.vel.length()
+          if (spd > 2.4 && obj.hitCooldown <= 0) {
+            // Check Librarian collision
+            const lx = centerWorld.x - librarianGroup.position.x
+            const ly = centerWorld.y - (librarianGroup.position.y + 0.88)
+            const lz = centerWorld.z - librarianGroup.position.z
+            const hitR = 0.6 + obj.radius * 0.65
+            if (lx * lx + ly * ly + lz * lz < hitR * hitR) {
+              const impactDir = obj.vel.clone().normalize()
+              const powerEst = Math.min(
+                1.4,
+                (spd / 16) * (obj.weight === 'heavy' ? 1.45 : obj.weight === 'medium' ? 1.15 : 0.95),
+              )
+              applyLibrarianHit(
+                obj.weight === 'heavy' ? 'brick_smash' : 'book_throw',
+                impactDir,
+                centerWorld.clone(),
+                powerEst,
+              )
+              obj.vel.multiplyScalar(-0.32)
+              obj.vel.y = Math.max(2.0, Math.abs(obj.vel.y) * 0.45)
+              obj.hitCooldown = 0.35
+            } else {
+              // Chain-reaction hit against other scene objects
+              let hitOther = false
+              for (const other of sceneObjects) {
+                if (other === obj || other.state === 'held' || other.state === 'destroyed') continue
+                const otherCenter = other.localCenter
+                  .clone()
+                  .applyQuaternion(other.group.quaternion)
+                  .add(other.group.position)
+                const combR = obj.radius + other.radius * 0.75
+                if (centerWorld.distanceToSquared(otherCenter) < combR * combR) {
+                  const dir = obj.vel.clone().normalize()
+                  const hitDmg = obj.weight === 'heavy' ? 2.5 : obj.weight === 'medium' ? 1.6 : 1
+                  damageSceneObject(other, hitDmg, centerWorld.clone(), dir)
+                  damageSceneObject(obj, 0.8, centerWorld.clone())
+                  obj.vel.multiplyScalar(-0.35)
+                  obj.hitCooldown = 0.3
+                  hitOther = true
+                  break
+                }
+              }
+
+              if (!hitOther && spd > 3.5) {
+                const projDir = obj.vel.clone().normalize()
+                raycaster.set(centerWorld, projDir)
+                raycaster.far = Math.max(0.85, obj.radius + spd * dt * 2.4)
+                let hitWorld = false
+
+                const lanternHits = raycaster.intersectObject(lanternShadeInst, false)
+                if (
+                  lanternHits.length > 0 &&
+                  lanternHits[0].instanceId !== undefined &&
+                  !brokenLanternIndices.has(lanternHits[0].instanceId)
+                ) {
+                  damageLantern(lanternHits[0].instanceId, lanternHits[0].point)
+                  hitWorld = true
+                } else {
+                  const bayHits = raycaster.intersectObjects([leftBayHitInst, rightBayHitInst], false)
+                  if (bayHits.length > 0 && bayHits[0].instanceId !== undefined) {
+                    const side: 'left' | 'right' = bayHits[0].object === leftBayHitInst ? 'left' : 'right'
+                    const b = WING_SHELF_BAYS[bayHits[0].instanceId]
+                    if (b && !brokenRowKeys.has(`${side}:${b.floor - 1}:${b.rowIdx}`)) {
+                      damageBookcaseBay(side, bayHits[0].instanceId, bayHits[0].point)
+                      hitWorld = true
+                    }
+                  }
+                  if (!hitWorld) {
+                    const activeArchMeshes = archHitMeshes.filter((m) => {
+                      const e = m.userData?.archEntry as DestructibleArchEntry | undefined
+                      return m.visible && e && !e.destroyed
+                    })
+                    const archHits = raycaster.intersectObjects(activeArchMeshes, false)
+                    if (archHits.length > 0) {
+                      const archEntry = archHits[0].object.userData.archEntry as DestructibleArchEntry
+                      const hitDmg = obj.weight === 'heavy' ? 2.5 : obj.weight === 'medium' ? 1.7 : 1.1
+                      if (obj.weight === 'heavy') playHeavySmashSound()
+                      damageArch(archEntry, hitDmg, archHits[0].point)
+                      if (archHits[0].face?.normal) {
+                        const n = archHits[0].face.normal
+                          .clone()
+                          .transformDirection(archHits[0].object.matrixWorld)
+                        spawnCrackDecal(archHits[0].point, n)
+                      }
+                      hitWorld = true
+                    }
+                  }
+                }
+                raycaster.far = Infinity
+                if (hitWorld) {
+                  obj.vel.multiplyScalar(-0.35)
+                  obj.vel.y = Math.max(1.5, Math.abs(obj.vel.y) * 0.4)
+                  obj.hitCooldown = 0.25
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Shake feedback for damaged architecture
+      for (const arch of destructibleArch) {
+        if (arch.shakeTimer > 0 && !arch.destroyed) {
+          arch.shakeTimer = Math.max(0, arch.shakeTimer - dt)
+          arch.objects.forEach((o, idx) => {
+            const orig = arch.origPositions[idx]
+            if (!orig) return
+            if (arch.shakeTimer > 0) {
+              o.position.set(
+                orig.x + (Math.random() - 0.5) * 0.05,
+                orig.y + (Math.random() - 0.5) * 0.03,
+                orig.z + (Math.random() - 0.5) * 0.05,
+              )
+            } else {
+              o.position.copy(orig)
+            }
+          })
+        }
+      }
+
+      // Physics update for 3D debris chunks
+      for (const dc of debrisChunks) {
+        if (dc.settled) continue
+        dc.vel.y -= 19.0 * dt
+        dc.mesh.position.addScaledVector(dc.vel, dt)
+        dc.mesh.rotation.x += dc.angVel.x * dt
+        dc.mesh.rotation.y += dc.angVel.y * dt
+        dc.mesh.rotation.z += dc.angVel.z * dt
+        const fy = getSupportFloorY(dc.mesh.position.x, dc.mesh.position.z, dc.mesh.position.y + 0.15) + 0.04
+        if (dc.mesh.position.y <= fy) {
+          dc.mesh.position.y = fy
+          dc.vel.y = -dc.vel.y * 0.34
+          dc.vel.x *= 0.65
+          dc.vel.z *= 0.65
+          dc.angVel.multiplyScalar(0.55)
+          if (Math.abs(dc.vel.y) < 0.6 && Math.hypot(dc.vel.x, dc.vel.z) < 0.55) {
+            dc.settled = true
+          }
+        }
+      }
+
+      // Update 3D impact sparks & rings
+      for (let i = impactParticles.length - 1; i >= 0; i--) {
+        const ip = impactParticles[i]
+        ip.age += dt
+        if (ip.age >= ip.maxAge) {
+          scene.remove(ip.mesh)
+          ip.mat.dispose()
+          impactParticles.splice(i, 1)
+          continue
+        }
+        const k = ip.age / ip.maxAge
+        if (ip.isRing) {
+          const s = 1 + k * 3.8
+          ip.mesh.scale.set(s, s, s)
+          ip.mesh.lookAt(camera.position)
+          ip.mat.opacity = 0.85 * (1 - k)
+        } else {
+          ip.vel.y -= 9.8 * dt
+          ip.mesh.position.addScaledVector(ip.vel, dt)
+          ip.mesh.rotation.x += dt * 10
+          ip.mesh.rotation.y += dt * 12
+          const s = Math.max(0.05, 1 - k)
+          ip.mesh.scale.set(s, s, s)
+          ip.mat.opacity = 0.95 * (1 - k)
+        }
       }
 
       // Raycasting is ONLY active inside interactive 3D Hall Roam mode (completely dormant when any UI page or modal is active)
@@ -4603,14 +7346,14 @@ export function ThreeLibraryHall({
       shelfDropHighlight.visible = false
       if (canRaycast) {
         if (state.heldBook) {
-          let hitDesk = false
-          if (deskHitMesh) {
+          let matchedHeldTarget = false
+          if (librarianHitMesh) {
             raycaster.setFromCamera(activeNdc, camera)
-            const deskHits = raycaster.intersectObject(deskHitMesh, false)
-            if (deskHits.length > 0) {
-              hitDesk = true
-              nextHovered = { kind: 'station', mesh: deskHitMesh }
-              const st = deskHitMesh.userData.station as StationDef
+            const libHits = raycaster.intersectObject(librarianHitMesh, false)
+            if (libHits.length > 0 && libHits[0].distance <= 12) {
+              matchedHeldTarget = true
+              nextHovered = { kind: 'station', mesh: librarianHitMesh }
+              const st = librarianHitMesh.userData.station as StationDef
               projVec.set(st.pos[0], st.pos[1] + st.labelOffsetY, st.pos[2])
               projVec.project(camera)
               if (projVec.z < 1) {
@@ -4627,99 +7370,174 @@ export function ThreeLibraryHall({
               }
             }
           }
-          if (!hitDesk) {
-            const bayHit = raycastShelfBay(activeNdc)
-            if (bayHit) {
-              nextHovered = { kind: 'shelf_bay', side: bayHit.side, bayIdx: bayHit.bay.index }
-              const sideSign = bayHit.side === 'left' ? -1 : 1
-              shelfDropHighlight.visible = true
-              shelfDropHighlight.position.set(
-                sideSign * bayHit.bay.distX,
-                bayHit.bay.floorY + 1.4,
-                bayHit.bay.zRow + bayHit.bay.faceSign * 0.22,
-              )
-              projVec.set(
-                sideSign * bayHit.bay.distX,
-                bayHit.bay.floorY + 2.4,
-                bayHit.bay.zRow + bayHit.bay.faceSign * 0.22,
-              )
-              projVec.project(camera)
-              if (projVec.z < 1) {
-                const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
-                const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
-                const ownerCat =
-                  bayHit.side === 'left'
-                    ? leftBayOwnerMap.get(bayHit.bay.index) ?? state.shelfTaxonomy.categories[0]
-                    : undefined
-                state.setHoveredTarget({
-                  kind: 'shelf_drop',
-                  side: bayHit.side,
-                  bayCode: bayHit.bay.code,
-                  categoryId: ownerCat?.id,
-                  categoryName: ownerCat?.name,
-                  x: sx,
-                  y: sy,
-                })
+          if (!matchedHeldTarget && state.heldBook.kind !== 'prop_book' && state.heldBook.kind !== 'scene_object') {
+            if (deskHitMesh) {
+              raycaster.setFromCamera(activeNdc, camera)
+              const deskHits = raycaster.intersectObject(deskHitMesh, false)
+              if (deskHits.length > 0) {
+                matchedHeldTarget = true
+                nextHovered = { kind: 'station', mesh: deskHitMesh }
+                const st = deskHitMesh.userData.station as StationDef
+                projVec.set(st.pos[0], st.pos[1] + st.labelOffsetY, st.pos[2])
+                projVec.project(camera)
+                if (projVec.z < 1) {
+                  const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
+                  const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
+                  state.setHoveredTarget({
+                    kind: 'station',
+                    route: st.route,
+                    titleKey: st.titleKey,
+                    subtitleKey: st.subtitleKey,
+                    x: sx,
+                    y: sy,
+                  })
+                }
+              }
+            }
+            if (!matchedHeldTarget) {
+              const bayHit = raycastShelfBay(activeNdc)
+              if (bayHit) {
+                nextHovered = { kind: 'shelf_bay', side: bayHit.side, bayIdx: bayHit.bay.index }
+                const sideSign = bayHit.side === 'left' ? -1 : 1
+                shelfDropHighlight.visible = true
+                shelfDropHighlight.position.set(
+                  sideSign * bayHit.bay.distX,
+                  bayHit.bay.floorY + 1.4,
+                  bayHit.bay.zRow + bayHit.bay.faceSign * 0.22,
+                )
+                projVec.set(
+                  sideSign * bayHit.bay.distX,
+                  bayHit.bay.floorY + 2.4,
+                  bayHit.bay.zRow + bayHit.bay.faceSign * 0.22,
+                )
+                projVec.project(camera)
+                if (projVec.z < 1) {
+                  const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
+                  const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
+                  const ownerCat =
+                    bayHit.side === 'left'
+                      ? leftBayOwnerMap.get(bayHit.bay.index) ?? state.shelfTaxonomy.categories[0]
+                      : undefined
+                  state.setHoveredTarget({
+                    kind: 'shelf_drop',
+                    side: bayHit.side,
+                    bayCode: bayHit.bay.code,
+                    categoryId: ownerCat?.id,
+                    categoryName: ownerCat?.name,
+                    x: sx,
+                    y: sy,
+                  })
+                }
               }
             }
           }
         } else {
-          const bookHit = raycastBooks(activeNdc)
-          if (bookHit) {
-            nextHovered = {
-              kind: bookHit.side === 'left' ? 'left_book' : 'right_book',
-              instanceId: bookHit.instanceId,
-            }
-            projVec.copy(bookHit.pos)
-            projVec.y += 0.35
+          const looseHit = raycastLooseBooks(activeNdc)
+          if (looseHit) {
+            nextHovered =
+              looseHit.kind === 'prop_book'
+                ? { kind: 'prop_book', entry: looseHit.entry }
+                : { kind: 'thrown_book', entry: looseHit.entry }
+            projVec.copy(looseHit.pos)
+            projVec.y += 0.28
             projVec.project(camera)
             if (projVec.z < 1) {
               const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
               const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
-              if (bookHit.side === 'left') {
-                const meta = bookHit.spec.meta as LeftBookMeta
-                state.setHoveredTarget({
-                  kind: 'user_book',
-                  paper: meta.paper,
-                  section: meta.section,
-                  categoryName: meta.categoryName,
-                  x: sx,
-                  y: sy,
-                })
-              } else {
-                const meta = bookHit.spec.meta as RightBookMeta
-                state.setHoveredTarget({
-                  kind: 'catalog_book',
-                  item: meta.item,
-                  x: sx,
-                  y: sy,
-                })
-              }
+              state.setHoveredTarget({
+                kind: 'loose_book',
+                title:
+                  looseHit.kind === 'prop_book'
+                    ? getPropBookTitle(looseHit.entry)
+                    : getHeldBookTitle(looseHit.entry.book),
+                source: looseHit.kind === 'prop_book' ? 'prop' : 'thrown',
+                x: sx,
+                y: sy,
+              })
             }
           } else {
-            raycaster.setFromCamera(activeNdc, camera)
-            const stHits = raycaster.intersectObjects(stationHitMeshes, false)
-            const validStHit = stHits.find((h) => {
-              const st = h.object.userData.station as StationDef
-              return st.id !== 'exit_door' || playerPos.distanceTo(h.object.position) <= 6.5
-            })
-            if (validStHit) {
-              const mesh = validStHit.object as THREE.Mesh
-              nextHovered = { kind: 'station', mesh }
-              const st = mesh.userData.station as StationDef
-              projVec.set(st.pos[0], st.pos[1] + st.labelOffsetY, st.pos[2])
+            const bookHit = raycastBooks(activeNdc)
+            if (bookHit) {
+              nextHovered = {
+                kind: bookHit.side === 'left' ? 'left_book' : 'right_book',
+                instanceId: bookHit.instanceId,
+              }
+              projVec.copy(bookHit.pos)
+              projVec.y += 0.35
               projVec.project(camera)
               if (projVec.z < 1) {
                 const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
                 const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
-                state.setHoveredTarget({
-                  kind: 'station',
-                  route: st.route,
-                  titleKey: st.titleKey,
-                  subtitleKey: st.subtitleKey,
-                  x: sx,
-                  y: sy,
-                })
+                if (bookHit.side === 'left') {
+                  const meta = bookHit.spec.meta as LeftBookMeta
+                  state.setHoveredTarget({
+                    kind: 'user_book',
+                    paper: meta.paper,
+                    section: meta.section,
+                    categoryName: meta.categoryName,
+                    x: sx,
+                    y: sy,
+                  })
+                } else {
+                  const meta = bookHit.spec.meta as RightBookMeta
+                  state.setHoveredTarget({
+                    kind: 'catalog_book',
+                    item: meta.item,
+                    x: sx,
+                    y: sy,
+                  })
+                }
+              }
+            } else {
+              const directObj = raycastSceneObject(activeNdc)
+              raycaster.setFromCamera(activeNdc, camera)
+              const stHits = raycaster.intersectObjects(stationHitMeshes, false)
+              const validStHit = stHits.find((h) => {
+                const st = h.object.userData.station as StationDef
+                const linkedObj = stationToObjectMap.get(st.id)
+                if (linkedObj && linkedObj.state !== 'idle') return false
+                return st.id !== 'exit_door' || playerPos.distanceTo(h.object.position) <= 6.5
+              })
+
+              if (validStHit && (!directObj || directObj.entry.stationId)) {
+                const mesh = validStHit.object as THREE.Mesh
+                nextHovered = { kind: 'station', mesh }
+                const st = mesh.userData.station as StationDef
+                projVec.set(st.pos[0], st.pos[1] + st.labelOffsetY, st.pos[2])
+                projVec.project(camera)
+                if (projVec.z < 1) {
+                  const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
+                  const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
+                  state.setHoveredTarget({
+                    kind: 'station',
+                    route: st.route,
+                    titleKey: st.titleKey,
+                    subtitleKey: st.subtitleKey,
+                    x: sx,
+                    y: sy,
+                  })
+                }
+              } else if (directObj) {
+                const e = directObj.entry
+                nextHovered = { kind: 'scene_object', entry: e }
+                const centerW = e.localCenter.clone().applyQuaternion(e.group.quaternion).add(e.group.position)
+                projVec.copy(centerW)
+                projVec.y += Math.min(1.1, e.radius * 0.9)
+                projVec.project(camera)
+                if (projVec.z < 1) {
+                  const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
+                  const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
+                  const isEn = useI18nStore.getState().locale === 'en'
+                  state.setHoveredTarget({
+                    kind: 'scene_object',
+                    title: isEn ? e.titleEn : e.titleZh,
+                    weight: e.weight,
+                    hp: e.hp,
+                    maxHp: e.maxHp,
+                    x: sx,
+                    y: sy,
+                  })
+                }
               }
             }
           }
@@ -4790,12 +7608,12 @@ export function ThreeLibraryHall({
       mapGoldMat.emissiveIntensity = (mapHot ? 0.58 : 0.18) + pulse * 0.45
       mapGlobeMat.emissiveIntensity = (mapHot ? 0.65 : 0.22) + pulse * 0.45
       mapBlueEnamelMat.emissiveIntensity = mapHot ? 0.52 : 0.18
-      if (animatedProps.celestialGlobeAssembly) {
+      if (animatedProps.celestialGlobeAssembly && mapGlobeObj.state === 'idle') {
         const globeScale = mapHot ? 1.06 : 1.0
         scaleTargetVec.set(globeScale, globeScale, globeScale)
         animatedProps.celestialGlobeAssembly.scale.lerp(scaleTargetVec, 0.14)
       }
-      if (mapHot && animatedProps.celestialGlobe) {
+      if (mapHot && animatedProps.celestialGlobe && mapGlobeObj.state === 'idle') {
         animatedProps.celestialGlobe.rotation.y += 0.022
       }
 
@@ -4807,7 +7625,7 @@ export function ThreeLibraryHall({
       sortingHatMat.emissiveIntensity = taxHot ? 0.35 : 0
       sortingHatBandMat.emissive.set(taxHot ? '#8c2d38' : '#000000')
       sortingHatBandMat.emissiveIntensity = taxHot ? 0.35 : 0
-      if (animatedProps.sortingHat) {
+      if (animatedProps.sortingHat && taxonomyObj.state === 'idle') {
         const targetZ = taxHot ? -0.05 + Math.sin(elapsed * 5.0) * 0.08 : -0.05
         const targetX = taxHot ? 0.06 + Math.cos(elapsed * 3.8) * 0.05 : 0.06
         animatedProps.sortingHat.rotation.z += (targetZ - animatedProps.sortingHat.rotation.z) * 0.16
@@ -4821,7 +7639,7 @@ export function ThreeLibraryHall({
       luopanTopMat.emissiveIntensity = compassHot ? 0.36 : 0.12
       compassNeedleMat.emissive.set(compassHot ? '#ef4444' : '#7f1d1d')
       compassNeedleMat.emissiveIntensity = compassHot ? 0.65 : 0.22
-      if (compassHot) compassNeedle.rotation.y += 0.065
+      if (compassHot && compassObj.state === 'idle') compassNeedle.rotation.y += 0.065
 
       // 工作臺 (Mini Robot)
       const wbHot = hotStationId === 'workbench'
@@ -4829,10 +7647,10 @@ export function ThreeLibraryHall({
       workbenchBrassMat.emissiveIntensity = wbHot ? 0.58 : 0
       robotEyeMat.emissiveIntensity = wbHot ? 1.85 : 0.95
       robotAntennaMat.emissiveIntensity = wbHot ? 1.65 : 0.85
-      if (wbHot && animatedProps.robot) {
+      if (wbHot && animatedProps.robot && workbenchRobotObj.state === 'idle') {
         animatedProps.robot.rightArm.rotation.z = 2.45 + Math.sin(elapsed * 8.5) * 0.25
         animatedProps.robot.head.rotation.z = Math.sin(elapsed * 4.2) * 0.12
-      } else if (animatedProps.robot) {
+      } else if (animatedProps.robot && workbenchRobotObj.state === 'idle') {
         animatedProps.robot.head.rotation.z *= 0.85
       }
 
@@ -4851,46 +7669,160 @@ export function ThreeLibraryHall({
       for (const cm of cardMats) {
         cm.emissiveIntensity = orgHot ? 0.28 : 0.08
       }
-      if (animatedProps.whiteboardCards) {
+      if (animatedProps.whiteboardCards && organizeBoardObj.state === 'idle') {
         const targetZ = orgHot ? 0.024 : 0.012
         animatedProps.whiteboardCards.position.z +=
           (targetZ - animatedProps.whiteboardCards.position.z) * 0.18
       }
 
-      // AI 圖書管理員（1F 中庭懸浮幻彩漫步、停步打招呼與懸停回饋）
+      // AI 圖書管理員（1F 中庭懸浮幻彩漫步、停步打招呼、挨打反應、暈眩／逃跑／重開機）
       const libHot = hotStationId === 'librarian'
-      librarianHoloBodyMat.emissiveIntensity = libHot ? 0.38 : 0.16
-      librarianHoloTrimMat.emissiveIntensity = libHot ? 0.44 : 0.2
+      if (librarianCombat.hitFlash > 0) {
+        librarianCombat.hitFlash = Math.max(0, librarianCombat.hitFlash - dt * 4.2)
+      }
+      if (librarianCombat.comboResetTimer > 0) {
+        librarianCombat.comboResetTimer -= dt
+        if (librarianCombat.comboResetTimer <= 0) {
+          librarianCombat.combo = 0
+        }
+      }
+      if (librarianCombat.dizzyTimer > 0) {
+        librarianCombat.dizzyTimer = Math.max(0, librarianCombat.dizzyTimer - dt)
+      }
+      if (librarianCombat.fleeTimer > 0) {
+        librarianCombat.fleeTimer = Math.max(0, librarianCombat.fleeTimer - dt)
+      }
+      if (librarianCombat.bubbleTimer > 0) {
+        librarianCombat.bubbleTimer = Math.max(0, librarianCombat.bubbleTimer - dt)
+      }
+      if (librarianCombat.koTimer > 0) {
+        librarianCombat.koTimer = Math.max(0, librarianCombat.koTimer - dt)
+        if (librarianCombat.koTimer <= 0) {
+          librarianCombat.combo = 0
+          const isEn = useI18nStore.getState().locale === 'en'
+          librarianCombat.bubbleText = isEn
+            ? 'System rebooted! Please handle books gently! ✨'
+            : '系統重開機完成！請溫柔對待館內藏書與管理員！✨'
+          librarianCombat.hitWord = isEn ? 'REBOOT!' : '重開機!'
+          librarianCombat.mood = 'recovered'
+          librarianCombat.bubbleTimer = 2.5
+          librarianCombat.hitId += 1
+        }
+      }
+
+      if (librarianCombat.hitFlash > 0.02) {
+        librarianHoloBodyMat.emissive.set('#fb7185')
+        librarianHoloBodyMat.emissiveIntensity = 0.22 + librarianCombat.hitFlash * 1.4
+        librarianHoloTrimMat.emissive.set('#f43f5e')
+        librarianHoloTrimMat.emissiveIntensity = 0.28 + librarianCombat.hitFlash * 1.6
+      } else {
+        librarianHoloBodyMat.emissive.set('#f5d0fe')
+        librarianHoloBodyMat.emissiveIntensity = libHot ? 0.38 : 0.16
+        librarianHoloTrimMat.emissive.set('#c4b5fd')
+        librarianHoloTrimMat.emissiveIntensity = libHot ? 0.44 : 0.2
+      }
+
+      // Apply knockback & vertical bounce physics to Librarian
+      if (
+        Math.abs(librarianCombat.vx) > 0.02 ||
+        Math.abs(librarianCombat.vz) > 0.02 ||
+        librarianCombat.vy !== 0 ||
+        librarianGroup.position.y > 0.001
+      ) {
+        librarianGroup.position.x += librarianCombat.vx * dt
+        librarianGroup.position.z += librarianCombat.vz * dt
+        librarianCombat.vx *= Math.exp(-dt * 4.5)
+        librarianCombat.vz *= Math.exp(-dt * 4.5)
+
+        if (librarianGroup.position.x > 4.4) {
+          librarianGroup.position.x = 4.4
+          librarianCombat.vx = -Math.abs(librarianCombat.vx) * 0.6
+        } else if (librarianGroup.position.x < -4.4) {
+          librarianGroup.position.x = -4.4
+          librarianCombat.vx = Math.abs(librarianCombat.vx) * 0.6
+        }
+        if (librarianGroup.position.z > 9.5) {
+          librarianGroup.position.z = 9.5
+          librarianCombat.vz = -Math.abs(librarianCombat.vz) * 0.6
+        } else if (librarianGroup.position.z < -18.5) {
+          librarianGroup.position.z = -18.5
+          librarianCombat.vz = Math.abs(librarianCombat.vz) * 0.6
+        }
+
+        librarianCombat.vy -= 14.0 * dt
+        librarianGroup.position.y += librarianCombat.vy * dt
+        if (librarianGroup.position.y <= 0) {
+          librarianGroup.position.y = 0
+          librarianCombat.vy = librarianCombat.vy < -2.4 ? -librarianCombat.vy * 0.3 : 0
+        }
+      }
+
+      librarianCombat.tiltX *= Math.exp(-dt * 5.2)
+      librarianCombat.tiltZ *= Math.exp(-dt * 5.2)
+      librarianCombat.spinVel *= Math.exp(-dt * 4.2)
+
+      const isDizzyOrKo = librarianCombat.dizzyTimer > 0 || librarianCombat.koTimer > 0
+      dizzyStarsGroup.visible = isDizzyOrKo
+      if (isDizzyOrKo) {
+        dizzyStarsGroup.rotation.y += dt * 4.8
+      }
 
       const distToVisitor = Math.hypot(
         camera.position.x - librarianGroup.position.x,
         camera.position.z - librarianGroup.position.z,
       )
       const shouldGreet =
-        libHot ||
-        state.librarianOpen ||
-        (exploring && floorLevel === 1 && distToVisitor < 2.35)
+        librarianCombat.koTimer <= 0 &&
+        librarianCombat.fleeTimer <= 0 &&
+        (libHot ||
+          state.librarianOpen ||
+          (exploring && floorLevel === 1 && distToVisitor < 2.35))
 
-      if (!reducedMotion) {
-        librarianHoloTex.offset.x = (elapsed * 0.055) % 1
+      if (!isMotionReduced) {
+        librarianHoloTex.offset.x =
+          (elapsed * 0.055 + (librarianCombat.hitFlash > 0.1 ? Math.sin(elapsed * 60) * 0.18 : 0)) % 1
         librarianHoloTex.offset.y = Math.sin(elapsed * 0.35) * 0.08
         const baseFloatY = 0.48 + Math.sin(elapsed * 2.2) * 0.055
 
-        if (shouldGreet) {
+        if (librarianCombat.koTimer > 0) {
+          librarianGroup.rotation.y += librarianCombat.spinVel * dt
+          librarianModelAnchor.rotation.x += (0.25 - librarianModelAnchor.rotation.x) * 0.16
+          librarianModelAnchor.rotation.z += (1.18 - librarianModelAnchor.rotation.z) * 0.16
+          librarianModelAnchor.position.y += (0.2 - librarianModelAnchor.position.y) * 0.16
+        } else if (librarianCombat.fleeTimer > 0) {
+          let fx = librarianGroup.position.x - camera.position.x
+          let fz = librarianGroup.position.z - camera.position.z
+          const fDist = Math.hypot(fx, fz) || 1
+          fx /= fDist
+          fz /= fDist
+          if (Math.abs(librarianGroup.position.x) > 3.8) fx = -Math.sign(librarianGroup.position.x)
+          if (librarianGroup.position.z > 8.6 || librarianGroup.position.z < -17.5) {
+            fz = librarianGroup.position.z > 8.6 ? -1 : 1
+          }
+          const fleeYaw = Math.atan2(fx, fz)
+          const dYaw = normalizeAngleDelta(librarianGroup.rotation.y, fleeYaw)
+          librarianGroup.rotation.y += dYaw * Math.min(1, dt * 8) + librarianCombat.spinVel * dt
+          librarianGroup.position.x = Math.max(-4.4, Math.min(4.4, librarianGroup.position.x + fx * 3.1 * dt))
+          librarianGroup.position.z = Math.max(-18.5, Math.min(9.5, librarianGroup.position.z + fz * 3.1 * dt))
+          librarianModelAnchor.rotation.x = 0.24 + librarianCombat.tiltX
+          librarianModelAnchor.rotation.z = Math.sin(elapsed * 16) * 0.16 + librarianCombat.tiltZ
+          librarianModelAnchor.position.y += (baseFloatY + Math.abs(Math.sin(elapsed * 12)) * 0.08 - librarianModelAnchor.position.y) * 0.25
+        } else if (shouldGreet) {
           const faceYaw = Math.atan2(
             camera.position.x - librarianGroup.position.x,
             camera.position.z - librarianGroup.position.z,
           )
           const dYaw = normalizeAngleDelta(librarianGroup.rotation.y, faceYaw)
-          librarianGroup.rotation.y += dYaw * 0.1
-          librarianModelAnchor.rotation.x += (0 - librarianModelAnchor.rotation.x) * 0.14
-          librarianModelAnchor.rotation.z *= 0.85
+          librarianGroup.rotation.y += dYaw * 0.1 + librarianCombat.spinVel * dt
+          librarianModelAnchor.rotation.x += (librarianCombat.tiltX - librarianModelAnchor.rotation.x) * 0.18
+          librarianModelAnchor.rotation.z += (librarianCombat.tiltZ - librarianModelAnchor.rotation.z) * 0.18
           const hop = libHot ? Math.abs(Math.sin(elapsed * 5.0)) * 0.045 : 0
           librarianModelAnchor.position.y += (baseFloatY + hop - librarianModelAnchor.position.y) * 0.16
         } else if (librarianWander.mode === 'pausing') {
           librarianWander.pauseTimer -= dt
-          librarianModelAnchor.rotation.x += (0 - librarianModelAnchor.rotation.x) * 0.14
-          librarianModelAnchor.rotation.z *= 0.88
+          librarianGroup.rotation.y += librarianCombat.spinVel * dt
+          librarianModelAnchor.rotation.x += (librarianCombat.tiltX - librarianModelAnchor.rotation.x) * 0.14
+          librarianModelAnchor.rotation.z += (librarianCombat.tiltZ - librarianModelAnchor.rotation.z) * 0.14
           librarianModelAnchor.position.y += (baseFloatY - librarianModelAnchor.position.y) * 0.14
           librarianModelAnchor.rotation.y = Math.sin(elapsed * 1.1) * 0.24
           if (librarianWander.pauseTimer <= 0) {
@@ -4909,22 +7841,67 @@ export function ThreeLibraryHall({
           } else {
             const targetYaw = Math.atan2(dx, dz)
             const dYaw = normalizeAngleDelta(librarianGroup.rotation.y, targetYaw)
-            librarianGroup.rotation.y += dYaw * Math.min(1, dt * 4.5)
+            librarianGroup.rotation.y += dYaw * Math.min(1, dt * 4.5) + librarianCombat.spinVel * dt
             const step = Math.min(dist, 0.86 * dt)
             librarianGroup.position.x += (dx / dist) * step
             librarianGroup.position.z += (dz / dist) * step
 
             librarianModelAnchor.rotation.y *= 0.85
-            librarianModelAnchor.rotation.x += (0.1 - librarianModelAnchor.rotation.x) * 0.12
-            librarianModelAnchor.rotation.z = Math.sin(elapsed * 1.9) * 0.045
+            librarianModelAnchor.rotation.x += (0.1 + librarianCombat.tiltX - librarianModelAnchor.rotation.x) * 0.12
+            librarianModelAnchor.rotation.z = Math.sin(elapsed * 1.9) * 0.045 + librarianCombat.tiltZ
             librarianModelAnchor.position.y += (baseFloatY - librarianModelAnchor.position.y) * 0.16
           }
         }
       }
 
       if (librarianHitMesh && librarianStationDef) {
-        librarianHitMesh.position.set(librarianGroup.position.x, 0.88, librarianGroup.position.z)
-        librarianStationDef.pos = [librarianGroup.position.x, 0.88, librarianGroup.position.z]
+        librarianHitMesh.position.set(
+          librarianGroup.position.x,
+          librarianGroup.position.y + 0.88,
+          librarianGroup.position.z,
+        )
+        librarianStationDef.pos = [
+          librarianGroup.position.x,
+          librarianGroup.position.y + 0.88,
+          librarianGroup.position.z,
+        ]
+      }
+
+      // Sync Librarian comic reaction speech bubble to HUD
+      if (exploring && librarianCombat.bubbleTimer > 0) {
+        projVec.set(
+          librarianGroup.position.x,
+          librarianGroup.position.y + 1.62,
+          librarianGroup.position.z,
+        )
+        projVec.project(camera)
+        if (projVec.z < 1) {
+          const sx = Math.round(((projVec.x * 0.5 + 0.5) * window.innerWidth) / 2) * 2
+          const sy = Math.round(((-projVec.y * 0.5 + 0.5) * window.innerHeight) / 2) * 2
+          if (
+            Math.abs(sx - librarianCombat.lastSyncedX) >= 2 ||
+            Math.abs(sy - librarianCombat.lastSyncedY) >= 2 ||
+            librarianCombat.hitId !== librarianCombat.lastSyncedHitId ||
+            librarianCombat.mood !== librarianCombat.lastSyncedMood
+          ) {
+            librarianCombat.lastSyncedX = sx
+            librarianCombat.lastSyncedY = sy
+            librarianCombat.lastSyncedHitId = librarianCombat.hitId
+            librarianCombat.lastSyncedMood = librarianCombat.mood
+            state.setLibrarianReaction({
+              text: librarianCombat.bubbleText,
+              hitWord: librarianCombat.hitWord,
+              hitId: librarianCombat.hitId,
+              combo: librarianCombat.combo,
+              mood: librarianCombat.mood,
+              screenX: sx,
+              screenY: sy,
+            })
+          }
+        }
+      } else if (state.librarianReaction !== null) {
+        librarianCombat.lastSyncedX = -999
+        state.setLibrarianReaction(null)
       }
 
       // 圖書館大門
@@ -4947,7 +7924,24 @@ export function ThreeLibraryHall({
       renderer.domElement.style.cursor = ''
       window.cancelAnimationFrame(rafId)
       unsubSpatial()
+      unsubDisplay()
       unsubI18n()
+      for (const tb of thrownBooks) disposeThrownEntry(tb)
+      thrownBooks.length = 0
+      for (const ip of impactParticles) {
+        scene.remove(ip.mesh)
+        ip.mat.dispose()
+      }
+      impactParticles.length = 0
+      for (const dc of debrisChunks) {
+        scene.remove(dc.mesh)
+        dc.mat.dispose()
+      }
+      debrisChunks.length = 0
+      for (const decal of crackDecals) {
+        scene.remove(decal)
+      }
+      crackDecals.length = 0
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onWindowBlur)
@@ -4957,11 +7951,15 @@ export function ThreeLibraryHall({
       window.removeEventListener('mouseup', onMouseUp)
       window.removeEventListener('contextmenu', onContextMenu)
       window.removeEventListener('spatial:request-look-lock', onRequestLookLock)
+      window.removeEventListener('spatial:restore-all', restoreAllScene)
       document.removeEventListener('pointerlockchange', onPointerLockChange)
       window.removeEventListener('resize', handleResize)
       useSpatialStore.getState().setHoveredTarget(null)
       useSpatialStore.getState().setNearLadderPrompt(null)
       useSpatialStore.getState().setPointerLocked(false)
+      useSpatialStore.getState().setThrowCharge(0)
+      useSpatialStore.getState().setLibrarianReaction(null)
+      useSpatialStore.getState().setChaosCount(0)
 
       for (const d of shelfDisposables) d.dispose()
       for (const d of deskBookDisposables) d.dispose()

@@ -92,6 +92,22 @@ export type Hovered3DTarget =
       x: number
       y: number
     }
+  | {
+      kind: 'loose_book'
+      title: string
+      source: 'prop' | 'thrown'
+      x: number
+      y: number
+    }
+  | {
+      kind: 'scene_object'
+      title: string
+      weight: 'light' | 'medium' | 'heavy'
+      hp: number
+      maxHp: number
+      x: number
+      y: number
+    }
 
 export type HeldBookState =
   | {
@@ -106,6 +122,29 @@ export type HeldBookState =
       item: CatalogPoolItem
       coverHex: string
     }
+  | {
+      kind: 'prop_book'
+      propId: string
+      title: string
+      coverHex: string
+    }
+  | {
+      kind: 'scene_object'
+      objectId: string
+      title: string
+      coverHex: string
+      weight: 'light' | 'medium' | 'heavy'
+    }
+
+export interface LibrarianReactionState {
+  text: string
+  hitWord: string
+  hitId: number
+  combo: number
+  mood: 'hurt' | 'dizzy' | 'fleeing' | 'ko' | 'recovered'
+  screenX: number
+  screenY: number
+}
 
 export type PendingBookDrop =
   | {
@@ -114,16 +153,16 @@ export type PendingBookDrop =
       targetCategoryName: string
       targetCategoryStages: Array<'stardust' | 'star' | 'transformed'>
       bayCode: string
-      book: HeldBookState
+      book: Exclude<HeldBookState, { kind: 'prop_book' | 'scene_object' }>
     }
   | {
       target: 'right_shelf'
       bayCode: string
-      book: HeldBookState
+      book: Exclude<HeldBookState, { kind: 'prop_book' | 'scene_object' }>
     }
   | {
       target: 'desk'
-      book: HeldBookState
+      book: Exclude<HeldBookState, { kind: 'prop_book' | 'scene_object' }>
     }
 
 interface SpatialState {
@@ -151,6 +190,9 @@ interface SpatialState {
   heldBook: HeldBookState | null
   pendingBookDrop: PendingBookDrop | null
   movingBook: boolean
+  throwCharge: number
+  librarianReaction: LibrarianReactionState | null
+  chaosCount: number
 
   setExploreMode: (v: boolean) => void
   toggleExploreMode: () => void
@@ -170,6 +212,9 @@ interface SpatialState {
   setSaveToast: (msg: string) => void
   setHeldBook: (book: HeldBookState | null) => void
   setPendingBookDrop: (drop: PendingBookDrop | null) => void
+  setThrowCharge: (v: number) => void
+  setLibrarianReaction: (r: LibrarianReactionState | null) => void
+  setChaosCount: (n: number) => void
   syncLibraryPapers: (papers: PaperListItem[]) => void
 
   refreshShelves: () => Promise<void>
@@ -213,6 +258,9 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
   heldBook: null,
   pendingBookDrop: null,
   movingBook: false,
+  throwCharge: 0,
+  librarianReaction: null,
+  chaosCount: 0,
 
   setExploreMode: (v) =>
     set({
@@ -221,6 +269,8 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
       hoveredTarget: null,
       nearLadderPrompt: v ? get().nearLadderPrompt : null,
       pointerLocked: v ? get().pointerLocked : false,
+      throwCharge: v ? get().throwCharge : 0,
+      librarianReaction: v ? get().librarianReaction : null,
     }),
   toggleExploreMode: () => {
     const next = !get().exploreMode
@@ -230,6 +280,8 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
       hoveredTarget: null,
       nearLadderPrompt: next ? get().nearLadderPrompt : null,
       pointerLocked: next ? get().pointerLocked : false,
+      throwCharge: next ? get().throwCharge : 0,
+      librarianReaction: next ? get().librarianReaction : null,
     })
   },
   setMouseMode: (m) => set({ mouseMode: m }),
@@ -253,6 +305,9 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
   setSaveToast: (msg) => set({ saveToast: msg }),
   setHeldBook: (book) => set({ heldBook: book }),
   setPendingBookDrop: (drop) => set({ pendingBookDrop: drop }),
+  setThrowCharge: (v) => set({ throwCharge: v }),
+  setLibrarianReaction: (r) => set({ librarianReaction: r }),
+  setChaosCount: (n) => set({ chaosCount: n }),
   syncLibraryPapers: (papers) => set({ libraryPapers: papers }),
 
   refreshShelves: async () => {
@@ -506,6 +561,9 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
       heldBook: null,
       pendingBookDrop: null,
       movingBook: false,
+      throwCharge: 0,
+      librarianReaction: null,
+      chaosCount: 0,
       libraryPapers: [],
       catalogPool: [],
       deskPaperIds: [],

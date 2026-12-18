@@ -14,6 +14,7 @@ import {
   Plus,
   RefreshCw,
   ShieldAlert,
+  SlidersHorizontal,
   Trash2,
   XCircle,
 } from 'lucide-react'
@@ -21,6 +22,7 @@ import { apiFetch } from '../../api/client'
 import { DataBackupGuideModal } from '../../components/DataBackupGuideModal'
 import { HelpPopover } from '../../components/HelpPopover'
 import { useI18nStore } from '../../stores/i18nStore'
+import { GeneralSettingsPanel } from './GeneralSettingsPanel'
 import { MailSettingsSection } from './MailSettingsSection'
 import { McpControlPanel } from './McpControlPanel'
 
@@ -101,7 +103,11 @@ export function ModelSettingsPage() {
   const { locale, t } = useI18nStore()
   const location = useLocation()
   const navigate = useNavigate()
-  const activeTab: 'api' | 'mcp' = location.pathname.startsWith('/integrations/mcp') ? 'mcp' : 'api'
+  const activeTab: 'general' | 'api' | 'mcp' = location.pathname.startsWith('/settings/general')
+    ? 'general'
+    : location.pathname.startsWith('/integrations/mcp')
+    ? 'mcp'
+    : 'api'
   const [data, setData] = useState<ModelSettingsResponse | null>(null)
   const [providers, setProviders] = useState<ProviderProfile[]>([])
   const [pendingKeys, setPendingKeys] = useState<Record<string, string>>({})
@@ -555,9 +561,11 @@ export function ModelSettingsPage() {
       <div className="salon-surface rounded-3xl p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
-            <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#3d1e2b]">{t('settings.title')}</h1>
+            <h1 className="font-serif-display text-2xl sm:text-3xl font-bold text-[#3d1e2b]">
+              {activeTab === 'general' ? t('settings.generalHeaderTitle') : t('settings.title')}
+            </h1>
             <p className="mt-1 text-sm text-[#5e3646]">
-              {t('settings.subtitle')}
+              {activeTab === 'general' ? t('settings.generalHeaderSubtitle') : t('settings.subtitle')}
             </p>
           </div>
 
@@ -660,8 +668,20 @@ export function ModelSettingsPage() {
         </div>
       </div>
 
-      {/* Two-Sub-Tab Switcher: API & Model Settings vs External Agent Collaboration (MCP) */}
+      {/* Three-Sub-Tab Switcher: General Settings vs API & Model Settings vs External Agent Collaboration (MCP) */}
       <div className="flex flex-wrap items-center gap-2 border-t border-[#c59b48]/25 pt-4">
+        <button
+          type="button"
+          onClick={() => navigate('/settings/general')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+            activeTab === 'general'
+              ? 'bg-gradient-to-r from-[#d6336c] to-[#ec4899] text-white shadow-md shadow-rose-500/20'
+              : 'border border-[#c59b48]/35 bg-white text-[#5e3646] hover:bg-rose-50'
+          }`}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          <span>{t('settings.tabs.general')}</span>
+        </button>
         <button
           type="button"
           onClick={() => navigate('/settings/models')}
@@ -689,7 +709,9 @@ export function ModelSettingsPage() {
       </div>
       </div>
 
-      {activeTab === 'mcp' ? (
+      {activeTab === 'general' ? (
+        <GeneralSettingsPanel />
+      ) : activeTab === 'mcp' ? (
         <McpControlPanel onSwitchToApiSettings={() => navigate('/settings/models')} />
       ) : !data ? (
         <div className="salon-surface rounded-2xl p-10 text-center text-sm text-[#5e3646]">{t('settings.loadingAi')}</div>

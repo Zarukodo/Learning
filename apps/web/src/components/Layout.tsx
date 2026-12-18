@@ -15,6 +15,7 @@ import {
   Network,
   PlugZap,
   Presentation,
+  SlidersHorizontal,
   Sparkles,
   UserCircle2,
 } from 'lucide-react'
@@ -279,23 +280,30 @@ export function Layout() {
                 )}
               </div>
 
-              {/* 4. AI Settings & MCP */}
+              {/* 4. Settings (General, AI & MCP) */}
               <div
                 className="relative"
                 onMouseEnter={() => setOpenMenu('settings')}
                 onMouseLeave={() => setOpenMenu((m) => (m === 'settings' ? null : m))}
               >
-                <Link to="/settings/models" className={navLinkClass(isSettingsActive)}>
-                  <Cpu className="h-4 w-4 shrink-0" />
-                  <span>{t('nav.aiSettings')}</span>
+                <Link to="/settings/general" className={navLinkClass(isSettingsActive)}>
+                  <SlidersHorizontal className="h-4 w-4 shrink-0" />
+                  <span>{t('nav.settingsMenu')}</span>
                   <ChevronDown className="h-3.5 w-3.5 opacity-65" />
                 </Link>
                 {openMenu === 'settings' && (
                   <div className="absolute left-0 top-full pt-1.5 z-50">
                     <div className="w-56 rounded-2xl border border-[#c59b48]/40 bg-[#fffcf9] p-1.5 shadow-2xl space-y-0.5">
                       <Link
+                        to="/settings/general"
+                        className={dropdownItemClass(location.pathname.startsWith('/settings/general'))}
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5 text-[#d6336c]" />
+                        <span>{t('nav.settingsGeneral')}</span>
+                      </Link>
+                      <Link
                         to="/settings/models"
-                        className={dropdownItemClass(location.pathname.startsWith('/settings'))}
+                        className={dropdownItemClass(location.pathname.startsWith('/settings/models'))}
                       >
                         <Cpu className="h-3.5 w-3.5 text-[#c59b48]" />
                         <span>{t('nav.settingsApi')}</span>

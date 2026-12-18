@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   ArrowDown,
   ArrowLeft,
@@ -12,6 +13,7 @@ import {
   HelpCircle,
   Map,
   MousePointerClick,
+  SlidersHorizontal,
   Sparkles,
   Wrench,
   X,
@@ -20,6 +22,7 @@ import { useI18nStore } from '../stores/i18nStore'
 import { useSpatialStore } from '../stores/spatialStore'
 
 export function SpatialTutorialOrb() {
+  const navigate = useNavigate()
   const { tutorialOpen, setTutorialOpen, setExploreMode, setMouseMode, qualityMode, toggleQualityMode } =
     useSpatialStore()
   const { t, locale } = useI18nStore()
@@ -295,8 +298,13 @@ export function SpatialTutorialOrb() {
                   </p>
                   <p>
                     {isEn
-                      ? '• E / Right-Click (Pick Up & Move Books) & Q (Return): Aim at any book and press E or Right-Click to pick it up; aim at another bookcase or the Reading Desk and press Left-Click / E to place it (Q puts it back).'
-                      : '• E／滑鼠右鍵（拿取與移動書本）與 Q（放回原位）：對準任一書櫃上的書本按 E 或右鍵即可拿起，再對準其他書櫃或書桌按左鍵／E 放下（會彈出確認視窗）；按 Q 或右鍵可放回原位。'}
+                      ? '• E / Right-Click (Pick Up & Move Books) & Q (Return): Aim at any book and press E or Right-Click to pick it up; aim at another bookcase or the Reading Desk and press E to place it (Q puts it back).'
+                      : '• E／滑鼠右鍵（拿取與移動書本）與 Q（放回原位）：對準任一書櫃或展示桌上的書按 E 或右鍵即可拿起；對準其他書櫃或書桌按 E 放置（按 Q 放回原位）。'}
+                  </p>
+                  <p>
+                    {isEn
+                      ? '• Book & Scene Object Weapons + Destruction: Aim at ANY furniture, lamp, scroll, globe, desk, or book and press E / Right-Click to pick it up! Left-Click / F swings it like a brick (breaking objects & library walls/glass/balustrades/bookcases!); Hold Right-Click / G throws it at full size! Press F / Right-Click on the Librarian to punch him, and press R (or click Restore All) anytime to rebuild everything!'
+                      : '• 萬物皆可拿取破壞與一鍵復原：對準館內任何桌椅、檯燈、地球儀、白板、書架書本按 E／右鍵即可整個搬起來！左鍵／F 可當成武器揮砸（可破壞物件以及玻璃穹頂、月洞窗、壁爐、欄杆、書櫃等場景建築！）；按住右鍵蓄力／G 可原尺寸丟出！按 R 或點擊左下角「一鍵復原全部」可瞬間恢復原狀。'}
                   </p>
                 </div>
               </div>
@@ -366,31 +374,45 @@ export function SpatialTutorialOrb() {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#c59b48]/25">
-              <button
-                type="button"
-                onClick={toggleQualityMode}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                  qualityMode === 'high'
-                    ? 'border-[#c59b48]/50 bg-[#fffaf0] text-[#7c5318] hover:bg-amber-50'
-                    : 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
-                }`}
-                title={
-                  isEn
-                    ? 'Switch between Cinematic SSAO+Bloom and Integrated-GPU Performance mode'
-                    : '在「電影光影（SSAO+Bloom）」與「流暢省電模式（低畫質）」間一鍵切換'
-                }
-              >
-                <Gauge className="h-3.5 w-3.5" />
-                <span>
-                  {qualityMode === 'high'
-                    ? isEn
-                      ? 'Graphics: Cinematic (SSAO + Bloom)'
-                      : '畫質：電影光影（SSAO＋Bloom）'
-                    : isEn
-                    ? 'Graphics: Performance (Low)'
-                    : '畫質：流暢省電（低配內顯）'}
-                </span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleQualityMode}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                    qualityMode === 'high'
+                      ? 'border-[#c59b48]/50 bg-[#fffaf0] text-[#7c5318] hover:bg-amber-50'
+                      : 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
+                  }`}
+                  title={
+                    isEn
+                      ? 'Switch between Cinematic SSAO+Bloom and Integrated-GPU Performance mode'
+                      : '在「電影光影（SSAO+Bloom）」與「流暢省電模式（低畫質）」間一鍵切換'
+                  }
+                >
+                  <Gauge className="h-3.5 w-3.5" />
+                  <span>
+                    {qualityMode === 'high'
+                      ? isEn
+                        ? 'Graphics: Cinematic (SSAO + Bloom)'
+                        : '畫質：電影光影（SSAO＋Bloom）'
+                      : isEn
+                      ? 'Graphics: Performance (Low)'
+                      : '畫質：流暢省電（低配內顯）'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTutorialOpen(false)
+                    setExploreMode(false)
+                    navigate('/settings/general')
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#c59b48]/40 bg-white px-3 py-2 text-xs font-medium text-[#4e2d3b] hover:bg-rose-50 transition"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-[#d6336c]" />
+                  <span>{isEn ? 'Display & Font Settings' : '字體與 Gamma 設定'}</span>
+                </button>
+              </div>
 
               <div className="flex items-center gap-2">
                 <button

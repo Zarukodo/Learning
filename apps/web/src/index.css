@@ -11,6 +11,8 @@
   --salon-rose-soft: #f472b6;
   --salon-gold: #c59b48;
   --salon-sky: #0284c7;
+  --ui-font-scale: 1;
+  --ui-reading-line-height: 1.7;
 }
 
 @layer base {
@@ -109,7 +111,7 @@
 .nebula-snapshot {
   color: #3d1e2b;
   font-size: 0.96rem;
-  line-height: 1.85;
+  line-height: var(--ui-reading-line-height, 1.85);
 }
 .nebula-snapshot h1,
 .nebula-snapshot h2,

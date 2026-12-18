@@ -40,7 +40,7 @@ function renderTextWithMath(text: string): string {
 export function MarkdownMath({ content }: { content: string }) {
   const lines = content.split('\n')
   return (
-    <div className="space-y-2 text-sm leading-relaxed text-[#3d1e2b]">
+    <div className="space-y-2 text-sm leading-[var(--ui-reading-line-height,1.7)] text-[#3d1e2b]">
       {lines.map((line, i) => {
         const trimmed = line.trim()
         if (!trimmed) return <div key={i} className="h-1" />
