@@ -76,3 +76,41 @@ class SaveNoteRequest(BaseModel):
     target_block_id: str | None = None
     content_md: str = Field(min_length=1, max_length=20000)
     content_json: dict | None = None
+
+
+class LibraryChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class LibraryChatSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=1000)
+    history: list[LibraryChatMessage] = Field(default_factory=list, max_length=12)
+    top_k: int = Field(default=5, ge=1, le=10)
+
+
+class LibraryChatMatch(BaseModel):
+    paper_id: str
+    title: str
+    primary_discipline: str
+    lifecycle_stage: LifecycleStage
+    source_type: str
+    published_year: int | None = None
+    venue: str = ""
+    macro_hook: str | None = None
+    reason: str = ""
+    score: float = 0.0
+
+
+class LibraryChatSearchResponse(BaseModel):
+    reply: str
+    matches: list[LibraryChatMatch] = Field(default_factory=list)
+    used_llm: bool = False
+    model_used: str = ""
+
+
+class MovePaperToCatalogResponse(BaseModel):
+    catalog_paper_id: str
+    cleared_paper_id: str
+    title: str
+    reused_existing_catalog: bool = False

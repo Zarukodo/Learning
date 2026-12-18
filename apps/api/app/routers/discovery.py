@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import func, select
@@ -89,6 +89,14 @@ def _to_catalog_summary(cp: PublicCatalogPaper) -> CatalogPaperSummary:
     )
 
 
+def _ensure_utc_datetime(dt: datetime | None, fallback_date: date) -> datetime:
+    if dt is None:
+        return datetime(fallback_date.year, fallback_date.month, fallback_date.day, tzinfo=timezone.utc)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 async def _serialize_recommendations(
     db: AsyncSession, recs: list[DailyRecommendation]
 ) -> list[DailyRecommendationOut]:
@@ -123,7 +131,7 @@ async def _serialize_recommendations(
                 feedback_reason=r.feedback_reason,
                 saved_paper_id=r.saved_paper_id,
                 catalog_paper=_to_catalog_summary(cp),
-                created_at=r.created_at,
+                created_at=_ensure_utc_datetime(r.created_at, r.rec_date),
             )
         )
     return out
@@ -163,6 +171,7 @@ async def list_shared_catalog_pool(
 @router.post("/catalog/{catalog_paper_id}/save", response_model=CatalogSaveResponse)
 async def save_catalog_item_to_library(
     catalog_paper_id: str,
+    reset_stage: bool = Query(default=False),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -178,6 +187,8 @@ async def save_catalog_item_to_library(
         await find_existing_user_paper_for_catalog(db, user_id=current_user.id, cp=cp)
     ) is not None
     paper = await save_catalog_paper_to_library(db, user_id=current_user.id, cp=cp)
+    if reset_stage and paper.lifecycle_stage != "stardust":
+        paper.lifecycle_stage = "stardust"
     db.add(
         InteractionEvent(
             user_id=current_user.id,

@@ -22,6 +22,7 @@ import {
   createInstancedBookGroup,
   InstancedBookGroupHandle,
   InstancedBookSpec,
+  pickClassicalBookStyle,
 } from '../utils/bookInstancing'
 import {
   createAubussonRugTexture,
@@ -47,7 +48,9 @@ import {
 import { createInstancedPlaqueGroup, InstancedPlaqueSpec } from '../utils/plaqueInstancing'
 import {
   assignLeftBaysToCategories,
+  classifyPaperToCategory,
   groupPapersByTaxonomy,
+  ShelfCategory,
   STACK_BAY_DIST_XS,
   STACK_FLOOR_YS,
   STACK_ROW_ZS,
@@ -134,12 +137,15 @@ type LeftBookMeta = {
   kind: 'user_book'
   paper: PaperListItem
   section: 'active' | 'completed'
+  categoryId: string
   categoryName: string
+  coverHex: string
 }
 
 type RightBookMeta = {
   kind: 'catalog_book'
   item: CatalogPoolItem
+  coverHex: string
 }
 
 type FloorLevel = 1 | 2 | 3
@@ -1745,12 +1751,125 @@ export function ThreeLibraryHall({
     // 5. Dynamic 3-Story Auto-Classified Instanced Bookshelves (Realistic 0.34m Folio Books)
     const dynamicGroup = new THREE.Group()
     const plaquesGroup = new THREE.Group()
+    const deskBooksGroup = new THREE.Group()
     scene.add(dynamicGroup)
     scene.add(plaquesGroup)
+    scene.add(deskBooksGroup)
 
+    // Invisible 180+180 Bay Hitboxes & Golden Placement Highlight for Manual 3D Book Moving
+    const BAY_COUNT = WING_SHELF_BAYS.length
+    const bayHitGeo = trackGeo(new THREE.BoxGeometry(2.32, 2.44, 0.38))
+    const bayHitMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }))
+    const leftBayHitInst = new THREE.InstancedMesh(bayHitGeo, bayHitMat, BAY_COUNT)
+    const rightBayHitInst = new THREE.InstancedMesh(bayHitGeo, bayHitMat, BAY_COUNT)
+    for (const bay of WING_SHELF_BAYS) {
+      instM.makeTranslation(-bay.distX, bay.floorY + 1.4, bay.zRow + bay.faceSign * 0.22)
+      leftBayHitInst.setMatrixAt(bay.index, instM)
+      instM.makeTranslation(bay.distX, bay.floorY + 1.4, bay.zRow + bay.faceSign * 0.22)
+      rightBayHitInst.setMatrixAt(bay.index, instM)
+    }
+    leftBayHitInst.instanceMatrix.needsUpdate = true
+    rightBayHitInst.instanceMatrix.needsUpdate = true
+    leftBayHitInst.computeBoundingBox()
+    leftBayHitInst.computeBoundingSphere()
+    rightBayHitInst.computeBoundingBox()
+    rightBayHitInst.computeBoundingSphere()
+    scene.add(leftBayHitInst, rightBayHitInst)
+
+    const shelfDropHighlight = new THREE.Group()
+    const dropBoxGeo = trackGeo(new THREE.BoxGeometry(2.34, 2.46, 0.42))
+    const dropBoxMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#f59e0b',
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+      }),
+    )
+    const dropEdgeGeo = trackGeo(new THREE.EdgesGeometry(dropBoxGeo))
+    const dropEdgeMat = trackMat(new THREE.LineBasicMaterial({ color: '#fbbf24' }))
+    shelfDropHighlight.add(
+      new THREE.Mesh(dropBoxGeo, dropBoxMat),
+      new THREE.LineSegments(dropEdgeGeo, dropEdgeMat),
+    )
+    shelfDropHighlight.visible = false
+    scene.add(shelfDropHighlight)
+
+    // First-person held book prop (shown in foreground when carrying a book)
+    const heldBookGroup = new THREE.Group()
+    const heldCoverMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#6b252b', roughness: 0.52, metalness: 0.08 }),
+    )
+    const heldPagesMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#f5ecd8', roughness: 0.85, metalness: 0.02 }),
+    )
+    const heldCoverMesh = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.18, 0.25, 0.044)),
+      heldCoverMat,
+    )
+    const heldPagesMesh = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.168, 0.238, 0.036)),
+      heldPagesMat,
+    )
+    heldPagesMesh.position.set(0.009, 0, 0)
+    const heldBandGeo = trackGeo(new THREE.BoxGeometry(0.022, 0.012, 0.048))
+    const heldBandTop = new THREE.Mesh(heldBandGeo, brassMat)
+    heldBandTop.position.set(-0.082, 0.082, 0)
+    const heldBandBot = new THREE.Mesh(heldBandGeo, brassMat)
+    heldBandBot.position.set(-0.082, -0.082, 0)
+    heldBookGroup.add(heldCoverMesh, heldPagesMesh, heldBandTop, heldBandBot)
+    heldBookGroup.visible = false
+    scene.add(heldBookGroup)
+
+    const leftBayOwnerMap = new Map<number, ShelfCategory>()
     let leftBooksHandle: InstancedBookGroupHandle<LeftBookMeta> | null = null
     let rightBooksHandle: InstancedBookGroupHandle<RightBookMeta> | null = null
     let shelfDisposables: Array<{ dispose: () => void }> = []
+    let deskBookDisposables: Array<{ dispose: () => void }> = []
+
+    const rebuildDeskBooks = () => {
+      for (const d of deskBookDisposables) d.dispose()
+      deskBookDisposables = []
+      deskBooksGroup.clear()
+
+      const { deskPaperIds, libraryPapers, shelfTaxonomy } = useSpatialStore.getState()
+      if (!deskPaperIds.length || !libraryPapers.length) return
+      const paperMap = new Map(libraryPapers.map((p) => [p.id, p]))
+      const pagesMat = new THREE.MeshStandardMaterial({ color: '#f4ebd6', roughness: 0.85 })
+      deskBookDisposables.push(pagesMat)
+      const deskBookGeo = new THREE.BoxGeometry(0.24, 0.034, 0.31)
+      const deskPagesGeo = new THREE.BoxGeometry(0.225, 0.026, 0.295)
+      deskBookDisposables.push(deskBookGeo, deskPagesGeo)
+
+      let stackIdx = 0
+      for (const pid of deskPaperIds) {
+        if (stackIdx >= 6) break
+        const paper = paperMap.get(pid)
+        if (!paper) continue
+        const cat = classifyPaperToCategory(paper, shelfTaxonomy)
+        const coverMat = new THREE.MeshStandardMaterial({
+          color: cat.colorHex,
+          roughness: 0.55,
+          metalness: 0.08,
+        })
+        deskBookDisposables.push(coverMat)
+
+        const bookUnit = new THREE.Group()
+        const cover = new THREE.Mesh(deskBookGeo, coverMat)
+        cover.castShadow = true
+        const pages = new THREE.Mesh(deskPagesGeo, pagesMat)
+        pages.position.set(0.008, 0, 0)
+        bookUnit.add(cover, pages)
+        bookUnit.position.set(
+          -3.6 + 0.14 + (stackIdx % 2) * 0.015,
+          0.802 + stackIdx * 0.036,
+          -0.6 - 0.52 + (stackIdx % 3) * 0.012,
+        )
+        bookUnit.rotation.y = (stackIdx % 2 === 0 ? 1 : -1) * (0.08 + stackIdx * 0.03)
+        deskBooksGroup.add(bookUnit)
+        stackIdx++
+      }
+    }
 
     const rebuildRealShelves = () => {
       for (const d of shelfDisposables) d.dispose()
@@ -1767,7 +1886,7 @@ export function ThreeLibraryHall({
         useSpatialStore.getState().setHoveredTarget(null)
       }
 
-      const { libraryPapers, catalogPool, shelfTaxonomy } = useSpatialStore.getState()
+      const { libraryPapers, catalogPool, shelfTaxonomy, heldBook } = useSpatialStore.getState()
       const { t } = useI18nStore.getState()
 
       const buildSlotsForBays = (
@@ -1799,11 +1918,11 @@ export function ThreeLibraryHall({
       const bayAssignments = assignLeftBaysToCategories(shelfTaxonomy.categories)
       const leftSpecs: InstancedBookSpec<LeftBookMeta>[] = []
       const leftBayCounts = new Map<number, number>()
-      const bayOwnerMap = new Map<number, (typeof bayAssignments)[number]['category']>()
+      leftBayOwnerMap.clear()
 
       bayAssignments.forEach((assign, idx) => {
         for (const b of assign.bays) {
-          bayOwnerMap.set(b.index, assign.category)
+          leftBayOwnerMap.set(b.index, assign.category)
         }
         const bucket = grouped[idx]
         const list = bucket ? bucket.papers : []
@@ -1812,6 +1931,9 @@ export function ThreeLibraryHall({
         list.forEach((paper, pIdx) => {
           const slot = slots[pIdx]
           if (!slot) return
+          if (heldBook?.kind === 'user_book' && heldBook.paper.id === paper.id) {
+            return
+          }
           leftBayCounts.set(slot.bayIdx, (leftBayCounts.get(slot.bayIdx) ?? 0) + 1)
           const section: 'active' | 'completed' =
             paper.lifecycle_stage === 'transformed' ? 'completed' : 'active'
@@ -1828,7 +1950,9 @@ export function ThreeLibraryHall({
               kind: 'user_book',
               paper,
               section,
+              categoryId: assign.category.id,
               categoryName: assign.category.name,
+              coverHex: assign.category.colorHex,
             },
           })
         })
@@ -1851,16 +1975,21 @@ export function ThreeLibraryHall({
       catalogPool.forEach((item, idx) => {
         const slot = rightSlots[idx]
         if (!slot) return
+        if (heldBook?.kind === 'catalog_book' && heldBook.item.catalog_paper.id === item.catalog_paper.id) {
+          return
+        }
         rightBayCounts.set(slot.bayIdx, (rightBayCounts.get(slot.bayIdx) ?? 0) + 1)
         const isSaved = Boolean(item.saved_paper_id)
+        const role = isSaved ? 'pool_saved' : 'pool_new'
+        const coverHex = pickClassicalBookStyle(item.catalog_paper.id, role).coverHex
         rightSpecs.push({
           id: item.catalog_paper.id,
           title: item.catalog_paper.title,
           badge: item.catalog_paper.primary_discipline,
-          role: isSaved ? 'pool_saved' : 'pool_new',
+          role,
           position: [slot.x, slot.y, slot.z],
           hoverDir: slot.faceSign,
-          meta: { kind: 'catalog_book', item },
+          meta: { kind: 'catalog_book', item, coverHex },
         })
       })
 
@@ -1876,7 +2005,7 @@ export function ThreeLibraryHall({
 
       // 360 Instanced Bookcase-Top Plaques (180 Left + 180 Right mounted atop each bay riser beam)
       const leftPlaqueSpecs: InstancedPlaqueSpec[] = WING_SHELF_BAYS.map((bay) => {
-        const owner = bayOwnerMap.get(bay.index) ?? bayAssignments[0]?.category
+        const owner = leftBayOwnerMap.get(bay.index) ?? bayAssignments[0]?.category
         const bayCount = leftBayCounts.get(bay.index) ?? 0
         return {
           text: `${owner ? owner.name : 'Collection'} · ${bay.code} (${bayCount})`,
@@ -1900,6 +2029,7 @@ export function ThreeLibraryHall({
       const rightPlaques = createInstancedPlaqueGroup(rightPlaqueSpecs, brassMat, [2.04, 0.44])
       shelfDisposables.push(leftPlaques, rightPlaques)
       plaquesGroup.add(leftPlaques.group, rightPlaques.group)
+      rebuildDeskBooks()
     }
 
     rebuildRealShelves()
@@ -1908,9 +2038,12 @@ export function ThreeLibraryHall({
       if (
         state.libraryPapers !== prev.libraryPapers ||
         state.catalogPool !== prev.catalogPool ||
-        state.shelfTaxonomy !== prev.shelfTaxonomy
+        state.shelfTaxonomy !== prev.shelfTaxonomy ||
+        state.heldBook !== prev.heldBook
       ) {
         rebuildRealShelves()
+      } else if (state.deskPaperIds !== prev.deskPaperIds) {
+        rebuildDeskBooks()
       }
       if (state.qualityMode !== prev.qualityMode) {
         activeQuality = LIBRARY_QUALITY_PRESETS[state.qualityMode]
@@ -3375,6 +3508,7 @@ export function ThreeLibraryHall({
     const hitMat = new THREE.MeshBasicMaterial({ visible: false })
     let librarianHitMesh: THREE.Mesh | null = null
     let librarianStationDef: StationDef | null = null
+    let deskHitMesh: THREE.Mesh | null = null
     for (const st of stationDefs) {
       const geo =
         st.id === 'map'
@@ -3398,6 +3532,8 @@ export function ThreeLibraryHall({
       if (st.id === 'librarian') {
         librarianHitMesh = hit
         librarianStationDef = st
+      } else if (st.id === 'desk') {
+        deskHitMesh = hit
       }
     }
 
@@ -3478,6 +3614,7 @@ export function ThreeLibraryHall({
       | { kind: 'left_book'; instanceId: number }
       | { kind: 'right_book'; instanceId: number }
       | { kind: 'station'; mesh: THREE.Mesh }
+      | { kind: 'shelf_bay'; side: 'left' | 'right'; bayIdx: number }
       | null
 
     let hoveredRef: HoveredRef = null
@@ -3552,6 +3689,7 @@ export function ThreeLibraryHall({
       !s.inspectedCatalogItem &&
       !s.taxonomyOpen &&
       !s.librarianOpen &&
+      !s.pendingBookDrop &&
       s.exitDoorStep === null
 
     const onRequestLookLock = () => {
@@ -3612,6 +3750,27 @@ export function ThreeLibraryHall({
             document.exitPointerLock?.()
           }
         }
+        return
+      }
+
+      if (e.code === 'KeyE' && state.exploreMode) {
+        e.preventDefault()
+        const activeNdc = state.mouseMode === 'look' ? ZERO_NDC : mouseNdc
+        if (state.heldBook) {
+          void tryPlaceHeldBook(activeNdc)
+        } else {
+          pickupHoveredBook(activeNdc)
+        }
+        return
+      }
+
+      if (e.code === 'KeyQ' && state.exploreMode && state.heldBook) {
+        e.preventDefault()
+        state.setHeldBook(null)
+        state.setSaveToast(useI18nStore.getState().t('nav.bookReturnedOriginToast'))
+        window.setTimeout(() => {
+          if (useSpatialStore.getState().saveToast) useSpatialStore.getState().setSaveToast('')
+        }, 2600)
         return
       }
 
@@ -3676,7 +3835,7 @@ export function ThreeLibraryHall({
         return
       }
 
-      if (e.button === 0) {
+      if (e.button === 0 || e.button === 2) {
         mouseDownStartedInHall = true
       }
     }
@@ -3780,12 +3939,135 @@ export function ThreeLibraryHall({
       return null
     }
 
+    const raycastShelfBay = (ndc: THREE.Vector2) => {
+      raycaster.setFromCamera(ndc, camera)
+      const hits = raycaster.intersectObjects([leftBayHitInst, rightBayHitInst], false)
+      for (const hit of hits) {
+        if (hit.instanceId === undefined) continue
+        const bay = WING_SHELF_BAYS[hit.instanceId]
+        if (!bay) continue
+        const side: 'left' | 'right' = hit.object === leftBayHitInst ? 'left' : 'right'
+        return { side, bay }
+      }
+      return null
+    }
+
+    const pickupHoveredBook = (ndc: THREE.Vector2) => {
+      const state = useSpatialStore.getState()
+      const hit = raycastBooks(ndc)
+      if (!hit) return false
+      if (hit.side === 'left') {
+        const meta = hit.spec.meta as LeftBookMeta
+        state.setHeldBook({
+          kind: 'user_book',
+          paper: meta.paper,
+          sourceCategoryId: meta.categoryId,
+          sourceCategoryName: meta.categoryName,
+          coverHex: meta.coverHex,
+        })
+      } else {
+        const meta = hit.spec.meta as RightBookMeta
+        state.setHeldBook({
+          kind: 'catalog_book',
+          item: meta.item,
+          coverHex: meta.coverHex,
+        })
+      }
+      return true
+    }
+
+    const tryPlaceHeldBook = async (ndc: THREE.Vector2) => {
+      const state = useSpatialStore.getState()
+      const held = state.heldBook
+      if (!held) return false
+      const { t } = useI18nStore.getState()
+
+      if (deskHitMesh) {
+        raycaster.setFromCamera(ndc, camera)
+        const deskHits = raycaster.intersectObject(deskHitMesh, false)
+        if (deskHits.length > 0) {
+          if (held.kind === 'user_book') {
+            await state.addDeskBook(held.paper.id)
+            state.setHeldBook(null)
+            state.setSaveToast(t('nav.placedOnDeskToast', { title: held.paper.title }))
+            window.setTimeout(() => {
+              if (useSpatialStore.getState().saveToast) useSpatialStore.getState().setSaveToast('')
+            }, 3500)
+            return true
+          }
+          if (held.item.saved_paper_id) {
+            await state.addDeskBook(held.item.saved_paper_id)
+            state.setHeldBook(null)
+            state.setSaveToast(
+              t('nav.placedOnDeskToast', { title: held.item.catalog_paper.title }),
+            )
+            window.setTimeout(() => {
+              if (useSpatialStore.getState().saveToast) useSpatialStore.getState().setSaveToast('')
+            }, 3500)
+            return true
+          }
+          releaseLookCursor()
+          state.setPendingBookDrop({ target: 'desk', book: held })
+          return true
+        }
+      }
+
+      const bayHit = raycastShelfBay(ndc)
+      if (!bayHit) return false
+      if (bayHit.side === 'left') {
+        const ownerCat =
+          leftBayOwnerMap.get(bayHit.bay.index) ?? state.shelfTaxonomy.categories[0]
+        if (!ownerCat) return false
+        if (held.kind === 'user_book' && held.sourceCategoryId === ownerCat.id) {
+          state.setHeldBook(null)
+          state.setSaveToast(t('nav.bookReturnedOriginToast'))
+          window.setTimeout(() => {
+            if (useSpatialStore.getState().saveToast) useSpatialStore.getState().setSaveToast('')
+          }, 2600)
+          return true
+        }
+        releaseLookCursor()
+        state.setPendingBookDrop({
+          target: 'left_shelf',
+          targetCategoryId: ownerCat.id,
+          targetCategoryName: ownerCat.name,
+          targetCategoryStages: ownerCat.stages,
+          bayCode: bayHit.bay.code,
+          book: held,
+        })
+        return true
+      }
+
+      if (held.kind === 'catalog_book') {
+        state.setHeldBook(null)
+        state.setSaveToast(t('nav.bookReturnedOriginToast'))
+        window.setTimeout(() => {
+          if (useSpatialStore.getState().saveToast) useSpatialStore.getState().setSaveToast('')
+        }, 2600)
+        return true
+      }
+      releaseLookCursor()
+      state.setPendingBookDrop({
+        target: 'right_shelf',
+        bayCode: bayHit.bay.code,
+        book: held,
+      })
+      return true
+    }
+
+    const onContextMenu = (e: MouseEvent) => {
+      const state = useSpatialStore.getState()
+      if (isHallInteractive(state) && !isInteractiveUiTarget(e.target)) {
+        e.preventDefault()
+      }
+    }
+
     const onMouseUp = (e: MouseEvent) => {
       const startedInHall = mouseDownStartedInHall
       mouseDownStartedInHall = false
       const state = useSpatialStore.getState()
       if (
-        e.button !== 0 ||
+        (e.button !== 0 && e.button !== 2) ||
         !startedInHall ||
         !isHallInteractive(state) ||
         isInteractiveUiTarget(e.target)
@@ -3799,6 +4081,25 @@ export function ThreeLibraryHall({
       }
 
       const activeNdc = state.exploreMode && state.mouseMode === 'look' ? ZERO_NDC : mouseNdc
+
+      if (e.button === 2) {
+        if (state.heldBook) {
+          state.setHeldBook(null)
+          state.setSaveToast(useI18nStore.getState().t('nav.bookReturnedOriginToast'))
+          window.setTimeout(() => {
+            if (useSpatialStore.getState().saveToast) useSpatialStore.getState().setSaveToast('')
+          }, 2600)
+        } else {
+          pickupHoveredBook(activeNdc)
+        }
+        return
+      }
+
+      if (state.heldBook) {
+        void tryPlaceHeldBook(activeNdc)
+        return
+      }
+
       const bookHit = raycastBooks(activeNdc)
       if (bookHit) {
         if (bookHit.side === 'left') {
@@ -3837,12 +4138,7 @@ export function ThreeLibraryHall({
           onOpenExitDoorRef.current?.()
           return
         }
-        const targetRoute =
-          st.route === '__LATEST_PAPER__'
-            ? state.lastPaperId
-              ? `/papers/${state.lastPaperId}`
-              : '/library'
-            : st.route
+        const targetRoute = st.route === '__LATEST_PAPER__' ? '/library' : st.route
         releaseLookCursor()
         state.setExploreMode(false)
         onSelectStationRef.current?.(targetRoute)
@@ -3857,6 +4153,7 @@ export function ThreeLibraryHall({
     window.addEventListener('mousemove', onMouseMove, { passive: true })
     window.addEventListener('wheel', onWheel, { passive: true })
     window.addEventListener('mouseup', onMouseUp)
+    window.addEventListener('contextmenu', onContextMenu)
     window.addEventListener('spatial:request-look-lock', onRequestLookLock)
     document.addEventListener('pointerlockchange', onPointerLockChange)
 
@@ -3880,6 +4177,9 @@ export function ThreeLibraryHall({
     const climbRailStartVec = new THREE.Vector3()
     const climbRailEndVec = new THREE.Vector3()
     const climbExitVec = new THREE.Vector3()
+    const heldOffsetVec = new THREE.Vector3()
+    const heldEuler = new THREE.Euler(0.28, -0.42, 0.14)
+    const heldTiltQuat = new THREE.Quaternion().setFromEuler(heldEuler)
     let rafId = 0
     const clock = new THREE.Clock()
 
@@ -4282,69 +4582,145 @@ export function ThreeLibraryHall({
         motes.position.y = Math.sin(elapsed * 0.35) * 0.08
       }
 
+      // Update first-person held book prop in lower-right foreground
+      if (exploring && state.heldBook && hallInteractive) {
+        heldBookGroup.visible = true
+        heldCoverMat.color.set(state.heldBook.coverHex)
+        const bob = reducedMotion ? 0 : Math.sin(elapsed * 4.2) * 0.008
+        heldOffsetVec.set(0.30, -0.22 + bob, -0.56).applyQuaternion(camera.quaternion)
+        heldBookGroup.position.copy(camera.position).add(heldOffsetVec)
+        heldBookGroup.quaternion.copy(camera.quaternion).multiply(heldTiltQuat)
+      } else {
+        heldBookGroup.visible = false
+      }
+
       // Raycasting is ONLY active inside interactive 3D Hall Roam mode (completely dormant when any UI page or modal is active)
       const isLookMode = hallInteractive && state.mouseMode === 'look'
       const activeNdc = isLookMode ? ZERO_NDC : mouseNdc
       const canRaycast = hallInteractive && !cursorOverUi && Math.abs(activeNdc.x) <= 1
 
       let nextHovered: HoveredRef = null
+      shelfDropHighlight.visible = false
       if (canRaycast) {
-        const bookHit = raycastBooks(activeNdc)
-        if (bookHit) {
-          nextHovered = {
-            kind: bookHit.side === 'left' ? 'left_book' : 'right_book',
-            instanceId: bookHit.instanceId,
+        if (state.heldBook) {
+          let hitDesk = false
+          if (deskHitMesh) {
+            raycaster.setFromCamera(activeNdc, camera)
+            const deskHits = raycaster.intersectObject(deskHitMesh, false)
+            if (deskHits.length > 0) {
+              hitDesk = true
+              nextHovered = { kind: 'station', mesh: deskHitMesh }
+              const st = deskHitMesh.userData.station as StationDef
+              projVec.set(st.pos[0], st.pos[1] + st.labelOffsetY, st.pos[2])
+              projVec.project(camera)
+              if (projVec.z < 1) {
+                const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
+                const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
+                state.setHoveredTarget({
+                  kind: 'station',
+                  route: st.route,
+                  titleKey: st.titleKey,
+                  subtitleKey: st.subtitleKey,
+                  x: sx,
+                  y: sy,
+                })
+              }
+            }
           }
-          projVec.copy(bookHit.pos)
-          projVec.y += 0.35
-          projVec.project(camera)
-          if (projVec.z < 1) {
-            const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
-            const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
-            if (bookHit.side === 'left') {
-              const meta = bookHit.spec.meta as LeftBookMeta
-              state.setHoveredTarget({
-                kind: 'user_book',
-                paper: meta.paper,
-                section: meta.section,
-                categoryName: meta.categoryName,
-                x: sx,
-                y: sy,
-              })
-            } else {
-              const meta = bookHit.spec.meta as RightBookMeta
-              state.setHoveredTarget({
-                kind: 'catalog_book',
-                item: meta.item,
-                x: sx,
-                y: sy,
-              })
+          if (!hitDesk) {
+            const bayHit = raycastShelfBay(activeNdc)
+            if (bayHit) {
+              nextHovered = { kind: 'shelf_bay', side: bayHit.side, bayIdx: bayHit.bay.index }
+              const sideSign = bayHit.side === 'left' ? -1 : 1
+              shelfDropHighlight.visible = true
+              shelfDropHighlight.position.set(
+                sideSign * bayHit.bay.distX,
+                bayHit.bay.floorY + 1.4,
+                bayHit.bay.zRow + bayHit.bay.faceSign * 0.22,
+              )
+              projVec.set(
+                sideSign * bayHit.bay.distX,
+                bayHit.bay.floorY + 2.4,
+                bayHit.bay.zRow + bayHit.bay.faceSign * 0.22,
+              )
+              projVec.project(camera)
+              if (projVec.z < 1) {
+                const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
+                const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
+                const ownerCat =
+                  bayHit.side === 'left'
+                    ? leftBayOwnerMap.get(bayHit.bay.index) ?? state.shelfTaxonomy.categories[0]
+                    : undefined
+                state.setHoveredTarget({
+                  kind: 'shelf_drop',
+                  side: bayHit.side,
+                  bayCode: bayHit.bay.code,
+                  categoryId: ownerCat?.id,
+                  categoryName: ownerCat?.name,
+                  x: sx,
+                  y: sy,
+                })
+              }
             }
           }
         } else {
-          raycaster.setFromCamera(activeNdc, camera)
-          const stHits = raycaster.intersectObjects(stationHitMeshes, false)
-          const validStHit = stHits.find((h) => {
-            const st = h.object.userData.station as StationDef
-            return st.id !== 'exit_door' || playerPos.distanceTo(h.object.position) <= 6.5
-          })
-          if (validStHit) {
-            const mesh = validStHit.object as THREE.Mesh
-            nextHovered = { kind: 'station', mesh }
-            const st = mesh.userData.station as StationDef
-            projVec.set(st.pos[0], st.pos[1] + st.labelOffsetY, st.pos[2])
+          const bookHit = raycastBooks(activeNdc)
+          if (bookHit) {
+            nextHovered = {
+              kind: bookHit.side === 'left' ? 'left_book' : 'right_book',
+              instanceId: bookHit.instanceId,
+            }
+            projVec.copy(bookHit.pos)
+            projVec.y += 0.35
             projVec.project(camera)
             if (projVec.z < 1) {
               const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
               const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
-              state.setHoveredTarget({
-                kind: 'station',
-                route: st.route,
-                titleKey: st.titleKey,
-                subtitleKey: st.subtitleKey,
-                x: sx,
-                y: sy,
-              })
+              if (bookHit.side === 'left') {
+                const meta = bookHit.spec.meta as LeftBookMeta
+                state.setHoveredTarget({
+                  kind: 'user_book',
+                  paper: meta.paper,
+                  section: meta.section,
+                  categoryName: meta.categoryName,
+                  x: sx,
+                  y: sy,
+                })
+              } else {
+                const meta = bookHit.spec.meta as RightBookMeta
+                state.setHoveredTarget({
+                  kind: 'catalog_book',
+                  item: meta.item,
+                  x: sx,
+                  y: sy,
+                })
+              }
+            }
+          } else {
+            raycaster.setFromCamera(activeNdc, camera)
+            const stHits = raycaster.intersectObjects(stationHitMeshes, false)
+            const validStHit = stHits.find((h) => {
+              const st = h.object.userData.station as StationDef
+              return st.id !== 'exit_door' || playerPos.distanceTo(h.object.position) <= 6.5
+            })
+            if (validStHit) {
+              const mesh = validStHit.object as THREE.Mesh
+              nextHovered = { kind: 'station', mesh }
+              const st = mesh.userData.station as StationDef
+              projVec.set(st.pos[0], st.pos[1] + st.labelOffsetY, st.pos[2])
+              projVec.project(camera)
+              if (projVec.z < 1) {
+                const sx = (projVec.x * 0.5 + 0.5) * window.innerWidth
+                const sy = (-projVec.y * 0.5 + 0.5) * window.innerHeight
+                state.setHoveredTarget({
+                  kind: 'station',
+                  route: st.route,
+                  titleKey: st.titleKey,
+                  subtitleKey: st.subtitleKey,
+                  x: sx,
+                  y: sy,
+                })
+              }
             }
           }
         }
@@ -4579,6 +4955,7 @@ export function ThreeLibraryHall({
       window.removeEventListener('mousemove', onMouseMove)
       window.removeEventListener('wheel', onWheel)
       window.removeEventListener('mouseup', onMouseUp)
+      window.removeEventListener('contextmenu', onContextMenu)
       window.removeEventListener('spatial:request-look-lock', onRequestLookLock)
       document.removeEventListener('pointerlockchange', onPointerLockChange)
       window.removeEventListener('resize', handleResize)
@@ -4587,9 +4964,12 @@ export function ThreeLibraryHall({
       useSpatialStore.getState().setPointerLocked(false)
 
       for (const d of shelfDisposables) d.dispose()
+      for (const d of deskBookDisposables) d.dispose()
       for (const d of disposables) d.dispose()
       leftBooksHandle?.dispose()
       rightBooksHandle?.dispose()
+      leftBayHitInst.dispose()
+      rightBayHitInst.dispose()
 
       walnutPBR.dispose()
       espressoPBR.dispose()

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
@@ -46,6 +46,49 @@ function getStepOrder(stage: string): number {
   return idx
 }
 
+function parseRecommendationTimeMs(iso: string | undefined, recDate: string): number {
+  if (iso && iso.trim()) {
+    let trimmed = iso.trim()
+    if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)) {
+      trimmed = `${trimmed}Z`
+    }
+    const ms = Date.parse(trimmed)
+    if (Number.isFinite(ms)) return ms
+  }
+  if (recDate) {
+    const fallbackMs = Date.parse(`${recDate}T00:00:00`)
+    if (Number.isFinite(fallbackMs)) return fallbackMs
+  }
+  return 0
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+function formatCompactTimestamp(ms: number, includeSeconds: boolean, fallback: string): string {
+  if (!Number.isFinite(ms) || ms <= 0) return fallback
+  const d = new Date(ms)
+  if (Number.isNaN(d.getTime())) return fallback
+  const base = `${d.getFullYear()}/${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  return includeSeconds ? `${base}:${pad2(d.getSeconds())}` : base
+}
+
+function formatFullTimestamp(ms: number, locale: string, fallback: string): string {
+  if (!Number.isFinite(ms) || ms <= 0) return fallback
+  const d = new Date(ms)
+  if (Number.isNaN(d.getTime())) return fallback
+  return d.toLocaleString(locale === 'en' ? 'en-US' : 'zh-TW', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  })
+}
+
 export function DiscoveryPage() {
   const {
     data,
@@ -64,7 +107,7 @@ export function DiscoveryPage() {
     syncStatus,
     startRefresh,
   } = useDiscoveryStore()
-  const { t, tArray } = useI18nStore()
+  const { t, tArray, locale } = useI18nStore()
   const dismissReasons = tArray('discovery.dismissReasons')
 
   const [busyCardId, setBusyCardId] = useState<string | null>(null)
@@ -84,6 +127,8 @@ export function DiscoveryPage() {
     customDomains: string[]
     customDomainMode: 'append' | 'override'
   } | null>(null)
+  const [selectedBatchKey, setSelectedBatchKey] = useState<string>('all')
+  const prevLatestBatchKeyRef = useRef<string | null>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
 
   const loadSourceSummary = useCallback(() => {
@@ -271,9 +316,137 @@ export function DiscoveryPage() {
   const visibleRecs = (data?.recommendations || []).filter(
     (r) => r.feedback_status !== 'dismissed',
   )
-  const coreRecs = visibleRecs.filter((r) => r.track_type === 'core_deep_dive')
-  const crossRecs = visibleRecs.filter((r) => r.track_type === 'cross_domain_isomorphic')
+
+  const { sortedVisibleRecs, batches, recTimeMeta } = useMemo(() => {
+    const withTime = visibleRecs.map((rec) => ({
+      rec,
+      ms: parseRecommendationTimeMs(rec.created_at, rec.rec_date),
+    }))
+    withTime.sort((a, b) => {
+      if (b.ms !== a.ms) return b.ms - a.ms
+      return (b.rec.rec_date || '').localeCompare(a.rec.rec_date || '')
+    })
+
+    const rawClusters: Array<{
+      key: string
+      anchorMs: number
+      items: Array<{ rec: DailyRecommendation; ms: number }>
+    }> = []
+
+    for (const item of withTime) {
+      const last = rawClusters[rawClusters.length - 1]
+      if (last && Math.abs(last.anchorMs - item.ms) <= 5000) {
+        last.items.push(item)
+      } else {
+        rawClusters.push({
+          key: `${item.ms}-${rawClusters.length}`,
+          anchorMs: item.ms,
+          items: [item],
+        })
+      }
+    }
+
+    const minuteCounts = new Map<string, number>()
+    const minuteLabels = rawClusters.map((c) => {
+      const label = formatCompactTimestamp(c.anchorMs, false, c.items[0]?.rec.rec_date || '')
+      minuteCounts.set(label, (minuteCounts.get(label) || 0) + 1)
+      return label
+    })
+
+    const metaMap = new Map<
+      string,
+      {
+        batchKey: string
+        ms: number
+        label: string
+        fullTooltip: string
+        isLatest: boolean
+      }
+    >()
+
+    const computedBatches = rawClusters.map((c, idx) => {
+      const baseLabel = minuteLabels[idx]
+      const includeSeconds = (minuteCounts.get(baseLabel) || 0) > 1
+      const label = includeSeconds
+        ? formatCompactTimestamp(c.anchorMs, true, c.items[0]?.rec.rec_date || '')
+        : baseLabel
+      const isLatest = idx === 0
+      for (const item of c.items) {
+        const itemLabel = formatCompactTimestamp(item.ms, includeSeconds, item.rec.rec_date || '')
+        const fullTooltip = formatFullTimestamp(item.ms, locale, item.rec.rec_date || '')
+        metaMap.set(item.rec.id, {
+          batchKey: c.key,
+          ms: item.ms,
+          label: itemLabel,
+          fullTooltip,
+          isLatest,
+        })
+      }
+      return {
+        key: c.key,
+        anchorMs: c.anchorMs,
+        count: c.items.length,
+        label,
+        isLatest,
+      }
+    })
+
+    return {
+      sortedVisibleRecs: withTime.map((w) => w.rec),
+      batches: computedBatches,
+      recTimeMeta: metaMap,
+    }
+  }, [visibleRecs, locale])
+
+  const latestBatchKey = batches[0]?.key ?? null
+
+  useEffect(() => {
+    if (selectedBatchKey !== 'all' && batches.every((b) => b.key !== selectedBatchKey)) {
+      setSelectedBatchKey('all')
+    }
+  }, [batches, selectedBatchKey])
+
+  useEffect(() => {
+    const prev = prevLatestBatchKeyRef.current
+    if (prev !== null && latestBatchKey !== null && prev !== latestBatchKey) {
+      setSelectedBatchKey('all')
+    }
+    prevLatestBatchKeyRef.current = latestBatchKey
+  }, [latestBatchKey])
+
+  const filteredRecs =
+    selectedBatchKey === 'all'
+      ? sortedVisibleRecs
+      : sortedVisibleRecs.filter((r) => recTimeMeta.get(r.id)?.batchKey === selectedBatchKey)
+
+  const coreRecs = filteredRecs.filter((r) => r.track_type === 'core_deep_dive')
+  const crossRecs = filteredRecs.filter((r) => r.track_type === 'cross_domain_isomorphic')
   const activeStepIdx = jobStatus ? getStepOrder(jobStatus.stage) : -1
+
+  const renderRecommendedAtBadge = (rec: DailyRecommendation) => {
+    const meta = recTimeMeta.get(rec.id)
+    if (!meta || !meta.label) return null
+    const highlightLatest = batches.length > 1 && meta.isLatest
+    return (
+      <div className="flex flex-wrap items-center gap-1.5" title={meta.fullTooltip}>
+        <span
+          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+            highlightLatest
+              ? 'border-[#d6336c]/35 bg-[#fceef3] text-[#9d174d]'
+              : 'border-stone-200/90 bg-stone-50/90 text-[#7d5a68]'
+          }`}
+        >
+          <Clock className="h-3 w-3 shrink-0" />
+          {t('discovery.recommendedAt', { time: meta.label })}
+        </span>
+        {highlightLatest && (
+          <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+            {t('discovery.latestBatchTag')}
+          </span>
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-8">
@@ -589,6 +762,48 @@ export function DiscoveryPage() {
             </div>
           )}
 
+          {batches.length > 1 && (
+            <div className="salon-surface rounded-2xl px-4 py-3 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5e3646] mr-1">
+                <Clock className="h-3.5 w-3.5 text-[#9a6b1b]" />
+                {t('discovery.batchFilterLabel')}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedBatchKey('all')}
+                className={`rounded-xl border px-3 py-1 text-xs font-medium transition ${
+                  selectedBatchKey === 'all'
+                    ? 'border-[#d6336c] bg-[#fceef3] text-[#9d174d]'
+                    : 'border-[#c59b48]/30 bg-white text-[#5e3646] hover:bg-rose-50'
+                }`}
+              >
+                {t('discovery.batchFilterAll', { count: visibleRecs.length })}
+              </button>
+              {batches.map((b) => {
+                const active = selectedBatchKey === b.key
+                return (
+                  <button
+                    key={b.key}
+                    type="button"
+                    onClick={() => setSelectedBatchKey(b.key)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-medium transition ${
+                      active
+                        ? 'border-[#d6336c] bg-[#fceef3] text-[#9d174d]'
+                        : 'border-[#c59b48]/30 bg-white text-[#5e3646] hover:bg-rose-50'
+                    }`}
+                  >
+                    <span>{t('discovery.batchFilterItem', { time: b.label, count: b.count })}</span>
+                    {b.isLatest && (
+                      <span className="rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-700">
+                        {t('discovery.latestBatchTag')}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
           {/* Cross-Domain Isomorphic Cards */}
           {crossRecs.length > 0 && (
             <section className="space-y-4">
@@ -619,6 +834,8 @@ export function DiscoveryPage() {
                             {t('discovery.scoreLabel', { score: rec.isomorphic_score.toFixed(2) })}
                           </span>
                         </div>
+
+                        {renderRecommendedAtBadge(rec)}
 
                         <div>
                           <h3 className="font-serif-display text-base font-bold text-[#3d1e2b] leading-snug">
@@ -781,6 +998,8 @@ export function DiscoveryPage() {
                           </span>
                         </div>
 
+                        {renderRecommendedAtBadge(rec)}
+
                         <h3 className="font-serif-display text-base font-bold text-[#3d1e2b] leading-snug">
                           {cp.title}
                         </h3>
@@ -872,6 +1091,9 @@ export function DiscoveryPage() {
               <div>
                 <span className="text-[11px] font-medium text-sky-700">
                   {t('discovery.previewMeta', { model: previewCard.preview.model_used })}
+                  {recTimeMeta.get(previewCard.rec.id)?.label
+                    ? ` · ${t('discovery.recommendedAt', { time: recTimeMeta.get(previewCard.rec.id)!.label })}`
+                    : ''}
                 </span>
                 <h3 className="font-serif-display mt-1 text-lg font-bold text-[#3d1e2b]">
                   {previewCard.rec.catalog_paper.title}

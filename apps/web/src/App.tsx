@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowRight, BookmarkPlus, Check, Loader2, Power, X } from 'lucide-react'
+import { AlertTriangle, ArrowRight, BookmarkPlus, BookOpen, Check, Hand, Loader2, Power, RotateCcw, X } from 'lucide-react'
 import { Layout } from './components/Layout'
 import { ShelfTaxonomyWorkbench } from './components/ShelfTaxonomyWorkbench'
 import { SpatialTutorialOrb } from './components/SpatialTutorialOrb'
@@ -20,6 +20,7 @@ import { useAuthStore } from './stores/authStore'
 import { useDiscoveryStore } from './stores/discoveryStore'
 import { useI18nStore } from './stores/i18nStore'
 import { setDirectHallPreference, useSpatialStore } from './stores/spatialStore'
+import { pickClassicalBookStyle } from './utils/bookInstancing'
 import { useNebulaStore } from './stores/nebulaStore'
 
 function resolveSceneMode(pathname: string): LibrarySceneMode {
@@ -52,6 +53,9 @@ function SpatialBackdrop() {
     inspectedCatalogItem,
     savingCatalogId,
     saveToast,
+    heldBook,
+    pendingBookDrop,
+    movingBook,
     setExploreMode,
     setLastPaperId,
     setInspectedCatalogItem,
@@ -59,6 +63,9 @@ function SpatialBackdrop() {
     setLibrarianOpen,
     setExitDoorStep,
     setSaveToast,
+    setHeldBook,
+    setPendingBookDrop,
+    confirmPendingBookDrop,
     refreshShelves,
     refreshShelvesIfStale,
     saveCatalogBookToLibrary,
@@ -111,6 +118,17 @@ function SpatialBackdrop() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [exitDoorStep, setExitDoorStep])
+
+  useEffect(() => {
+    if (!pendingBookDrop) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !movingBook) {
+        setPendingBookDrop(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [pendingBookDrop, movingBook, setPendingBookDrop])
 
   useEffect(() => {
     const match = pathname.match(/^\/papers\/([^/]+)/)
@@ -222,21 +240,53 @@ function SpatialBackdrop() {
         onPinnedToBoard={() => window.dispatchEvent(new Event('boards:refresh'))}
       />
 
-      {/* Projected 3D Hover Tooltip (Stations / User Books / Exploration Pool Books) */}
-      {hoveredTarget && exploreMode && !tutorialOpen && !taxonomyOpen && !librarianOpen && !inspectedCatalogItem && !exitDoorStep && (
+      {/* Projected 3D Hover Tooltip (Stations / User Books / Exploration Pool Books / Drop Targets) */}
+      {hoveredTarget && exploreMode && !tutorialOpen && !taxonomyOpen && !librarianOpen && !inspectedCatalogItem && !exitDoorStep && !pendingBookDrop && (
         <div
           style={{
             left: Math.min(window.innerWidth - 150, Math.max(150, hoveredTarget.x)),
             top: Math.max(72, hoveredTarget.y),
           }}
-          className="pointer-events-none fixed z-30 -translate-x-1/2 -translate-y-full max-w-[270px] rounded-2xl border border-[#c59b48]/60 bg-[#fffcf9]/95 px-3.5 py-2 shadow-2xl backdrop-blur-md text-center"
+          className="pointer-events-none fixed z-30 -translate-x-1/2 -translate-y-full max-w-[280px] rounded-2xl border border-[#c59b48]/60 bg-[#fffcf9]/95 px-3.5 py-2 shadow-2xl backdrop-blur-md text-center"
         >
           {hoveredTarget.kind === 'station' ? (
+            heldBook && hoveredTarget.route === '__LATEST_PAPER__' ? (
+              <>
+                <div className="font-serif-display text-xs font-bold text-[#9d174d]">
+                  {t('nav.deskPlaceTitle')}
+                </div>
+                <div className="text-[11px] text-[#5e3646] mt-0.5">{t('nav.deskPlaceSub')}</div>
+              </>
+            ) : (
+              <>
+                <div className="font-serif-display text-xs font-bold text-[#3d1e2b]">
+                  {t(hoveredTarget.titleKey)}
+                </div>
+                <div className="text-[11px] text-[#7d5a68] mt-0.5">{t(hoveredTarget.subtitleKey)}</div>
+              </>
+            )
+          ) : hoveredTarget.kind === 'shelf_drop' ? (
             <>
-              <div className="font-serif-display text-xs font-bold text-[#3d1e2b]">
-                {t(hoveredTarget.titleKey)}
+              <div className="text-[10px] font-semibold text-amber-800">
+                {hoveredTarget.side === 'left'
+                  ? t('nav.dropLeftShelfLabel', {
+                      category: hoveredTarget.categoryName || 'Collection',
+                      bay: hoveredTarget.bayCode,
+                    })
+                  : t('nav.dropRightShelfLabel', { bay: hoveredTarget.bayCode })}
               </div>
-              <div className="text-[11px] text-[#7d5a68] mt-0.5">{t(hoveredTarget.subtitleKey)}</div>
+              <div className="text-[10px] text-[#7d5a68] mt-0.5">
+                {hoveredTarget.side === 'left'
+                  ? heldBook?.kind === 'catalog_book'
+                    ? t('nav.dropPoolToLeftHint')
+                    : heldBook?.kind === 'user_book' &&
+                      heldBook.sourceCategoryId === hoveredTarget.categoryId
+                    ? t('nav.dropSameCategoryHint')
+                    : t('nav.dropLeftToLeftHint')
+                  : heldBook?.kind === 'user_book'
+                  ? t('nav.dropLeftToPoolHint')
+                  : t('nav.dropSamePoolHint')}
+              </div>
             </>
           ) : hoveredTarget.kind === 'user_book' ? (
             <>
@@ -253,6 +303,7 @@ function SpatialBackdrop() {
                 {hoveredTarget.paper.title}
               </div>
               <div className="text-[10px] text-[#7d5a68] mt-0.5">{t('nav.bookClickOpen')}</div>
+              <div className="text-[10px] font-medium text-[#9a6b1b] mt-0.5">{t('nav.bookPickupHint')}</div>
             </>
           ) : (
             <>
@@ -264,8 +315,43 @@ function SpatialBackdrop() {
                 {hoveredTarget.item.catalog_paper.title}
               </div>
               <div className="text-[10px] text-[#7d5a68] mt-0.5">{t('nav.bookClickInspect')}</div>
+              <div className="text-[10px] font-medium text-[#9a6b1b] mt-0.5">{t('nav.bookPickupHint')}</div>
             </>
           )}
+        </div>
+      )}
+
+      {/* Held-Book HUD Bar while carrying a book in 3D Hall */}
+      {exploreMode && heldBook && !pendingBookDrop && !tutorialOpen && !taxonomyOpen && !librarianOpen && !inspectedCatalogItem && !exitDoorStep && (
+        <div
+          data-spatial-hud="true"
+          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center gap-3 rounded-2xl border border-[#c8a252]/75 bg-[#fffcf9]/95 px-4 py-2.5 shadow-2xl backdrop-blur-md max-w-[92vw]"
+        >
+          <span
+            className="flex h-7 w-5 shrink-0 rounded-sm border border-[#c8a252]/60 shadow-inner"
+            style={{ backgroundColor: heldBook.coverHex }}
+          />
+          <div className="min-w-0 max-w-[320px]">
+            <div className="text-[10px] font-semibold text-[#9a6b1b]">
+              {heldBook.kind === 'user_book'
+                ? t('nav.holdingFromShelf', { category: heldBook.sourceCategoryName })
+                : t('nav.holdingFromPool')}
+            </div>
+            <div className="truncate text-xs font-bold text-[#3d1e2b]">
+              {heldBook.kind === 'user_book'
+                ? heldBook.paper.title
+                : heldBook.item.catalog_paper.title}
+            </div>
+            <div className="text-[10px] text-[#7d5a68]">{t('nav.holdingGuide')}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setHeldBook(null)}
+            className="inline-flex items-center gap-1 rounded-xl border border-[#c59b48]/40 bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#4e2d3b] hover:bg-rose-50 transition shrink-0"
+          >
+            <RotateCcw className="h-3 w-3" />
+            {t('nav.returnToOriginBtn')}
+          </button>
         </div>
       )}
 
@@ -472,6 +558,21 @@ function SpatialBackdrop() {
                 {t('common.close')}
               </button>
 
+              <button
+                type="button"
+                onClick={() => {
+                  const item = inspectedCatalogItem
+                  const role = item.saved_paper_id ? 'pool_saved' : 'pool_new'
+                  const coverHex = pickClassicalBookStyle(item.catalog_paper.id, role).coverHex
+                  setInspectedCatalogItem(null)
+                  setHeldBook({ kind: 'catalog_book', item, coverHex })
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#c59b48]/45 bg-[#fffaf0] px-3.5 py-2 text-xs font-semibold text-[#8f6318] hover:bg-amber-100/70 transition"
+              >
+                <Hand className="h-3.5 w-3.5" />
+                {t('nav.pickUpBookBtn')}
+              </button>
+
               {inspectedCatalogItem.saved_paper_id ? (
                 <button
                   type="button"
@@ -508,6 +609,144 @@ function SpatialBackdrop() {
                     : t('nav.takeToLibrary')}
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Secondary Confirmation Modal for Manual 3D Book Placement */}
+      {pendingBookDrop && (
+        <div
+          data-spatial-hud="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#23140b]/45 px-4 backdrop-blur-sm"
+          onClick={() => !movingBook && setPendingBookDrop(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border border-[#c8a252]/65 bg-[#fffcf9] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className={`flex h-9 w-9 items-center justify-center rounded-xl shrink-0 ${
+                    pendingBookDrop.target === 'right_shelf'
+                      ? 'bg-rose-100 text-[#be185d]'
+                      : 'bg-amber-100 text-[#9a6b1b]'
+                  }`}
+                >
+                  {pendingBookDrop.target === 'right_shelf' ? (
+                    <AlertTriangle className="h-4.5 w-4.5" />
+                  ) : (
+                    <BookOpen className="h-4.5 w-4.5" />
+                  )}
+                </span>
+                <div>
+                  <h3 className="font-serif-display text-base font-bold text-[#3d1e2b]">
+                    {t('nav.confirmDropTitle')}
+                  </h3>
+                  <p className="text-[11px] text-[#7d5a68]">
+                    {pendingBookDrop.target === 'desk'
+                      ? t('nav.confirmDropTargetDesk')
+                      : pendingBookDrop.target === 'left_shelf'
+                      ? t('nav.confirmDropTargetLeft', {
+                          category: pendingBookDrop.targetCategoryName,
+                          bay: pendingBookDrop.bayCode,
+                        })
+                      : t('nav.confirmDropTargetRight', { bay: pendingBookDrop.bayCode })}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={movingBook}
+                onClick={() => setPendingBookDrop(null)}
+                className="rounded-xl p-1.5 text-[#7d5a68] hover:bg-rose-50 hover:text-[#3d1e2b] disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-[#c59b48]/30 bg-white p-3.5 space-y-2">
+              <div className="text-xs font-bold text-[#3d1e2b] line-clamp-2">
+                {pendingBookDrop.book.kind === 'user_book'
+                  ? pendingBookDrop.book.paper.title
+                  : pendingBookDrop.book.item.catalog_paper.title}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="rounded-md border border-stone-200 bg-stone-50 px-2 py-0.5 text-[#5e3646]">
+                  {pendingBookDrop.book.kind === 'user_book'
+                    ? pendingBookDrop.book.sourceCategoryName
+                    : t('nav.poolOriginTag')}
+                </span>
+                <ArrowRight className="h-3 w-3 text-[#c59b48]" />
+                <span className="rounded-md border border-[#c59b48]/45 bg-[#fffaf0] px-2 py-0.5 font-semibold text-[#8f6318]">
+                  {pendingBookDrop.target === 'desk'
+                    ? t('nav.deskTargetTag')
+                    : pendingBookDrop.target === 'left_shelf'
+                    ? pendingBookDrop.targetCategoryName
+                    : t('nav.poolOriginTag')}
+                </span>
+              </div>
+            </div>
+
+            {pendingBookDrop.target === 'right_shelf' ? (
+              <div className="rounded-2xl border border-rose-300 bg-rose-50/90 p-3.5 text-xs text-rose-900 leading-relaxed space-y-1">
+                <div className="font-semibold text-[#be185d]">{t('nav.dropWarningClearTitle')}</div>
+                <p>{t('nav.dropWarningClearDesc')}</p>
+              </div>
+            ) : pendingBookDrop.target === 'left_shelf' && pendingBookDrop.book.kind === 'catalog_book' ? (
+              <div className="rounded-2xl border border-sky-200 bg-sky-50/80 p-3.5 text-xs text-sky-950 leading-relaxed">
+                {t('nav.dropPoolToLeftDetail', { category: pendingBookDrop.targetCategoryName })}
+              </div>
+            ) : pendingBookDrop.target === 'desk' ? (
+              <div className="rounded-2xl border border-sky-200 bg-sky-50/80 p-3.5 text-xs text-sky-950 leading-relaxed">
+                {t('nav.dropPoolToDeskDetail')}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-amber-200 bg-[#fffaf0] p-3.5 text-xs text-[#5e3646] leading-relaxed">
+                {t('nav.dropLeftToLeftDetail', {
+                  from:
+                    pendingBookDrop.book.kind === 'user_book'
+                      ? pendingBookDrop.book.sourceCategoryName
+                      : '',
+                  to: pendingBookDrop.targetCategoryName,
+                })}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={movingBook}
+                onClick={() => {
+                  setPendingBookDrop(null)
+                  setHeldBook(null)
+                }}
+                className="rounded-xl border border-[#c59b48]/35 bg-white px-3 py-2 text-xs font-medium text-[#7d5a68] hover:bg-rose-50 disabled:opacity-50"
+              >
+                {t('nav.returnToOriginBtn')}
+              </button>
+              <button
+                type="button"
+                disabled={movingBook}
+                onClick={() => setPendingBookDrop(null)}
+                className="rounded-xl border border-[#c59b48]/35 bg-white px-3.5 py-2 text-xs font-medium text-[#4e2d3b] hover:bg-rose-50 disabled:opacity-50"
+              >
+                {t('nav.keepHoldingBtn')}
+              </button>
+              <button
+                type="button"
+                disabled={movingBook}
+                onClick={() => void confirmPendingBookDrop()}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white shadow-md transition disabled:opacity-50 ${
+                  pendingBookDrop.target === 'right_shelf'
+                    ? 'bg-[#be185d] hover:bg-[#9d174d]'
+                    : 'bg-gradient-to-r from-[#d6336c] to-[#ec4899] hover:brightness-105'
+                }`}
+              >
+                {movingBook && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {t('nav.confirmDropBtn')}
+              </button>
             </div>
           </div>
         </div>

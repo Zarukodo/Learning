@@ -63,6 +63,7 @@ export interface DailyRecommendation {
   feedback_reason: string | null
   saved_paper_id: string | null
   catalog_paper: CatalogPaperSummary
+  created_at: string
 }
 
 export interface DailyDiscoveryResponse {

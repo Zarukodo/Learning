@@ -1302,4 +1302,105 @@ async def test_dedup_excludes_library_papers_and_blocks_duplicate_save(monkeypat
         assert len(r_papers.json()) == 1
 
 
+@pytest.mark.asyncio
+async def test_recommendations_include_utc_batch_timestamps(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.models.discovery import DailyRecommendation
+
+    async def fake_complete(*args, **kwargs):
+        return CompletionResult(text="{}", model_used="mock:llm", provider="mock")
+
+    async def fake_embed(*args, **kwargs):
+        return EmbedResult(vectors=[[0.1, 0.2, 0.3]], model_used="gemini:gemini-embedding-001")
+
+    monkeypatch.setattr(model_router, "complete", fake_complete)
+    monkeypatch.setattr(model_router, "embed", fake_embed)
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r_reg = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "ts_batch@example.com",
+                "password": "password123",
+                "display_name": "Timestamp User",
+            },
+        )
+        assert r_reg.status_code == 201
+        headers = {"Authorization": f"Bearer {r_reg.json()['access_token']}"}
+        uid = (await client.get("/api/v1/auth/me", headers=headers)).json()["id"]
+
+        await client.patch(
+            "/api/v1/discovery/preferences",
+            headers=headers,
+            json={"cross_domain_ratio": 0.5, "daily_rec_count": 2},
+        )
+
+        async with db_mod.AsyncSessionLocal() as s:
+            for i in range(4):
+                s.add(
+                    PublicCatalogPaper(
+                        source_type="openalex",
+                        external_id=f"openalex:TS_BATCH_{i}",
+                        doi=f"10.1000/ts.{i}",
+                        source_url=f"https://journal.example.org/ts/{i}",
+                        title=f"Timestamped Discovery Paper {i}",
+                        abstract=f"Study on temporal batch distinction {i}.",
+                        primary_discipline="Ecology" if i % 2 == 0 else "Computer Science",
+                        pool_track="horizon" if i % 2 == 0 else "core",
+                        core_tension=f"Tension {i}",
+                        mechanism_pattern=f"Mechanism {i}",
+                    )
+                )
+            await s.commit()
+
+        # 1. First refresh creates batch 1 with explicit UTC timestamp shared across the batch
+        r_ref1 = await client.post("/api/v1/discovery/refresh", headers=headers)
+        assert r_ref1.status_code == 200
+        recs1 = r_ref1.json()["recommendations"]
+        assert len(recs1) == 2
+        ts1_raw = [r["created_at"] for r in recs1]
+        assert all(ts.endswith("Z") or ts.endswith("+00:00") for ts in ts1_raw)
+        assert len(set(ts1_raw)) == 1
+        batch1_ids = {r["id"] for r in recs1}
+
+        # 2. Backdate batch 1 by 2 hours to simulate an earlier search batch on the same day
+        older_dt = datetime.now(timezone.utc) - timedelta(hours=2)
+        async with db_mod.AsyncSessionLocal() as s:
+            rows = (
+                await s.execute(
+                    select(DailyRecommendation).where(DailyRecommendation.user_id == uid)
+                )
+            ).scalars().all()
+            for row in rows:
+                row.created_at = older_dt
+            await s.commit()
+
+        # 3. Second refresh appends 2 new cards with a newer shared batch timestamp
+        r_ref2 = await client.post("/api/v1/discovery/refresh", headers=headers)
+        assert r_ref2.status_code == 200
+
+        r_daily = await client.get("/api/v1/discovery/daily", headers=headers)
+        assert r_daily.status_code == 200
+        all_recs = r_daily.json()["recommendations"]
+        assert len(all_recs) == 4
+        for r in all_recs:
+            ts = r["created_at"]
+            assert ts.endswith("Z") or ts.endswith("+00:00")
+            parsed = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            assert parsed.tzinfo is not None
+
+        batch2_recs = [r for r in all_recs if r["id"] not in batch1_ids]
+        batch1_recs = [r for r in all_recs if r["id"] in batch1_ids]
+        assert len(batch2_recs) == 2
+        assert len({r["created_at"] for r in batch2_recs}) == 1
+        assert (
+            datetime.fromisoformat(batch2_recs[0]["created_at"].replace("Z", "+00:00"))
+            > datetime.fromisoformat(batch1_recs[0]["created_at"].replace("Z", "+00:00"))
+        )
+        # Newest batch cards appear before older batch cards
+        assert {r["id"] for r in all_recs[:2]} == {r["id"] for r in batch2_recs}
+
+
+
 

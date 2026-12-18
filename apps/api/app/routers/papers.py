@@ -1,7 +1,7 @@
 import json
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response, StreamingResponse
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import database as db_mod
@@ -9,13 +9,19 @@ from app.core.database import get_db
 from app.core.model_router import ModelConfigError, get_effective_model_prefs
 from app.core.security import get_current_user
 from app.core.storage import storage_backend
+from app.models.discovery import DailyRecommendation, PublicCatalogPaper
 from app.models.event import InteractionEvent
+from app.models.knowledge_board import KnowledgeBoardItem
+from app.models.nebula import GraphEdge
 from app.models.paper import Paper, PaperArtifact, PaperBlock
-from app.models.user import User, UserProfile
+from app.models.user import User, UserProfile, utcnow
 from app.schemas.nebula import DeepAnchorScanResponse
 from app.schemas.paper import (
     AskAnalogyRequest,
     ImportByUrlRequest,
+    LibraryChatSearchRequest,
+    LibraryChatSearchResponse,
+    MovePaperToCatalogResponse,
     PaperArtifactOut,
     PaperBlockOut,
     PaperDetailResponse,
@@ -23,8 +29,10 @@ from app.schemas.paper import (
     SaveNoteRequest,
     UpdateLifecycleRequest,
 )
+from app.services.collector.credibility import normalize_canonical_url, normalize_title_key
 from app.services.doc_parser import DocumentParseError
 from app.services.isomorphism.embedding_service import embed_user_paper
+from app.services.library_search_service import chat_search_user_library
 from app.services.link_extractor import LinkExtractionError
 from app.services.nebula.anchor_service import (
     deep_scan_paper_anchors,
@@ -287,6 +295,159 @@ async def list_papers(
         )
         for p in papers
     ]
+
+
+@router.post("/papers/ai-search", response_model=LibraryChatSearchResponse)
+async def ai_search_library(
+    payload: LibraryChatSearchRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await chat_search_user_library(
+        db,
+        current_user.id,
+        query=payload.query,
+        history=[m.model_dump() for m in payload.history],
+        top_k=payload.top_k,
+    )
+    return LibraryChatSearchResponse(**result)
+
+
+@router.post("/papers/{paper_id}/move-to-catalog", response_model=MovePaperToCatalogResponse)
+async def move_paper_to_catalog(
+    paper_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    paper = await _get_user_paper(db, paper_id, current_user.id)
+    cleared_id = paper.id
+    paper_title = paper.title
+
+    ext_id = (paper.external_id or "").strip() or f"user_shared:{paper.id}"
+    norm_url = normalize_canonical_url(paper.source_url or "") if paper.source_url else ""
+    norm_title = normalize_title_key(paper.title or "")
+
+    existing_cp: PublicCatalogPaper | None = (
+        await db.execute(
+            select(PublicCatalogPaper).where(PublicCatalogPaper.external_id == ext_id)
+        )
+    ).scalar_one_or_none()
+
+    if existing_cp is None and (norm_url or len(norm_title) >= 12):
+        candidates = (
+            await db.execute(
+                select(PublicCatalogPaper).order_by(PublicCatalogPaper.fetched_at.desc()).limit(2000)
+            )
+        ).scalars().all()
+        for cand in candidates:
+            if norm_url and cand.source_url and normalize_canonical_url(cand.source_url) == norm_url:
+                existing_cp = cand
+                break
+            if len(norm_title) >= 12 and normalize_title_key(cand.title or "") == norm_title:
+                existing_cp = cand
+                break
+
+    reused_existing = existing_cp is not None
+    if existing_cp is not None:
+        cp = existing_cp
+        cp.fetched_at = utcnow()
+    else:
+        academic_sources = {"arxiv", "openalex", "crossref", "semantic_scholar", "europe_pmc"}
+        cp = PublicCatalogPaper(
+            source_type=paper.source_type or "user_shared",
+            external_id=ext_id[:160],
+            source_url=paper.source_url or "",
+            title=paper.title[:512],
+            authors=list(paper.authors or []),
+            abstract=paper.abstract or "",
+            published_year=paper.published_year,
+            venue=(paper.venue or "")[:255],
+            primary_discipline=(paper.primary_discipline or "General")[:120],
+            pool_track="core",
+            source_category=(
+                "academic_api" if paper.source_type in academic_sources else "web_search"
+            ),
+            credibility_tier=2,
+            credibility_score=0.8,
+            fetched_at=utcnow(),
+        )
+        db.add(cp)
+        await db.flush()
+
+    # Reset any DailyRecommendation links pointing to the removed personal paper
+    rec_rows = (
+        await db.execute(
+            select(DailyRecommendation).where(
+                DailyRecommendation.user_id == current_user.id,
+                DailyRecommendation.saved_paper_id == cleared_id,
+            )
+        )
+    ).scalars().all()
+    for rec in rec_rows:
+        rec.saved_paper_id = None
+        if rec.feedback_status == "saved":
+            rec.feedback_status = "pending"
+
+    # Remove personal graph edges & board references tied to this paper
+    await db.execute(
+        delete(GraphEdge).where(
+            GraphEdge.user_id == current_user.id,
+            or_(
+                (GraphEdge.source_node_type == "paper") & (GraphEdge.source_node_id == cleared_id),
+                (GraphEdge.target_node_type == "paper") & (GraphEdge.target_node_id == cleared_id),
+            ),
+        )
+    )
+    await db.execute(
+        delete(KnowledgeBoardItem).where(
+            KnowledgeBoardItem.user_id == current_user.id,
+            KnowledgeBoardItem.item_type == "paper",
+            KnowledgeBoardItem.ref_id == cleared_id,
+        )
+    )
+
+    # Clear desk pin & shelf taxonomy manual override on user profile
+    profile = await _get_user_profile(db, current_user.id)
+    if profile and isinstance(profile.reading_preferences, dict):
+        prefs = dict(profile.reading_preferences)
+        changed = False
+        if isinstance(prefs.get("desk_paper_ids"), list) and cleared_id in prefs["desk_paper_ids"]:
+            prefs["desk_paper_ids"] = [pid for pid in prefs["desk_paper_ids"] if pid != cleared_id]
+            changed = True
+        tax = prefs.get("shelf_taxonomy")
+        if isinstance(tax, dict) and isinstance(tax.get("manual_overrides"), dict):
+            if cleared_id in tax["manual_overrides"]:
+                next_tax = dict(tax)
+                next_overrides = dict(tax["manual_overrides"])
+                next_overrides.pop(cleared_id, None)
+                next_tax["manual_overrides"] = next_overrides
+                prefs["shelf_taxonomy"] = next_tax
+                changed = True
+        if changed:
+            profile.reading_preferences = prefs
+
+    # Delete the personal Paper (cascades PaperBlock, PaperArtifact, PaperSkeleton)
+    await db.delete(paper)
+    db.add(
+        InteractionEvent(
+            user_id=current_user.id,
+            paper_id=None,
+            event_type="paper_moved_to_catalog",
+            payload={
+                "cleared_paper_id": cleared_id,
+                "catalog_paper_id": cp.id,
+                "title": paper_title,
+            },
+        )
+    )
+    await db.commit()
+
+    return MovePaperToCatalogResponse(
+        catalog_paper_id=cp.id,
+        cleared_paper_id=cleared_id,
+        title=paper_title,
+        reused_existing_catalog=reused_existing,
+    )
 
 
 @router.get("/papers/{paper_id}", response_model=PaperDetailResponse)

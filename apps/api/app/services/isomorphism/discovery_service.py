@@ -14,7 +14,7 @@ from app.core.model_router import ModelConfigError, get_effective_model_prefs, m
 from app.models.discovery import DailyRecommendation, PublicCatalogPaper
 from app.models.event import InteractionEvent
 from app.models.paper import Paper, PaperBlock, PaperSkeleton
-from app.models.user import UserProfile
+from app.models.user import UserProfile, utcnow
 from app.prompts.phase2_prompts import (
     build_catalog_preview_prompt,
     build_isomorphic_rerank_prompt,
@@ -882,6 +882,7 @@ async def generate_daily_recommendations_for_user(
         logger.warning("LLM rerank fallback triggered: %s", exc)
 
     # Preserve all existing undismissed recommendations across refreshes & dates; only append unseen cards
+    batch_recommended_at = utcnow()
     created_recs: list[DailyRecommendation] = []
     min_keep = min(len(combined), max(2, (total_count + 1) // 2))
     remaining_candidates = len(combined)
@@ -941,6 +942,7 @@ async def generate_daily_recommendations_for_user(
             structure_sim=item["structure_sim"],
             plain_reason_json=plain_reason,
             feedback_status="pending",
+            created_at=batch_recommended_at,
         )
         db.add(rec)
         created_recs.append(rec)

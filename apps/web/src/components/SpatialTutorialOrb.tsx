@@ -293,6 +293,11 @@ export function SpatialTutorialOrb() {
                       ? '• Shift (Sprint / Climb) & Space (Jump / Vault): Hold Shift to sprint; hold Shift near a ladder to climb. Press Space near 2F/3F railings to jump straight over to lower floors! Approach and click the south Entrance Doors to leave or log out.'
                       : '• Shift（奔跑／爬梯）與空白鍵（跳躍翻欄）：移動時按住 Shift 可快速奔跑，近梯時切換為攀爬；在 2、3 樓欄杆旁按空白鍵可直接跳躍翻越落至下層。走近南側大門並點擊可選擇離開或登出。'}
                   </p>
+                  <p>
+                    {isEn
+                      ? '• E / Right-Click (Pick Up & Move Books) & Q (Return): Aim at any book and press E or Right-Click to pick it up; aim at another bookcase or the Reading Desk and press Left-Click / E to place it (Q puts it back).'
+                      : '• E／滑鼠右鍵（拿取與移動書本）與 Q（放回原位）：對準任一書櫃上的書本按 E 或右鍵即可拿起，再對準其他書櫃或書桌按左鍵／E 放下（會彈出確認視窗）；按 Q 或右鍵可放回原位。'}
+                  </p>
                 </div>
               </div>
 

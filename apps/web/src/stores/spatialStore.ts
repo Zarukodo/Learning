@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { apiFetch, getStoredToken } from '../api/client'
 import type { PaperListItem } from '../features/library/LibraryPage'
 import type { CatalogPaperSummary } from './discoveryStore'
+import { useI18nStore } from './i18nStore'
 import {
   DEFAULT_SHELF_TAXONOMY,
   fromApiTaxonomy,
@@ -82,6 +83,48 @@ export type Hovered3DTarget =
       x: number
       y: number
     }
+  | {
+      kind: 'shelf_drop'
+      side: 'left' | 'right'
+      bayCode: string
+      categoryName?: string
+      categoryId?: string
+      x: number
+      y: number
+    }
+
+export type HeldBookState =
+  | {
+      kind: 'user_book'
+      paper: PaperListItem
+      sourceCategoryId: string
+      sourceCategoryName: string
+      coverHex: string
+    }
+  | {
+      kind: 'catalog_book'
+      item: CatalogPoolItem
+      coverHex: string
+    }
+
+export type PendingBookDrop =
+  | {
+      target: 'left_shelf'
+      targetCategoryId: string
+      targetCategoryName: string
+      targetCategoryStages: Array<'stardust' | 'star' | 'transformed'>
+      bayCode: string
+      book: HeldBookState
+    }
+  | {
+      target: 'right_shelf'
+      bayCode: string
+      book: HeldBookState
+    }
+  | {
+      target: 'desk'
+      book: HeldBookState
+    }
 
 interface SpatialState {
   exploreMode: boolean
@@ -96,6 +139,7 @@ interface SpatialState {
 
   libraryPapers: PaperListItem[]
   catalogPool: CatalogPoolItem[]
+  deskPaperIds: string[]
   shelvesLoaded: boolean
   shelfTaxonomy: ShelfTaxonomyConfig
   taxonomyOpen: boolean
@@ -104,6 +148,9 @@ interface SpatialState {
   exitDoorStep: ExitDoorStep
   nearLadderPrompt: 'up' | 'down' | null
   pointerLocked: boolean
+  heldBook: HeldBookState | null
+  pendingBookDrop: PendingBookDrop | null
+  movingBook: boolean
 
   setExploreMode: (v: boolean) => void
   toggleExploreMode: () => void
@@ -121,12 +168,20 @@ interface SpatialState {
   setHoveredTarget: (t: Hovered3DTarget | null) => void
   setInspectedCatalogItem: (item: CatalogPoolItem | null) => void
   setSaveToast: (msg: string) => void
+  setHeldBook: (book: HeldBookState | null) => void
+  setPendingBookDrop: (drop: PendingBookDrop | null) => void
   syncLibraryPapers: (papers: PaperListItem[]) => void
 
   refreshShelves: () => Promise<void>
   refreshShelvesIfStale: (maxAgeMs?: number) => Promise<void>
   saveShelfTaxonomy: (next: ShelfTaxonomyConfig) => Promise<void>
-  saveCatalogBookToLibrary: (catalogPaperId: string) => Promise<string | null>
+  saveCatalogBookToLibrary: (catalogPaperId: string, resetStage?: boolean) => Promise<string | null>
+  addDeskBook: (paperId: string) => Promise<string[]>
+  removeDeskBook: (paperId: string) => Promise<string[]>
+  movePaperToCategory: (paperId: string, targetCategoryId: string) => Promise<void>
+  moveCatalogBookToCategory: (catalogPaperId: string, targetCategoryId: string) => Promise<string | null>
+  movePaperToCatalog: (paperId: string) => Promise<void>
+  confirmPendingBookDrop: () => Promise<void>
   resetSpatial: () => void
 }
 
@@ -146,6 +201,7 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
 
   libraryPapers: [],
   catalogPool: [],
+  deskPaperIds: [],
   shelvesLoaded: false,
   shelfTaxonomy: readLocalTaxonomy(),
   taxonomyOpen: false,
@@ -154,6 +210,9 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
   exitDoorStep: null,
   nearLadderPrompt: null,
   pointerLocked: false,
+  heldBook: null,
+  pendingBookDrop: null,
+  movingBook: false,
 
   setExploreMode: (v) =>
     set({
@@ -192,19 +251,24 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
   setHoveredTarget: (t) => set({ hoveredTarget: t }),
   setInspectedCatalogItem: (item) => set({ inspectedCatalogItem: item }),
   setSaveToast: (msg) => set({ saveToast: msg }),
+  setHeldBook: (book) => set({ heldBook: book }),
+  setPendingBookDrop: (drop) => set({ pendingBookDrop: drop }),
   syncLibraryPapers: (papers) => set({ libraryPapers: papers }),
 
   refreshShelves: async () => {
     if (!getStoredToken()) return
     const seq = ++latestRefreshSeq
     try {
-      const [papersRes, catalogRes, taxRes] = await Promise.all([
+      const [papersRes, catalogRes, taxRes, deskRes] = await Promise.all([
         apiFetch<PaperListItem[]>('/api/v1/papers', { cache: 'no-store' }),
         apiFetch<CatalogPoolItem[]>(
           `/api/v1/discovery/catalog?limit=${RIGHT_WING_BOOK_CAPACITY}`,
           { cache: 'no-store' },
         ).catch(() => null),
         apiFetch<ShelfTaxonomyApiPayload>('/api/v1/profile/shelf-categories', {
+          cache: 'no-store',
+        }).catch(() => null),
+        apiFetch<{ paper_ids: string[] }>('/api/v1/profile/desk-books', {
           cache: 'no-store',
         }).catch(() => null),
       ])
@@ -216,6 +280,8 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
         taxRes && Array.isArray(taxRes.categories) && taxRes.categories.length > 0
           ? fromApiTaxonomy(taxRes)
           : get().shelfTaxonomy
+      const resolvedDeskIds =
+        deskRes && Array.isArray(deskRes.paper_ids) ? deskRes.paper_ids : get().deskPaperIds
       try {
         localStorage.setItem(TAXONOMY_STORAGE_KEY, JSON.stringify(resolvedTaxonomy))
       } catch {
@@ -225,6 +291,7 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
         libraryPapers: papersRes,
         catalogPool: resolvedCatalog,
         shelfTaxonomy: resolvedTaxonomy,
+        deskPaperIds: resolvedDeskIds,
         shelvesLoaded: true,
       })
     } catch {
@@ -257,14 +324,15 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
     }
   },
 
-  saveCatalogBookToLibrary: async (catalogPaperId: string) => {
+  saveCatalogBookToLibrary: async (catalogPaperId: string, resetStage = false) => {
     set({ savingCatalogId: catalogPaperId })
     try {
+      const qs = resetStage ? '?reset_stage=true' : ''
       const res = await apiFetch<{
         catalog_paper_id: string
         saved_paper_id: string
         title: string
-      }>(`/api/v1/discovery/catalog/${catalogPaperId}/save`, { method: 'POST' })
+      }>(`/api/v1/discovery/catalog/${catalogPaperId}/save${qs}`, { method: 'POST' })
 
       set((state) => ({
         catalogPool: state.catalogPool.map((c) =>
@@ -287,6 +355,139 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
     }
   },
 
+  addDeskBook: async (paperId: string) => {
+    const res = await apiFetch<{ paper_ids: string[] }>(
+      `/api/v1/profile/desk-books/${paperId}`,
+      { method: 'POST' },
+    )
+    set({ deskPaperIds: res.paper_ids })
+    return res.paper_ids
+  },
+
+  removeDeskBook: async (paperId: string) => {
+    const res = await apiFetch<{ paper_ids: string[] }>(
+      `/api/v1/profile/desk-books/${paperId}`,
+      { method: 'DELETE' },
+    )
+    set({ deskPaperIds: res.paper_ids })
+    return res.paper_ids
+  },
+
+  movePaperToCategory: async (paperId: string, targetCategoryId: string) => {
+    const { shelfTaxonomy, libraryPapers, saveShelfTaxonomy, refreshShelves } = get()
+    const targetCat = shelfTaxonomy.categories.find((c) => c.id === targetCategoryId)
+    if (!targetCat) return
+
+    const nextTaxonomy: ShelfTaxonomyConfig = {
+      categories: shelfTaxonomy.categories.map((c) => ({ ...c })),
+      manualOverrides: {
+        ...shelfTaxonomy.manualOverrides,
+        [paperId]: targetCategoryId,
+      },
+    }
+    await saveShelfTaxonomy(nextTaxonomy)
+
+    const paper = libraryPapers.find((p) => p.id === paperId)
+    if (
+      paper &&
+      targetCat.stages.length > 0 &&
+      !targetCat.stages.includes(paper.lifecycle_stage)
+    ) {
+      const nextStage: 'stardust' | 'star' | 'transformed' =
+        targetCat.stages.includes('transformed') && targetCat.stages.length === 1
+          ? 'transformed'
+          : targetCat.stages.includes('stardust')
+          ? 'stardust'
+          : targetCat.stages[0]
+      await apiFetch(`/api/v1/papers/${paperId}/lifecycle`, {
+        method: 'PATCH',
+        body: JSON.stringify({ lifecycle_stage: nextStage }),
+      })
+    }
+
+    await refreshShelves()
+  },
+
+  moveCatalogBookToCategory: async (catalogPaperId: string, targetCategoryId: string) => {
+    const savedPaperId = await get().saveCatalogBookToLibrary(catalogPaperId, true)
+    if (!savedPaperId) return null
+
+    const { shelfTaxonomy, saveShelfTaxonomy, refreshShelves } = get()
+    const targetCat = shelfTaxonomy.categories.find((c) => c.id === targetCategoryId)
+    if (targetCat) {
+      const nextTaxonomy: ShelfTaxonomyConfig = {
+        categories: shelfTaxonomy.categories.map((c) => ({ ...c })),
+        manualOverrides: {
+          ...shelfTaxonomy.manualOverrides,
+          [savedPaperId]: targetCategoryId,
+        },
+      }
+      await saveShelfTaxonomy(nextTaxonomy)
+      await refreshShelves()
+    }
+    return savedPaperId
+  },
+
+  movePaperToCatalog: async (paperId: string) => {
+    await apiFetch(`/api/v1/papers/${paperId}/move-to-catalog`, { method: 'POST' })
+    await get().refreshShelves()
+  },
+
+  confirmPendingBookDrop: async () => {
+    const drop = get().pendingBookDrop
+    if (!drop) return
+    const t = useI18nStore.getState().t
+    const bookTitle =
+      drop.book.kind === 'user_book' ? drop.book.paper.title : drop.book.item.catalog_paper.title
+
+    set({ movingBook: true })
+    try {
+      if (drop.target === 'left_shelf') {
+        if (drop.book.kind === 'user_book') {
+          await get().movePaperToCategory(drop.book.paper.id, drop.targetCategoryId)
+          set({
+            saveToast: t('nav.movedCategoryToast', {
+              title: bookTitle,
+              category: drop.targetCategoryName,
+            }),
+          })
+        } else {
+          await get().moveCatalogBookToCategory(
+            drop.book.item.catalog_paper.id,
+            drop.targetCategoryId,
+          )
+          set({
+            saveToast: t('nav.movedFromPoolToast', {
+              title: bookTitle,
+              category: drop.targetCategoryName,
+            }),
+          })
+        }
+      } else if (drop.target === 'right_shelf') {
+        if (drop.book.kind === 'user_book') {
+          await get().movePaperToCatalog(drop.book.paper.id)
+          set({ saveToast: t('nav.movedToPoolToast', { title: bookTitle }) })
+        }
+      } else if (drop.target === 'desk') {
+        if (drop.book.kind === 'catalog_book') {
+          const pid =
+            drop.book.item.saved_paper_id ||
+            (await get().saveCatalogBookToLibrary(drop.book.item.catalog_paper.id, true))
+          if (pid) {
+            await get().addDeskBook(pid)
+            set({ saveToast: t('nav.placedOnDeskToast', { title: bookTitle }) })
+          }
+        }
+      }
+      set({ heldBook: null, pendingBookDrop: null })
+      window.setTimeout(() => {
+        if (get().saveToast) set({ saveToast: '' })
+      }, 3800)
+    } finally {
+      set({ movingBook: false })
+    }
+  },
+
   resetSpatial: () => {
     setDirectHallPreference(false)
     set({
@@ -302,8 +503,12 @@ export const useSpatialStore = create<SpatialState>((set, get) => ({
       exitDoorStep: null,
       nearLadderPrompt: null,
       pointerLocked: false,
+      heldBook: null,
+      pendingBookDrop: null,
+      movingBook: false,
       libraryPapers: [],
       catalogPool: [],
+      deskPaperIds: [],
       shelvesLoaded: false,
     })
   },
