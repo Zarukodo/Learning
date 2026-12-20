@@ -1,13 +1,18 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
+  ArrowRight,
   BookOpen,
   Bot,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Eye,
   EyeOff,
   FolderOpen,
+  HelpCircle,
   Inbox,
   LayoutGrid,
   Lightbulb,
@@ -21,8 +26,10 @@ import {
   X,
 } from 'lucide-react'
 import { apiFetch } from '../../api/client'
+import { HelpPopover } from '../../components/HelpPopover'
 import { MarkdownMath } from '../../components/MarkdownMath'
 import { useI18nStore } from '../../stores/i18nStore'
+import { useNebulaStore } from '../../stores/nebulaStore'
 import { useSpatialStore } from '../../stores/spatialStore'
 import type {
   BoardBriefingResponse,
@@ -103,6 +110,20 @@ export function OrganizePage() {
   const isEn = locale === 'en'
   const { libraryPapers, shelfTaxonomy, refreshShelvesIfStale, setLibrarianOpen } =
     useSpatialStore()
+  const { organizeGuideDismissed, markOrganizeGuideDismissed } = useNebulaStore()
+  const [guideOpen, setGuideOpen] = useState(() => !organizeGuideDismissed)
+
+  const toggleGuide = () => {
+    setGuideOpen((prev) => {
+      if (prev) markOrganizeGuideDismissed()
+      return !prev
+    })
+  }
+
+  const closeGuide = () => {
+    setGuideOpen(false)
+    markOrganizeGuideDismissed()
+  }
 
   const [templates, setTemplates] = useState<BoardTemplate[]>([])
   const [boards, setBoards] = useState<KnowledgeBoardSummary[]>([])
@@ -544,7 +565,7 @@ export function OrganizePage() {
           </span>
           <div>
             <h1 className="font-serif-display text-xl font-bold text-[#3d1e2b]">
-              {isEn ? 'Organize knowledge On the glass whiteboard' : '在白板上整理知識'}
+              {isEn ? 'Organize Knowledge on the Glass Whiteboard' : '在白板上整理知識'}
             </h1>
             <p className="text-xs text-[#7d5a68]">
               {isEn
@@ -555,6 +576,25 @@ export function OrganizePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={toggleGuide}
+            aria-expanded={guideOpen}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#c59b48]/45 bg-[#fffaf0] px-3 py-2 text-xs font-semibold text-[#7c5615] hover:bg-amber-50 transition"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-[#c59b48]" />
+            <span>
+              {guideOpen
+                ? isEn
+                  ? 'Hide Guide'
+                  : '收起用途與教學'
+                : isEn
+                ? 'Purpose & Guide'
+                : '用途說明與教學'}
+            </span>
+            {guideOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+
           {boards.length > 0 && (
             <select
               value={activeBoard?.id ?? ''}
@@ -580,28 +620,49 @@ export function OrganizePage() {
 
           {activeBoard && (
             <>
-              <button
-                type="button"
-                onClick={() =>
-                  void handleUpdateBoard({ is_active: !activeBoard.is_active })
-                }
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-                  activeBoard.is_active
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                    : 'border-[#c59b48]/40 bg-white text-[#5b1831] hover:bg-rose-50'
-                }`}
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>
-                  {activeBoard.is_active
-                    ? isEn
-                      ? 'Active for External Agent'
-                      : '已設為外部助手活躍白板'
-                    : isEn
-                    ? 'Set Active for Agent'
-                    : '設為外部助手焦點'}
-                </span>
-              </button>
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleUpdateBoard({ is_active: !activeBoard.is_active })
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                    activeBoard.is_active
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                      : 'border-[#c59b48]/40 bg-white text-[#5b1831] hover:bg-rose-50'
+                  }`}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>
+                    {activeBoard.is_active
+                      ? isEn
+                        ? 'Active for External Agent'
+                        : '已設為外部助手活躍白板'
+                      : isEn
+                      ? 'Set Active for Agent'
+                      : '設為外部助手焦點'}
+                  </span>
+                </button>
+                <HelpPopover
+                  title={isEn ? 'Active Whiteboard Scope (MCP)' : '什麼是「外部助手活躍白板」？'}
+                  description={
+                    isEn
+                      ? 'When connected via MCP (Cursor, Claude, Antigravity), external AI agents will only read this active whiteboard instead of mixing in your entire library.'
+                      : '當你透過 MCP 連線外部 AI（如 Cursor、Claude、Antigravity）時，系統只會讓外部助手看到這張活躍白板的資料邊界，避免全書庫雜訊干擾。'
+                  }
+                  bullets={
+                    isEn
+                      ? [
+                          'Only one whiteboard is active at a time.',
+                          'If you copy the Briefing Pack manually to a web AI, you do not need MCP setup.',
+                        ]
+                      : [
+                          '同時只會有一張白板處於活躍焦點狀態，可隨時切換。',
+                          '若你只是「一鍵複製簡報包」貼到網頁版 AI，不需開啟 MCP 也能直接使用。',
+                        ]
+                  }
+                />
+              </div>
 
               <button
                 type="button"
@@ -615,6 +676,160 @@ export function OrganizePage() {
           )}
         </div>
       </div>
+
+      {/* Collapsible Purpose Description & Usage Tutorial */}
+      {guideOpen && (
+        <div className="rounded-3xl border border-[#c59b48]/45 bg-gradient-to-br from-[#fffdf8] via-[#fff9fb] to-[#fbf4e6]/85 p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1 max-w-3xl">
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-[#c59b48]/40 bg-[#fffaf0] px-2.5 py-0.5 text-[11px] font-semibold text-[#8c5a18]">
+                <Sparkles className="h-3 w-3 text-[#c59b48]" />
+                <span>{isEn ? 'Purpose & Walkthrough' : '用途說明與使用教學'}</span>
+              </div>
+              <h2 className="font-serif-display text-base sm:text-lg font-bold text-[#3d1e2b]">
+                {isEn
+                  ? 'What Is This For? — Curate a Focused Knowledge Slice Before Talking to AI'
+                  : '為什麼要用「整理知識」？—— 大書庫、小切片的透明 AI 備料桌'}
+              </h2>
+              <p className="text-xs text-[#5e3646] leading-relaxed">
+                {isEn
+                  ? 'When your library holds dozens or thousands of papers, handing everything to an AI causes noise, misquotes, or black-box guessing. Use this glass whiteboard to pick only the 3–15 items needed for one task, label how each item should be treated, preview the exact compiled text, and deliver it cleanly—either by one-click copy to any web AI, or via MCP to an external agent.'
+                  : '當個人書庫累積了數十甚至上千篇資料，直接讓 AI 搜尋全庫容易混入無關雜訊、斷章取義或遺漏前提。你可以為單一研究或寫作任務開一張「玻璃白板」，只挑出需要的 3～15 份資料，標註立場與關聯、所見即所得預覽 AI 會收到的簡報，再「一鍵複製」貼給任何網頁 AI，或交給已連線的 MCP 外部助手精準取用。'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={closeGuide}
+              aria-label={isEn ? 'Close guide' : '收起教學'}
+              className="rounded-xl p-1.5 text-[#7d5a68] hover:bg-rose-50 hover:text-[#3d1e2b]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* 3-Card Core Value */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-2xl border border-[#c59b48]/30 bg-white/90 p-3.5 space-y-1">
+              <div className="font-bold text-[#9d174d]">
+                {isEn ? '1. Isolate Noise by Task' : '一、依任務切出乾淨邊界'}
+              </div>
+              <p className="text-[11px] text-[#5e3646] leading-relaxed">
+                {isEn
+                  ? 'Keep separate boards for thesis chapters, reports, or self-study topics so unrelated papers never pollute your current AI discussion.'
+                  : '為碩論章節、報告企畫或跨領域自學各自建立白板；彼此互不干擾，無需重新整理整座書庫分類。'}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#c59b48]/30 bg-white/90 p-3.5 space-y-1">
+              <div className="font-bold text-[#6b3f1c]">
+                {isEn ? '2. Transparent Role Control' : '二、人主導立場，拒絕黑箱改寫'}
+              </div>
+              <p className="text-[11px] text-[#5e3646] leading-relaxed">
+                {isEn
+                  ? 'Tell the AI which papers are core baselines, counterarguments, analogies, or notes-only—and check the exact compiled Markdown before sharing.'
+                  : '明確告訴 AI 哪些資料是核心依據、哪些負責挑錯或只取類比骨架；交付前可逐字預覽並勾選／隱藏個別卡片。'}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#c59b48]/30 bg-white/90 p-3.5 space-y-1">
+              <div className="font-bold text-sky-900">
+                {isEn ? '3. Works With Any AI or MCP' : '三、零門檻複製，也支援 MCP 連線'}
+              </div>
+              <p className="text-[11px] text-[#5e3646] leading-relaxed">
+                {isEn
+                  ? 'No technical setup required: copy the compiled briefing into ChatGPT, Claude, or Gemini, or set an active board for your MCP client.'
+                  : '不懂技術也能用：右側「一鍵複製簡報包」可直接貼進任何 AI 對話框；進階用戶可再搭配 MCP 讓外部助手即時讀取。'}
+              </p>
+            </div>
+          </div>
+
+          {/* 4-Step Usage Tutorial */}
+          <div className="space-y-2">
+            <div className="text-xs font-bold text-[#3d1e2b]">
+              {isEn ? '4-Step Quick Tutorial' : '四步驟使用教學（對應下方左・中・右三欄）'}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              <div className="rounded-2xl border border-rose-200/80 bg-white p-3 space-y-1">
+                <div className="font-bold text-[#9d174d]">
+                  {isEn ? 'Step 1 · Pick Materials (Left)' : '步驟 1｜選書上板（左欄）'}
+                </div>
+                <p className="text-[11px] text-[#5e3646] leading-relaxed">
+                  {isEn
+                    ? 'Click "New Board" to pick a template, or click "+ Pin" on books, insight cards, or entire shelf categories on the left.'
+                    : '點上方「新建白板」挑一個場景範本，或直接在左側「選書籃」點「+ 貼上白板」（尚無白板時會自動建立）。'}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-[#c59b48]/35 bg-white p-3 space-y-1">
+                <div className="font-bold text-[#6b3f1c]">
+                  {isEn ? 'Step 2 · Tag & Connect (Center)' : '步驟 2｜標註與連線（中欄）'}
+                </div>
+                <p className="text-[11px] text-[#5e3646] leading-relaxed">
+                  {isEn
+                    ? 'Drag cards freely, choose a role tag, jot a key note, click 🔗 to link cards (Supports / Contradicts / Extends / Analogous), or click 👁️ to mute.'
+                    : '拖曳卡片自由擺位（或按「整理排版」）；切換角色便利貼並寫一句備註，點 🔗 連向另一張卡標記支持／反對／延伸／類比，點 👁️ 可暫時隱藏。'}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-sky-200 bg-white p-3 space-y-1">
+                <div className="font-bold text-sky-900">
+                  {isEn ? 'Step 3 · Preview & Copy (Right)' : '步驟 3｜選視角並交付（右欄）'}
+                </div>
+                <p className="text-[11px] text-[#5e3646] leading-relaxed">
+                  {isEn
+                    ? 'Switch between Rigorous Academic, Report, or Plain Analogies, add a handoff note, inspect token count, and click "One-Click Copy Briefing Pack".'
+                    : '在白板頂端切換「嚴謹學術／報告寫作／白話共學」視角與「交辦一句話」，在右側確認預覽與 Token 數後，按「一鍵複製整理好的簡報包」。'}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-emerald-200 bg-white p-3 space-y-1">
+                <div className="font-bold text-emerald-900">
+                  {isEn ? 'Step 4 · Librarian & Inbox' : '步驟 4｜管理員與收件匣'}
+                </div>
+                <p className="text-[11px] text-[#5e3646] leading-relaxed">
+                  {isEn
+                    ? 'Click "Summon AI Librarian" (bottom-right) to find missing books or audit blind spots. External agent drafts wait in "Return Inbox" for your approval.'
+                    : '想補找漏網好書或檢查缺漏反方時，點右下角「呼叫 AI 圖書管理員」；外部助手寫回的草稿會停在「歸還收件匣」等你拍板。'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Role Tags Quick Reference + Footer Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#c59b48]/25 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#5e3646]">
+              <span className="font-semibold text-[#3d1e2b]">
+                {isEn ? 'Role tags:' : '角色標籤說明：'}
+              </span>
+              <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[#9d174d]">
+                {isEn ? '📌 Must-Follow (core baseline)' : '📌 核心基準：主要理論依據'}
+              </span>
+              <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-amber-900">
+                {isEn ? "⚔️ Devil's Advocate (find flaws)" : '⚔️ 反方檢核：專找反例與限制'}
+              </span>
+              <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-sky-800">
+                {isEn ? '💡 Analogy Only (structure only)' : '💡 跨領域借鏡：只取解題骨架'}
+              </span>
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-emerald-900">
+                {isEn ? '📝 Notes Only (my notes only)' : '📝 僅用我的筆記：不展開全文'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <Link
+                to="/settings/mcp"
+                className="inline-flex items-center gap-1 rounded-xl border border-[#c59b48]/40 bg-white px-3 py-1.5 text-xs font-medium text-[#5b1831] hover:bg-rose-50 transition"
+              >
+                <span>{isEn ? 'External MCP Connection Settings' : '外部代理 (MCP) 連線設定'}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+              <button
+                type="button"
+                onClick={closeGuide}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#d6336c] to-[#ec4899] px-4 py-1.5 text-xs font-semibold text-white shadow-sm hover:brightness-105"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>{isEn ? 'Got it, Start Organizing' : '我知道了，開始整理'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-2xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs text-rose-900 flex items-center justify-between">
@@ -642,9 +857,30 @@ export function OrganizePage() {
           {/* Column 1: Left Basket & Shelf Drawer */}
           <section className="lg:col-span-3 rounded-3xl border border-[#c59b48]/35 bg-[#fffcf9]/92 p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="font-serif-display text-sm font-bold text-[#3d1e2b]">
-                {isEn ? 'Library Basket' : '選書籃與分類抽屜'}
-              </h2>
+              <div className="flex items-center gap-1.5">
+                <h2 className="font-serif-display text-sm font-bold text-[#3d1e2b]">
+                  {isEn ? 'Library Basket' : '選書籃與分類抽屜'}
+                </h2>
+                <HelpPopover
+                  title={isEn ? 'How to Pick Materials' : '左側「選書籃」怎麼用？'}
+                  description={
+                    isEn
+                      ? 'Pick individual books, insight cards synthesized in the Collision Lab, or pin an entire shelf category as a knowledge slice.'
+                      : '可從「我的藏書」單篇挑選、貼入你在雙論文討論沉澱的「想法卡片」，或從「書架分類」把某個主題區塊整類貼上白板。'
+                  }
+                  bullets={
+                    isEn
+                      ? [
+                          'If no board exists yet, clicking "+ Pin" creates one automatically.',
+                          'Pinning only references your library—it never copies or alters originals.',
+                        ]
+                      : [
+                          '若尚未建立白板，直接點「+ 貼上白板」系統會自動幫你開新白板。',
+                          '貼上白板只是選取引用，不會搬動或改寫書庫原檔。',
+                        ]
+                  }
+                />
+              </div>
               <span className="text-[11px] text-[#7d5a68]">
                 {libraryPapers.length} {isEn ? 'books' : '篇'}
               </span>
@@ -916,6 +1152,29 @@ export function OrganizePage() {
                         {isEn ? opt.en : opt.zh}
                       </button>
                     ))}
+                    <HelpPopover
+                      title={isEn ? 'Briefing Lens & Card Controls' : '編譯視角與白板卡片操作'}
+                      description={
+                        isEn
+                          ? 'Briefing lenses change how your pinned materials are structured in the right-hand preview without altering your source papers.'
+                          : '切換上方「編譯視角」會即時改變右側簡報的整理語氣與結構，完全不會改動你的原始論文與筆記。'
+                      }
+                      bullets={
+                        isEn
+                          ? [
+                              'Rigorous Academic: forbids silent rewriting and keeps citations/counterpoints.',
+                              'Report & Writing: groups into claims, evidence, and caveats.',
+                              'Plain Analogies: uses your familiar domains for intuitive explanation.',
+                              'On each card: drag header to move, 🔗 to connect two cards, 👁️ to mute temporarily.',
+                            ]
+                          : [
+                              '嚴謹學術視角：禁止擅自改寫，保留原文定位與衝突點。',
+                              '報告／寫作邏輯：依論點、證據與警示整理，方便寫報告。',
+                              '白話共學視角：帶入你熟悉的領域背景做白話類比。',
+                              '卡片上：按住頂部拖移、點 🔗 與他卡連線（點擊線上標籤可刪除）、點 👁️ 暫時隱藏。',
+                            ]
+                      }
+                    />
                   </div>
 
                   <div className="flex items-center gap-1.5">
@@ -1229,6 +1488,25 @@ export function OrganizePage() {
                   )}
                 </button>
               </div>
+              <HelpPopover
+                title={isEn ? 'Preview & Return Inbox' : '助手視角預覽 ＆ 歸還收件匣'}
+                description={
+                  isEn
+                    ? 'Preview shows the exact Briefing Pack your AI will receive. Return Inbox holds drafts submitted by external MCP agents until you approve them.'
+                    : '「助手視角預覽」所見即所得呈現 AI 實際會收到的內容；「歸還收件匣」則暫存外部助手討論出的結論草稿，由你審核後才寫入書庫。'
+                }
+                bullets={
+                  isEn
+                    ? [
+                        'One-Click Copy works with any web chat AI (ChatGPT, Claude, Gemini).',
+                        'Inbox drafts never modify your Knowledge Map or notes without your click.',
+                      ]
+                    : [
+                        '「一鍵複製」不需設定 MCP，可直接貼進 ChatGPT、Claude 或 Gemini。',
+                        '收件匣內的草稿在未經你點選核可前，絕不會擅自改動你的星圖或筆記。',
+                      ]
+                }
+              />
             </div>
 
             {rightTab === 'preview' ? (

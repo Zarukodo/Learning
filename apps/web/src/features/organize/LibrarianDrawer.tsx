@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { apiFetch } from '../../api/client'
+import { HelpPopover } from '../../components/HelpPopover'
 import { MarkdownMath } from '../../components/MarkdownMath'
 import { useI18nStore } from '../../stores/i18nStore'
 import { useSpatialStore } from '../../stores/spatialStore'
@@ -240,9 +241,32 @@ export function LibrarianDrawer({
               <Bot className="h-5 w-5" />
             </span>
             <div>
-              <h3 className="font-serif-display text-base font-bold text-[#3d1e2b]">
-                {isEn ? 'Standby AI Librarian' : 'AI 圖書管理員助手（待命中）'}
-              </h3>
+              <div className="flex items-center gap-1.5">
+                <h3 className="font-serif-display text-base font-bold text-[#3d1e2b]">
+                  {isEn ? 'Standby AI Librarian' : 'AI 圖書管理員助手（待命中）'}
+                </h3>
+                <HelpPopover
+                  title={isEn ? 'What Can the Librarian Do?' : '圖書管理員三項協作說明'}
+                  description={
+                    isEn
+                      ? 'The librarian waits quietly until you ask for help on your current whiteboard.'
+                      : '管理員不會擅自更動白板或筆記，只會在你主動點擊下方功能或提問時協助：'
+                  }
+                  bullets={
+                    isEn
+                      ? [
+                          'Suggest Books: searches your library for 2–3 missing perspectives to pin.',
+                          'Audit Board: checks for missing counterarguments or conflicting premises.',
+                          'Triage Inbox: summarizes drafts from external agents and suggests where to save them.',
+                        ]
+                      : [
+                          '幫我從書庫補書：依目前白板缺口，從大書庫推薦 2～3 篇延伸文獻並說明理由。',
+                          '體檢這張白板：檢查是否缺少反方觀點、或文獻前提是否存在衝突。',
+                          '整理歸還收件匣：彙整外部助手交回的草稿，建議該貼上白板、收入星圖或存為筆記。',
+                        ]
+                  }
+                />
+              </div>
               <p className="text-[11px] text-[#7d5a68]">
                 {isEn
                   ? 'Never alters your notes unasked — ready whenever you summon.'

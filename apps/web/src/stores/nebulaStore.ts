@@ -17,6 +17,7 @@ interface NebulaState {
   collisionGuideDismissed: boolean
   readerAnchorGuideDismissed: boolean
   mcpGuideDismissed: boolean
+  organizeGuideDismissed: boolean
   setSlotA: (paper: ComparePaperSlot | null) => void
   setSlotB: (paper: ComparePaperSlot | null) => void
   addPaperToNextSlot: (paper: ComparePaperSlot) => void
@@ -27,6 +28,7 @@ interface NebulaState {
   markCollisionGuideDismissed: () => void
   markReaderAnchorGuideDismissed: () => void
   markMcpGuideDismissed: () => void
+  markOrganizeGuideDismissed: () => void
   resetGuides: () => void
 }
 
@@ -38,6 +40,7 @@ export const useNebulaStore = create<NebulaState>((set, get) => ({
   collisionGuideDismissed: false,
   readerAnchorGuideDismissed: false,
   mcpGuideDismissed: false,
+  organizeGuideDismissed: false,
 
   setSlotA: (paper) =>
     set((s) => ({
@@ -81,11 +84,14 @@ export const useNebulaStore = create<NebulaState>((set, get) => ({
 
   markMcpGuideDismissed: () => set({ mcpGuideDismissed: true }),
 
+  markOrganizeGuideDismissed: () => set({ organizeGuideDismissed: true }),
+
   resetGuides: () =>
     set({
       nebulaGuideDismissed: false,
       collisionGuideDismissed: false,
       readerAnchorGuideDismissed: false,
       mcpGuideDismissed: false,
+      organizeGuideDismissed: false,
     }),
 }))
